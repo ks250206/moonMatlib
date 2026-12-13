@@ -30,10 +30,25 @@
 **moonMatlib** は、結晶構造・回折・分光・電気化学・顕微鏡解析から Nature / ACS 準拠の論文図作成までを一貫して扱える、全 11 パッケージ構成の Pure MoonBit ライブラリです。
 
 <p align="center">
-  <img src="site/public/figures/characterization_suite.svg" alt="Pure MoonBit で生成した材料評価マルチパネル図" width="100%" />
+  <img src="site/public/figures/rietveld_xps.svg" alt="Nature Double Column 2パネル図: 多相 TiO2 リートベルト精密化と Ti 2p XPS ダブレット分解" width="100%" />
   <br/>
-  <sub>上図（XAFS・Parratt XRR・XRD 2D RSM・AFM・EIS Nyquist/DRT・Raman）はすべて <code>ks250206/moonMatlib/plot</code> により Pure MoonBit のみで計算・描画しています。</sub>
+  <sub><strong>図 1.</strong> Pure MoonBit で直接生成した <code>NatureDouble</code>（183 mm）2 パネル図：P25 TiO<sub>2</sub> 多相リートベルト定量解析 ＋ Ti 2p XPS スピン軌道ダブレット解析。</sub>
 </p>
+
+```mermaid
+flowchart LR
+  crystal["crystal<br/>230空間群 · 異方性ADP · CIF/POSCAR/QE"]
+  diff["xrd · xrr · tem<br/>リートベルト · RSM · PDF · Parratt · SAED"]
+  spec["xps · xafs · raman · eis<br/>各種分光・電気化学解析"]
+  micro["afm · sem<br/>表面形状・電子顕微鏡画像解析"]
+  plot["plot<br/>Nature/ACS · 3D結晶 · SVG/PDF/EPS/PNG/TIFF"]
+
+  crystal --> diff
+  crystal --> plot
+  diff --> plot
+  spec --> plot
+  micro --> plot
+```
 
 ## パッケージ一覧
 
@@ -52,6 +67,22 @@
 | [`afm`](https://ks250206.github.io/moonMatlib/ja/reference/afm/) | 走査型プローブ顕微鏡 | 平面・多項式レベリング、行アライメント、スカー除去、ISO 25178 粗さ（$S_a, S_q, S_z, S_{sk}, S_{ku}$）、段差解析、グレイン抽出、$H(r)$、GSF/ASCII 入出力 |
 | [`sem`](https://ks250206.github.io/moonMatlib/ja/reference/sem/) | 走査型電子顕微鏡 | PNG / TIFF / JPEG / BMP デコード、フィルタ、大津＆適応的二値化、モルフォロジー、粒子統計（D10/D50/D90・対数正規フィット）、ASTM E112 Heyn 結晶粒径 |
 | [`plot`](https://ks250206.github.io/moonMatlib/ja/reference/plot/) | 論文品質プロット | Nature / ACS プリセット、VESTA 風 3D 結晶描画（スーパーセル・多面体・ORTEP 楕円体）、マルチパネル合成、Pure MoonBit 製 **SVG / PDF / EPS / PNG / TIFF / JPEG / BMP** 出力 |
+
+## 生成図ギャラリー
+
+以下の図はすべて外部ツール（Python / Matplotlib / ImageMagick 等）を使わず、Pure MoonBit のみで計算・描画したものです。
+
+<p align="center">
+  <img src="site/public/figures/crystal_tem_pdf.svg" alt="4パネル構造解析図: VESTA風3D結晶構造、TEM SAED、ステレオ投影、X線PDF" width="100%" />
+  <br/>
+  <sub><strong>図 2.</strong> 結晶・回折解析スイート：VESTA 風 3D 結晶描画、TEM SAED [110] 晶帯軸、ステレオ投影＋ウルフネット、X 線 PDF <em>G</em>(<em>r</em>)。</sub>
+</p>
+
+<p align="center">
+  <img src="site/public/figures/characterization_suite.svg" alt="6パネル材料評価図: XAFS、Parratt XRR、2D XRD RSM、AFM、EIS、Raman" width="100%" />
+  <br/>
+  <sub><strong>図 3.</strong> 総合材料評価スイート：XAFS EXAFS、Parratt XRR（SLD 深さインセット付き）、2D XRD RSM、AFM 表面形状、EIS Nyquist / DRT、Raman マルチピーク分解。</sub>
+</p>
 
 ## ターゲット・対応 OS マトリクス
 

@@ -30,10 +30,25 @@
 **moonMatlib** provides 11 composable Pure MoonBit packages covering crystallography, diffraction & scattering, spectroscopy, electrochemistry, microscopy, and Nature/ACS publication-quality plotting.
 
 <p align="center">
-  <img src="site/public/figures/characterization_suite.svg" alt="Multi-panel materials characterization showcase generated in pure MoonBit" width="100%" />
+  <img src="site/public/figures/rietveld_xps.svg" alt="Nature Double Column 2-panel figure: multi-phase TiO2 Rietveld refinement and Ti 2p XPS doublet deconvolution" width="100%" />
   <br/>
-  <sub>All figures above (XAFS, Parratt XRR, 2D XRD RSM, AFM, EIS Nyquist/DRT, Raman) were computed and rendered directly in pure MoonBit via <code>ks250206/moonMatlib/plot</code>.</sub>
+  <sub><strong>Figure 1.</strong> <code>NatureDouble</code> (183 mm) two-panel figure generated in pure MoonBit: multi-phase P25 TiO<sub>2</sub> Rietveld quantification + Ti 2p XPS spin–orbit doublet fit.</sub>
 </p>
+
+```mermaid
+flowchart LR
+  crystal["crystal<br/>230 Space Groups · ADPs · I/O"]
+  diff["xrd · xrr · tem<br/>Rietveld · RSM · PDF · Parratt · SAED"]
+  spec["xps · xafs · raman · eis<br/>Spectroscopy & Electrochemistry"]
+  micro["afm · sem<br/>Surface &amp; Micrograph Analysis"]
+  plot["plot<br/>Nature/ACS · Crystal 3D · SVG/PDF/EPS/PNG/TIFF"]
+
+  crystal --> diff
+  crystal --> plot
+  diff --> plot
+  spec --> plot
+  micro --> plot
+```
 
 ## Packages
 
@@ -52,6 +67,22 @@ Full API guides, equations, and runnable examples are available in the **[Refere
 | [`afm`](https://ks250206.github.io/moonMatlib/reference/afm/) | Scanning Probe Microscopy | Plane/poly leveling, row alignment, scar removal, ISO 25178 roughness ($S_a, S_q, S_z, S_{sk}, S_{ku}$), step height, grains, $H(r)$, GSF/ASCII I/O |
 | [`sem`](https://ks250206.github.io/moonMatlib/reference/sem/) | Electron Microscopy | PNG / TIFF / JPEG / BMP decoding, filtering, Otsu & adaptive thresholding, morphology, particle stats (D10/D50/D90), ASTM E112 Heyn grain size |
 | [`plot`](https://ks250206.github.io/moonMatlib/reference/plot/) | Publication Figures | Nature / ACS presets, VESTA-style 3D crystal renderer (supercells, polyhedra, ORTEP ellipsoids), multi-panel composer, pure MoonBit **SVG / PDF / EPS / PNG / TIFF / JPEG / BMP** export |
+
+## Figure Gallery
+
+All figures below were computed and rendered directly in pure MoonBit (zero Python/Matplotlib/ImageMagick dependencies):
+
+<p align="center">
+  <img src="site/public/figures/crystal_tem_pdf.svg" alt="4-panel structure showcase: VESTA-style 3D crystal structure, TEM SAED, stereographic projection, and X-ray PDF" width="100%" />
+  <br/>
+  <sub><strong>Figure 2.</strong> Crystallography &amp; diffraction suite: VESTA-style 3D crystal structure, TEM SAED [110] zone axis, stereographic projection + Wulff net, and X-ray PDF <em>G</em>(<em>r</em>).</sub>
+</p>
+
+<p align="center">
+  <img src="site/public/figures/characterization_suite.svg" alt="6-panel materials characterization showcase: XAFS, Parratt XRR, 2D XRD RSM, AFM, EIS, and Raman" width="100%" />
+  <br/>
+  <sub><strong>Figure 3.</strong> Full characterization suite: XAFS EXAFS, Parratt XRR + SLD depth inset, 2D XRD RSM, AFM topography, EIS Nyquist / DRT, and Raman multi-peak deconvolution.</sub>
+</p>
 
 ## Target & OS Support
 
