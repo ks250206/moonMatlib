@@ -865,12 +865,19 @@ pub fn fit_dual_rc(
 }
 
 ///|
-/// Result of a Lin-KK Kramers-Kronig linearity/stability/causality validation check.
+/// Result of a Lin-KK Kramers-Kronig linearity/stability/causality validation check
+/// (Boukamp 1995 / Schönleber et al. 2014).
 #derive(Debug)
 pub(all) struct KramersKronigResult {
   tau_s : Array[Double]
   r_inf : Double
   r_elements : Array[Double]
+  /// Fitted causal series inductance `L` (H) when `include_inductance = true`, else `0.0`.
+  l_series : Double
+  /// Fitted causal series capacitance `C` (F) when `include_capacitance = true`, else `0.0`.
+  c_series : Double
+  /// Schönleber (2014) overfitting metric `mu = 1 - sum_{R_k < 0} |R_k| / sum_{R_k >= 0} |R_k|`.
+  mu : Double
   z_calc : EisSpectrum
   rel_residual_re : Array[Double]
   rel_residual_im : Array[Double]
@@ -896,28 +903,37 @@ fn freq_extrema(freq_hz : Array[Double]) -> (Double, Double) {
 }
 
 ///|
-/// Lin-KK Kramers-Kronig validity check (Boukamp 1995 / Schönleber et al. 2014).
-/// Fits a fixed logarithmically-spaced Voigt chain `R_0 + sum_k R_k / (1 + i * w * tau_k)`
-/// linearly via `@linalg.lstsq` with `1 / |Z|` weighting to verify linearity, stability,
-/// and causality of an EIS spectrum.
-pub fn kramers_kronig_check(
+fn compute_schoenleber_mu(r_elements : Array[Double]) -> Double {
+  let mut sum_pos = 0.0
+  let mut sum_neg = 0.0
+  for rk in r_elements {
+    if rk >= 0.0 {
+      sum_pos += rk
+    } else {
+      sum_neg += -rk
+    }
+  }
+  if sum_pos > 1.0e-18 {
+    1.0 - sum_neg / sum_pos
+  } else if sum_neg > 1.0e-18 {
+    0.0
+  } else {
+    1.0
+  }
+}
+
+///|
+fn fit_lin_kk_fixed(
   spec : EisSpectrum,
-  num_rc~ : Int32 = 15,
-  validity_threshold_pct~ : Double = 1.5,
+  mags : Array[Double],
+  w_min : Double,
+  w_max : Double,
+  num_rc : Int32,
+  validity_threshold_pct : Double,
+  include_inductance : Bool,
+  include_capacitance : Bool,
 ) -> KramersKronigResult raise EisError {
-  if num_rc < 1 {
-    raise InvalidCircuit("num_rc must be >= 1")
-  }
-  if validity_threshold_pct <= 0.0 || validity_threshold_pct.is_nan() {
-    raise InvalidCircuit("validity_threshold_pct must be positive")
-  }
   let n = spec.length()
-  let (f_min, f_max) = freq_extrema(spec.freq_hz)
-  let w_min = TWO_PI * f_min
-  let w_max = TWO_PI * f_max
-  // Standard Schönleber et al. (2014) Lin-KK Voigt time-constant grid spanning [1/w_max, 1/w_min],
-  // augmented with a causal series capacitive term `1 / (i * w * C_s)` (tau -> inf limit of a Voigt element)
-  // to represent low-frequency Warburg/blocking tails without sacrificing RC spacing density.
   let tau_min = 1.0 / w_max
   let tau_max = 1.0 / w_min
   let tau_s = if num_rc == 1 {
@@ -928,13 +944,20 @@ pub fn kramers_kronig_check(
     let step = (ln_hi - ln_lo) / (num_rc - 1).to_double()
     Array::makei(num_rc, fn(k) { @math.exp(ln_lo + k.to_double() * step) })
   }
-  // Unknowns: [R_0, R_1..R_M, X_c] where X_c = 1 / (w_min * C_s) contributes -i * X_c * (w_min / w).
-  let cols = num_rc + 2
-  // 2*n modulus-weighted data rows + cols tiny ridge rows ensuring full rank and rows >= cols.
+  // Unknowns: [R_0, R_1..R_M, (optional X_c = 1/(w_min*C_s)), (optional X_l = w_max*L_s)]
+  let idx_cap = if include_capacitance { num_rc + 1 } else { -1 }
+  let idx_ind = if include_inductance {
+    num_rc + 1 + (if include_capacitance { 1 } else { 0 })
+  } else {
+    -1
+  }
+  let cols = num_rc +
+    1 +
+    (if include_capacitance { 1 } else { 0 }) +
+    (if include_inductance { 1 } else { 0 })
   let rows = 2 * n + cols
   let a = @linalg.Matrix::zeros(rows, cols)
   let b = @linalg.Vector::zeros(rows)
-  let mags = spec.z_mag()
   for i = 0; i < n; i = i + 1 {
     let w = TWO_PI * spec.freq_hz[i]
     let inv_mag = 1.0 / (if mags[i] > 1.0e-12 { mags[i] } else { 1.0e-12 })
@@ -950,9 +973,16 @@ pub fn kramers_kronig_check(
       a.set(i, k + 1, inv_mag / denom)
       a.set(n + i, k + 1, -inv_mag * wt / denom)
     }
-    // Causal series capacitive term: Re = 0, Im = -(w_min / w)
-    a.set(i, num_rc + 1, 0.0)
-    a.set(n + i, num_rc + 1, -inv_mag * (w_min / w))
+    if include_capacitance {
+      // Causal series capacitance: Re = 0, Im = -(w_min / w)
+      a.set(i, idx_cap, 0.0)
+      a.set(n + i, idx_cap, -inv_mag * (w_min / w))
+    }
+    if include_inductance {
+      // Causal series inductance: Re = 0, Im = +(w / w_max)
+      a.set(i, idx_ind, 0.0)
+      a.set(n + i, idx_ind, inv_mag * (w / w_max))
+    }
   }
   let ridge = 1.0e-9
   for j = 0; j < cols; j = j + 1 {
@@ -964,7 +994,15 @@ pub fn kramers_kronig_check(
   }
   let r_inf = x.get(0)
   let r_elements = Array::makei(num_rc, fn(k) { x.get(k + 1) })
-  let x_cap = x.get(num_rc + 1)
+  let x_cap = if include_capacitance { x.get(idx_cap) } else { 0.0 }
+  let x_ind = if include_inductance { x.get(idx_ind) } else { 0.0 }
+  let l_series = if include_inductance { x_ind / w_max } else { 0.0 }
+  let c_series = if include_capacitance && x_cap.abs() > 1.0e-18 {
+    1.0 / (w_min * x_cap)
+  } else {
+    0.0
+  }
+  let mu = compute_schoenleber_mu(r_elements)
   let z_calc_re = Array::make(n, 0.0)
   let z_calc_im = Array::make(n, 0.0)
   let rel_residual_re = Array::make(n, 0.0)
@@ -974,7 +1012,7 @@ pub fn kramers_kronig_check(
   for i = 0; i < n; i = i + 1 {
     let w = TWO_PI * spec.freq_hz[i]
     let mut zr = r_inf
-    let mut zi = -x_cap * (w_min / w)
+    let mut zi = -x_cap * (w_min / w) + x_ind * (w / w_max)
     for k = 0; k < num_rc; k = k + 1 {
       let wt = w * tau_s[k]
       let denom = 1.0 + wt * wt
@@ -1006,6 +1044,9 @@ pub fn kramers_kronig_check(
     tau_s,
     r_inf,
     r_elements,
+    l_series,
+    c_series,
+    mu,
     z_calc,
     rel_residual_re,
     rel_residual_im,
@@ -1013,6 +1054,300 @@ pub fn kramers_kronig_check(
     max_abs_residual_pct,
     is_valid: mean_abs_residual_pct <= validity_threshold_pct,
   }
+}
+
+///|
+/// Lin-KK Kramers-Kronig validity check (Boukamp 1995 / Schönleber et al. 2014).
+/// Fits a logarithmically-spaced Voigt chain
+/// `Z_KK(w) = R_0 + i*w*L + 1/(i*w*C) + sum_{k=1}^{M} R_k / (1 + i*w*tau_k)`
+/// linearly via `@linalg.lstsq` with `1 / |Z|` weighting to verify linearity, stability,
+/// and causality of an EIS spectrum.
+///
+/// When `num_rc == 0` (default), automatically selects the optimal number of Voigt elements
+/// `M` in `2 .. min(max_rc, n - 3)` using Schönleber's `mu`-criterion
+/// (`mu = 1 - sum_{R_k < 0} |R_k| / sum_{R_k >= 0} |R_k| <= mu_threshold`, default `0.85`).
+/// Pass an explicit `num_rc > 0` to evaluate with a fixed Voigt chain length.
+pub fn kramers_kronig_check(
+  spec : EisSpectrum,
+  num_rc~ : Int32 = 0,
+  validity_threshold_pct~ : Double = 1.5,
+  include_inductance~ : Bool = true,
+  include_capacitance~ : Bool = true,
+  mu_threshold~ : Double = 0.85,
+  max_rc~ : Int32 = 40,
+) -> KramersKronigResult raise EisError {
+  if num_rc < 0 {
+    raise InvalidCircuit(
+      "num_rc must be >= 0 (0 selects automatic mu-criterion)",
+    )
+  }
+  if validity_threshold_pct <= 0.0 || validity_threshold_pct.is_nan() {
+    raise InvalidCircuit("validity_threshold_pct must be positive")
+  }
+  if mu_threshold <= 0.0 || mu_threshold > 1.0 || mu_threshold.is_nan() {
+    raise InvalidCircuit("mu_threshold must be in (0, 1]")
+  }
+  if max_rc < 2 {
+    raise InvalidCircuit("max_rc must be >= 2")
+  }
+  let n = spec.length()
+  let (f_min, f_max) = freq_extrema(spec.freq_hz)
+  let w_min = TWO_PI * f_min
+  let w_max = TWO_PI * f_max
+  let mags = spec.z_mag()
+  if num_rc > 0 {
+    return fit_lin_kk_fixed(
+      spec, mags, w_min, w_max, num_rc, validity_threshold_pct, include_inductance,
+      include_capacitance,
+    )
+  }
+  // Automatic Schönleber (2014) mu-criterion selection of Voigt count M:
+  // Sweep M up to m_cap, requiring at least ~2 Voigt elements per frequency decade
+  // (Boukamp 1995 / Schönleber 2014 minimum grid density to avoid coarse-grid discretization
+  // artifacts on Debye/CPE arcs) before triggering the mu <= mu_threshold (0.85) stopping rule.
+  let m_cap_data = if n - 3 > 2 { n - 3 } else { 2 }
+  let m_cap = if max_rc < m_cap_data { max_rc } else { m_cap_data }
+  let decades = @math.ln(f_max / f_min) / @math.ln(10.0)
+  let m_two_per_dec = (2.0 * decades).ceil().to_int()
+  let m_start = if m_two_per_dec < 3 {
+    3
+  } else if m_two_per_dec > m_cap {
+    m_cap
+  } else {
+    m_two_per_dec
+  }
+  let mut best = fit_lin_kk_fixed(
+    spec, mags, w_min, w_max, m_start, validity_threshold_pct, include_inductance,
+    include_capacitance,
+  )
+  if best.mu <= mu_threshold || best.mean_abs_residual_pct < 1.0e-3 {
+    return best
+  }
+  for m = m_start + 1; m <= m_cap; m = m + 1 {
+    let cand = fit_lin_kk_fixed(
+      spec, mags, w_min, w_max, m, validity_threshold_pct, include_inductance, include_capacitance,
+    )
+    best = cand
+    if cand.mu <= mu_threshold || cand.mean_abs_residual_pct < 1.0e-3 {
+      break
+    }
+  }
+  best
+}
+
+///|
+/// Solves symmetric positive-definite `h * x = rhs` (`n x n` row-major) via Cholesky `L * L^T = H`.
+fn solve_spd_cholesky(
+  h : Array[Double],
+  rhs : Array[Double],
+  n : Int32,
+) -> Array[Double]? {
+  let l = Array::make(n * n, 0.0)
+  for i = 0; i < n; i = i + 1 {
+    for j = 0; j <= i; j = j + 1 {
+      let mut s = h[i * n + j]
+      for k = 0; k < j; k = k + 1 {
+        s -= l[i * n + k] * l[j * n + k]
+      }
+      if i == j {
+        if s <= 1.0e-24 {
+          // Tiny Tikhonov jitter for near-singular subproblem
+          let diag = h[i * n + i].abs()
+          let jitter = if diag > 1.0 { 1.0e-14 * diag } else { 1.0e-14 }
+          let s2 = s + jitter
+          if s2 <= 0.0 {
+            return None
+          }
+          l[i * n + i] = s2.sqrt()
+        } else {
+          l[i * n + i] = s.sqrt()
+        }
+      } else {
+        l[i * n + j] = s / l[j * n + j]
+      }
+    }
+  }
+  // Forward substitution L * y = rhs
+  let y = Array::make(n, 0.0)
+  for i = 0; i < n; i = i + 1 {
+    let mut s = rhs[i]
+    for k = 0; k < i; k = k + 1 {
+      s -= l[i * n + k] * y[k]
+    }
+    y[i] = s / l[i * n + i]
+  }
+  // Back substitution L^T * x = y
+  let x = Array::make(n, 0.0)
+  for i = n - 1; i >= 0; i = i - 1 {
+    let mut s = y[i]
+    for k = i + 1; k < n; k = k + 1 {
+      s -= l[k * n + i] * x[k]
+    }
+    x[i] = s / l[i * n + i]
+  }
+  Some(x)
+}
+
+///|
+/// Lawson-Hanson active-set NNLS solver for `min_{x_0 in R, x_{1..p-1} >= 0} 0.5 * ||A x - b||_2^2`.
+/// Keeps `x_0` (`R_inf`) unconstrained in the passive set while enforcing strict non-negativity
+/// `gamma_j = x_{j+1} >= 0` for all relaxation-time bins.
+fn nnls_free_first(
+  a : @linalg.Matrix,
+  b : @linalg.Vector,
+) -> Array[Double] raise EisError {
+  let rows = a.rows()
+  let cols = a.cols()
+  // Precompute normal equations H = A^T A and g0 = A^T b
+  let h = Array::make(cols * cols, 0.0)
+  let g0 = Array::make(cols, 0.0)
+  for r = 0; r < rows; r = r + 1 {
+    let br = b.get(r)
+    for j = 0; j < cols; j = j + 1 {
+      let arj = a.get(r, j)
+      if arj == 0.0 {
+        continue
+      }
+      g0[j] += arj * br
+      for k = j; k < cols; k = k + 1 {
+        let ark = a.get(r, k)
+        if ark != 0.0 {
+          h[j * cols + k] += arj * ark
+        }
+      }
+    }
+  }
+  for j = 0; j < cols; j = j + 1 {
+    for k = 0; k < j; k = k + 1 {
+      h[j * cols + k] = h[k * cols + j]
+    }
+  }
+  let mut g_scale = 1.0
+  for j = 0; j < cols; j = j + 1 {
+    let ag = g0[j].abs()
+    if ag > g_scale {
+      g_scale = ag
+    }
+  }
+  let tol = 1.0e-10 * g_scale
+  let passive = Array::make(cols, false)
+  passive[0] = true
+  let x = Array::make(cols, 0.0)
+  if h[0] > 1.0e-18 {
+    x[0] = g0[0] / h[0]
+  }
+  let max_outer = 6 * cols
+  for _outer = 0; _outer < max_outer; _outer = _outer + 1 {
+    // Negative gradient w = g0 - H * x for active-set variables j >= 1
+    let mut best_j = -1
+    let mut best_w = tol
+    for j = 1; j < cols; j = j + 1 {
+      if passive[j] {
+        continue
+      }
+      let mut hx = 0.0
+      for k = 0; k < cols; k = k + 1 {
+        if passive[k] {
+          hx += h[j * cols + k] * x[k]
+        }
+      }
+      let wj = g0[j] - hx
+      if wj > best_w {
+        best_w = wj
+        best_j = j
+      }
+    }
+    if best_j < 0 {
+      break
+    }
+    passive[best_j] = true
+    let max_inner = 6 * cols
+    for _inner = 0; _inner < max_inner; _inner = _inner + 1 {
+      let p_idx : Array[Int32] = []
+      for j = 0; j < cols; j = j + 1 {
+        if passive[j] {
+          p_idx.push(j)
+        }
+      }
+      let np = p_idx.length()
+      let h_sub = Array::make(np * np, 0.0)
+      let g_sub = Array::make(np, 0.0)
+      for ii = 0; ii < np; ii = ii + 1 {
+        let ji = p_idx[ii]
+        g_sub[ii] = g0[ji]
+        for jj = 0; jj < np; jj = jj + 1 {
+          h_sub[ii * np + jj] = h[ji * cols + p_idx[jj]]
+        }
+      }
+      let s_sub = match solve_spd_cholesky(h_sub, g_sub, np) {
+        Some(sol) => sol
+        None => raise FitFailed("DRT NNLS Cholesky subproblem failed")
+      }
+      let s = Array::make(cols, 0.0)
+      for ii = 0; ii < np; ii = ii + 1 {
+        s[p_idx[ii]] = s_sub[ii]
+      }
+      let mut all_pos = true
+      for ii = 0; ii < np; ii = ii + 1 {
+        let j = p_idx[ii]
+        if j > 0 && s[j] <= 0.0 {
+          all_pos = false
+          break
+        }
+      }
+      if all_pos {
+        for j = 0; j < cols; j = j + 1 {
+          x[j] = s[j]
+        }
+        break
+      }
+      // Compute maximum feasible step alpha in [0, 1] along x -> s
+      let mut alpha = 1.0
+      for ii = 0; ii < np; ii = ii + 1 {
+        let j = p_idx[ii]
+        if j > 0 && s[j] <= 0.0 {
+          let denom = x[j] - s[j]
+          if denom > 1.0e-18 {
+            let ratio = x[j] / denom
+            if ratio < alpha {
+              alpha = ratio
+            }
+          } else {
+            alpha = 0.0
+          }
+        }
+      }
+      for j = 0; j < cols; j = j + 1 {
+        x[j] = x[j] + alpha * (s[j] - x[j])
+      }
+      let mut dropped = false
+      for ii = 0; ii < np; ii = ii + 1 {
+        let j = p_idx[ii]
+        if j > 0 && x[j] <= 1.0e-14 {
+          x[j] = 0.0
+          passive[j] = false
+          dropped = true
+        }
+      }
+      if !dropped {
+        // Numerical guard against zero-progress cycling
+        for ii = 0; ii < np; ii = ii + 1 {
+          let j = p_idx[ii]
+          if j > 0 && s[j] <= 0.0 {
+            x[j] = 0.0
+            passive[j] = false
+          }
+        }
+        break
+      }
+    }
+  }
+  for j = 1; j < cols; j = j + 1 {
+    if x[j] < 0.0 {
+      x[j] = 0.0
+    }
+  }
+  x
 }
 
 ///|
@@ -1027,10 +1362,11 @@ pub(all) struct DrtResult {
 }
 
 ///|
-/// Computes the Distribution of Relaxation Times (DRT) by solving the Tikhonov-regularized
-/// Fredholm integral equation:
+/// Computes the non-negative Distribution of Relaxation Times (DRT) by solving the
+/// Tikhonov-regularized Fredholm integral equation:
 /// `Z(w) = R_inf + integral gamma(ln tau) / (1 + i * w * tau) d(ln tau)`
-/// with a 2nd-order finite-difference smoothness penalty via `@linalg.lstsq`.
+/// subject to `gamma(ln tau) >= 0` (via Lawson-Hanson active-set NNLS) with a
+/// 2nd-order finite-difference smoothness penalty.
 pub fn compute_drt(
   spec : EisSpectrum,
   lambda_reg~ : Double = 1.0e-2,
@@ -1094,11 +1430,9 @@ pub fn compute_drt(
   let edge_w = 0.1 * sqrt_lam
   a.set(2 * n + n_smooth, 1, edge_w)
   a.set(2 * n + n_smooth + 1, num_tau, edge_w)
-  let x = @linalg.lstsq(a, b) catch {
-    _ => raise FitFailed("DRT Tikhonov least-squares solve failed")
-  }
-  let r_inf = x.get(0)
-  let gamma = Array::makei(num_tau, fn(j) { x.get(j + 1) })
+  let x = nnls_free_first(a, b)
+  let r_inf = x[0]
+  let gamma = Array::makei(num_tau, fn(j) { x[j + 1] })
   let z_calc_re = Array::make(n, 0.0)
   let z_calc_im = Array::make(n, 0.0)
   for i = 0; i < n; i = i + 1 {

@@ -160,7 +160,24 @@ pub fn ProfileParams::fwhm_and_eta(
 }
 
 ///|
+fn safe_tanh(x : Double) -> Double {
+  if x > 20.0 {
+    1.0
+  } else if x < -20.0 {
+    -1.0
+  } else if x.abs() < 1.0e-5 {
+    x - x * x * x / 3.0
+  } else {
+    let e2 = @math.exp(2.0 * x)
+    (e2 - 1.0) / (e2 + 1.0)
+  }
+}
+
+///|
 /// Evaluates the normalized peak profile value at `two_theta_deg` for a peak centered at `peak_2theta`.
+/// When `asymmetry != 0`, applies a smooth, bounded, area-preserving Rietveld (1969) asymmetry factor
+/// using `tan(theta_k) = tan(peak_2theta / 2)`:
+/// `Phi_asym(dx) = Phi_0(dx) * (1 + tanh(-P * dx * |dx| / tan(theta_k)))`.
 pub fn ProfileParams::eval_at(
   self : ProfileParams,
   two_theta_deg : Double,
@@ -172,18 +189,13 @@ pub fn ProfileParams::eval_at(
   if self.asymmetry.abs() < 1.0e-12 {
     base
   } else {
-    let t = @math.tan(peak_2theta * DEG_TO_RAD)
-    if t.abs() < 1.0e-6 {
+    let theta_rad = 0.5 * peak_2theta * DEG_TO_RAD
+    if theta_rad <= 0.0 || theta_rad >= 0.5 * @math.PI - 1.0e-6 {
       base
     } else {
-      let sgn = if dx < 0.0 { -1.0 } else if dx > 0.0 { 1.0 } else { 0.0 }
-      let factor = 1.0 - self.asymmetry * sgn * dx * dx / t
-      let v = base * factor
-      if v > 0.0 {
-        v
-      } else {
-        0.0
-      }
+      let t = @math.tan(theta_rad).max(1.0e-3)
+      let u = -self.asymmetry * dx * dx.abs() / t
+      base * (1.0 + safe_tanh(u))
     }
   }
 }
@@ -303,8 +315,12 @@ pub fn simulate_pattern(
   if two_theta.is_empty() {
     raise InvalidRange("two_theta grid must not be empty")
   }
-  let n = two_theta.length()
-  let tt_max = two_theta[n - 1]
+  let mut tt_max = two_theta[0]
+  for x in two_theta {
+    if x > tt_max {
+      tt_max = x
+    }
+  }
   // Pad reflection generation range slightly so tails near boundaries are included
   let gen_max = if tt_max + 5.0 < 179.0 { tt_max + 5.0 } else { 179.0 }
   let rad_components = config.radiation.components()
@@ -341,8 +357,31 @@ fn synthesize_from_indices(
   zero_shift : Double,
 ) -> PowderPattern raise XrdError {
   let n = two_theta.length()
-  let tt_min = two_theta[0]
-  let tt_max = two_theta[n - 1]
+  let mut is_asc = true
+  for i = 1; i < n; i = i + 1 {
+    if two_theta[i] < two_theta[i - 1] {
+      is_asc = false
+      break
+    }
+  }
+  let (sorted_tt, order) : (Array[Double], Array[Int32]) = if is_asc {
+    (two_theta, [])
+  } else {
+    let ord = Array::makei(n, fn(i) { i })
+    ord.sort_by(fn(a, b) {
+      if two_theta[a] < two_theta[b] {
+        -1
+      } else if two_theta[a] > two_theta[b] {
+        1
+      } else {
+        0
+      }
+    })
+    let stt = Array::makei(n, fn(i) { two_theta[ord[i]] })
+    (stt, ord)
+  }
+  let tt_min = sorted_tt[0]
+  let tt_max = sorted_tt[n - 1]
   let gen_min = if tt_min - 5.0 > 0.5 { tt_min - 5.0 } else { 0.5 }
   let gen_max = if tt_max + 5.0 < 179.0 { tt_max + 5.0 } else { 179.0 }
   let bg : Array[Double] = Array::make(n, 0.0)
@@ -376,24 +415,34 @@ fn synthesize_from_indices(
       let half_win = profile.cutoff_fwhm * fwhm
       let lo_tt = center - half_win
       let hi_tt = center + half_win
-      // Binary search for starting index in sorted two_theta array
+      // Binary search for starting index in ascending sorted_tt array
       let mut lo = 0
       let mut hi = n
       while lo < hi {
         let mid = (lo + hi) / 2
-        if two_theta[mid] < lo_tt {
+        if sorted_tt[mid] < lo_tt {
           lo = mid + 1
         } else {
           hi = mid
         }
       }
       let amp = eff_scale * r.intensity
-      for i = lo; i < n; i = i + 1 {
-        let x = two_theta[i]
-        if x > hi_tt {
-          break
+      if is_asc {
+        for i = lo; i < n; i = i + 1 {
+          let x = sorted_tt[i]
+          if x > hi_tt {
+            break
+          }
+          y[i] += amp * profile.eval_at(x, center)
         }
-        y[i] += amp * profile.eval_at(x, center)
+      } else {
+        for i = lo; i < n; i = i + 1 {
+          let x = sorted_tt[i]
+          if x > hi_tt {
+            break
+          }
+          y[order[i]] += amp * profile.eval_at(x, center)
+        }
       }
     }
   }

@@ -98,36 +98,59 @@ fn rot_key(r : FixedArray[Int32]) -> String {
 }
 
 ///|
+fn has_trans(
+  trans : Array[SymOp],
+  tx : @rational.Rational[Int64],
+  ty : @rational.Rational[Int64],
+  tz : @rational.Rational[Int64],
+) -> Bool {
+  for t in trans {
+    if t.trans[0] == tx && t.trans[1] == ty && t.trans[2] == tz {
+      return true
+    }
+  }
+  false
+}
+
+///|
 fn infer_centering_from_translations(trans : Array[SymOp]) -> Centering {
   let n = trans.length()
+  let z = rat(0L, 1L)
+  let h = rat(1L, 2L)
   if n == 1 {
     return Primitive
   }
   if n == 4 {
-    return Face
+    if has_trans(trans, z, h, h) &&
+      has_trans(trans, h, z, h) &&
+      has_trans(trans, h, h, z) {
+      return Face
+    }
+    return Primitive
   }
   if n == 3 {
-    return Rhombohedral
+    let t1 = rat(1L, 3L)
+    let t2 = rat(2L, 3L)
+    // Obverse R: (2/3, 1/3, 1/3), (1/3, 2/3, 2/3)
+    // Reverse R: (1/3, 2/3, 1/3), (2/3, 1/3, 2/3)
+    if (has_trans(trans, t2, t1, t1) && has_trans(trans, t1, t2, t2)) ||
+      (has_trans(trans, t1, t2, t1) && has_trans(trans, t2, t1, t2)) {
+      return Rhombohedral
+    }
+    return Primitive
   }
   if n == 2 {
-    let h = rat(1L, 2L)
-    let z = rat(0L, 1L)
-    for t in trans {
-      if t.is_identity() {
-        continue
-      }
-      if t.trans[0] == z && t.trans[1] == h && t.trans[2] == h {
-        return AFace
-      }
-      if t.trans[0] == h && t.trans[1] == z && t.trans[2] == h {
-        return BFace
-      }
-      if t.trans[0] == h && t.trans[1] == h && t.trans[2] == z {
-        return CFace
-      }
-      if t.trans[0] == h && t.trans[1] == h && t.trans[2] == h {
-        return Body
-      }
+    if has_trans(trans, z, h, h) {
+      return AFace
+    }
+    if has_trans(trans, h, z, h) {
+      return BFace
+    }
+    if has_trans(trans, h, h, z) {
+      return CFace
+    }
+    if has_trans(trans, h, h, h) {
+      return Body
     }
   }
   Primitive
@@ -291,16 +314,67 @@ pub fn SpaceGroup::from_number(
 }
 
 ///|
-/// Builds a `SpaceGroup` from a Hermann-Mauguin symbol (short, full, or spaced,
-/// optionally with setting suffix such as `"Fd-3m:2"`, `"R-3c:H"`, `"R-3c:R"`, `"P 2_1/c"`).
-pub fn SpaceGroup::from_hm(
-  hm : String,
-  choice~ : String = "",
-) -> SpaceGroup raise CrystalError {
-  // Split optional ":choice" suffix
-  let mut base_hm = hm
-  let mut eff_choice = choice
-  let chars = hm.to_array()
+fn is_rhombohedral_group_number(number : Int32) -> Bool {
+  number == 146 ||
+  number == 148 ||
+  number == 155 ||
+  number == 160 ||
+  number == 161 ||
+  number == 166 ||
+  number == 167
+}
+
+///|
+fn trim_ascii_ws(s : String) -> String {
+  let chars = s.to_array()
+  let mut lo = 0
+  let mut hi = chars.length()
+  while lo < hi &&
+        (
+          chars[lo] == ' ' ||
+          chars[lo] == '\t' ||
+          chars[lo] == '\r' ||
+          chars[lo] == '\n'
+        ) {
+    lo += 1
+  }
+  while hi > lo &&
+        (
+          chars[hi - 1] == ' ' ||
+          chars[hi - 1] == '\t' ||
+          chars[hi - 1] == '\r' ||
+          chars[hi - 1] == '\n'
+        ) {
+    hi -= 1
+  }
+  let buf = StringBuilder()
+  for i = lo; i < hi; i = i + 1 {
+    buf.write_char(chars[i])
+  }
+  buf.to_string()
+}
+
+///|
+fn ascii_lower_str(s : String) -> String {
+  let buf = StringBuilder()
+  for ch in s {
+    if ch >= 'A' && ch <= 'Z' {
+      buf.write_char(Int32::unsafe_to_char(ch.to_int() + 32))
+    } else {
+      buf.write_char(ch)
+    }
+  }
+  buf.to_string()
+}
+
+///|
+/// Extracts base Hermann-Mauguin symbol and optional setting/origin choice from strings such as:
+/// `"Fd-3m:1"`, `"R-3m:R"`, `"F d -3 m (origin choice 1)"`, `"F d -3 m O1"`, `"R -3 m R"`, `"R -3 m (rhombohedral)"`.
+fn parse_hm_and_choice(hm : String, choice : String) -> (String, String) {
+  let mut base_hm = trim_ascii_ws(hm)
+  let mut eff_choice = trim_ascii_ws(choice)
+  // 1. Split optional ":choice" suffix
+  let chars = base_hm.to_array()
   let mut colon = -1
   for i = 0; i < chars.length(); i = i + 1 {
     if chars[i] == ':' {
@@ -317,19 +391,156 @@ pub fn SpaceGroup::from_hm(
     for i = colon + 1; i < chars.length(); i = i + 1 {
       b2.write_char(chars[i])
     }
-    base_hm = b1.to_string()
+    base_hm = trim_ascii_ws(b1.to_string())
     if eff_choice.is_empty() {
-      eff_choice = b2.to_string()
+      eff_choice = trim_ascii_ws(b2.to_string())
     }
   }
-  let target = normalize_symbol(base_hm)
-  let matches : Array[SpaceGroupEntry] = []
+  // 2. Check trailing parenthesized qualifier "(origin choice 1)", "(1)", "(R)", "(rhombohedral)", etc.
+  let bchars = base_hm.to_array()
+  let mut popen = -1
+  let mut pclose = -1
+  for i = 0; i < bchars.length(); i = i + 1 {
+    if bchars[i] == '(' {
+      popen = i
+    } else if bchars[i] == ')' {
+      pclose = i
+    }
+  }
+  if popen > 0 && pclose == bchars.length() - 1 {
+    let inside_buf = StringBuilder()
+    for i = popen + 1; i < pclose; i = i + 1 {
+      inside_buf.write_char(bchars[i])
+    }
+    let inside = ascii_lower_str(trim_ascii_ws(inside_buf.to_string()))
+    let parsed_c = if inside == "1" ||
+      inside == "origin 1" ||
+      inside == "origin choice 1" ||
+      inside == "o1" {
+      "1"
+    } else if inside == "2" ||
+      inside == "origin 2" ||
+      inside == "origin choice 2" ||
+      inside == "o2" {
+      "2"
+    } else if inside == "r" || inside == "rhombohedral" || inside == "rhomb" {
+      "R"
+    } else if inside == "h" || inside == "hexagonal" || inside == "hex" {
+      "H"
+    } else {
+      ""
+    }
+    if !parsed_c.is_empty() {
+      let left_buf = StringBuilder()
+      for i = 0; i < popen; i = i + 1 {
+        left_buf.write_char(bchars[i])
+      }
+      base_hm = trim_ascii_ws(left_buf.to_string())
+      if eff_choice.is_empty() {
+        eff_choice = parsed_c
+      }
+    }
+  }
+  // 3. Check unparenthesized trailing qualifiers: "O1", "O2", "origin choice 1/2", or rhombohedral " H"/" R"
+  let parts = split_whitespace(base_hm)
+  if parts.length() >= 2 {
+    let last_low = ascii_lower_str(parts[parts.length() - 1])
+    let mut drop_count = 0
+    let mut found_c = ""
+    if last_low == "o1" {
+      found_c = "1"
+      drop_count = 1
+    } else if last_low == "o2" {
+      found_c = "2"
+      drop_count = 1
+    } else if parts.length() >= 4 &&
+      ascii_lower_str(parts[parts.length() - 3]) == "origin" &&
+      ascii_lower_str(parts[parts.length() - 2]) == "choice" &&
+      (last_low == "1" || last_low == "2") {
+      found_c = last_low
+      drop_count = 3
+    } else if parts.length() >= 3 &&
+      ascii_lower_str(parts[parts.length() - 2]) == "origin" &&
+      (last_low == "1" || last_low == "2") {
+      found_c = last_low
+      drop_count = 2
+    } else if (last_low == "h" || last_low == "r") &&
+      ascii_lower_str(parts[0]).has_prefix("r") {
+      found_c = if last_low == "h" { "H" } else { "R" }
+      drop_count = 1
+    }
+    if drop_count > 0 {
+      let rebuilt = StringBuilder()
+      for k = 0; k < parts.length() - drop_count; k = k + 1 {
+        if k > 0 {
+          rebuilt.write_char(' ')
+        }
+        rebuilt.write_string(parts[k])
+      }
+      base_hm = rebuilt.to_string()
+      if eff_choice.is_empty() {
+        eff_choice = found_c
+      }
+    }
+  }
+  // Normalize choice aliases ("origin choice 1" -> "1", "rhombohedral" -> "R", etc.)
+  let clow = ascii_lower_str(eff_choice)
+  eff_choice = if clow == "o1" ||
+    clow == "origin 1" ||
+    clow == "origin choice 1" {
+    "1"
+  } else if clow == "o2" || clow == "origin 2" || clow == "origin choice 2" {
+    "2"
+  } else if clow == "rhombohedral" || clow == "rhomb" {
+    "R"
+  } else if clow == "hexagonal" || clow == "hex" {
+    "H"
+  } else {
+    eff_choice
+  }
+  (base_hm, eff_choice)
+}
+
+///|
+/// Builds a `SpaceGroup` from a Hermann-Mauguin symbol (short, full, or spaced,
+/// optionally with setting suffix such as `"Fd-3m:2"`, `"Fd-3m:1"`, `"R-3c:H"`, `"R-3c:R"`, `"P 2_1/c"`).
+pub fn SpaceGroup::from_hm(
+  hm : String,
+  choice~ : String = "",
+) -> SpaceGroup raise CrystalError {
+  let (base_hm, eff_choice_init) = parse_hm_and_choice(hm, choice)
+  let mut eff_choice = eff_choice_init
+  let mut target = normalize_symbol(base_hm)
+  let mut matches : Array[SpaceGroupEntry] = []
   for i = 0; i < spacegroup_table.length(); i = i + 1 {
     let e = spacegroup_table[i]
     if normalize_symbol(e.hm_short) == target ||
       normalize_symbol(e.hm_ita) == target ||
       normalize_symbol(e.hm_full) == target {
       matches.push(e)
+    }
+  }
+  // Handle compact rhombohedral suffix without separator, e.g. "R-3mR", "R-3mH"
+  if matches.is_empty() && eff_choice.is_empty() && target.length() >= 3 {
+    let tchars = target.to_array()
+    let last = tchars[tchars.length() - 1]
+    if tchars[0] == 'r' && (last == 'r' || last == 'h') {
+      let sb = StringBuilder()
+      for k = 0; k < tchars.length() - 1; k = k + 1 {
+        sb.write_char(tchars[k])
+      }
+      target = sb.to_string()
+      eff_choice = if last == 'r' { "R" } else { "H" }
+      let m2 : Array[SpaceGroupEntry] = []
+      for i = 0; i < spacegroup_table.length(); i = i + 1 {
+        let e = spacegroup_table[i]
+        if normalize_symbol(e.hm_short) == target ||
+          normalize_symbol(e.hm_ita) == target ||
+          normalize_symbol(e.hm_full) == target {
+          m2.push(e)
+        }
+      }
+      matches = m2
     }
   }
   if matches.is_empty() {
@@ -355,12 +566,126 @@ pub fn SpaceGroup::from_hm(
 }
 
 ///|
-/// Builds a `SpaceGroup` from an explicit list of Jones faithful `xyz` strings
-/// (e.g. from CIF `_space_group_symop_operation_xyz`), automatically closing the group.
-pub fn SpaceGroup::from_xyz_ops(
+fn hall_centering_char(hall : String) -> Char {
+  let chars = hall.to_array()
+  if chars.length() >= 2 && chars[0] == '-' {
+    chars[1]
+  } else if chars.length() >= 1 {
+    chars[0]
+  } else {
+    'P'
+  }
+}
+
+///|
+fn hall_centering_matches(hall : String, centering : Centering) -> Bool {
+  match (hall_centering_char(hall), centering) {
+    ('P', Primitive) | ('p', Primitive) => true
+    ('A', AFace) | ('a', AFace) => true
+    ('B', BFace) | ('b', BFace) => true
+    ('C', CFace) | ('c', CFace) => true
+    ('I', Body) | ('i', Body) => true
+    ('F', Face) | ('f', Face) => true
+    ('R', Rhombohedral) | ('r', Rhombohedral) => true
+    _ => false
+  }
+}
+
+///|
+fn ops_match_entry(
+  key_set : Map[String, Bool],
+  order : Int32,
+  e : SpaceGroupEntry,
+) -> Bool {
+  if e.expected_order != order {
+    return false
+  }
+  let (_, cand_ops) = parse_hall_symbol(e.hall) catch { _ => return false }
+  if cand_ops.length() != order {
+    return false
+  }
+  for op in cand_ops {
+    if !key_set.contains(op.canonical_key()) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn match_hall_number_from_ops(
+  ops : Array[SymOp],
+  centering : Centering,
+  number~ : Int32 = 0,
+  hm_symbol~ : String = "",
+  hall_hint~ : String = "",
+) -> Int32 {
+  let order = ops.length()
+  let key_set : Map[String, Bool] = Map([])
+  for op in ops {
+    key_set.set(op.canonical_key(), true)
+  }
+  // 1. Fast path: verify Hall hint if provided
+  if !hall_hint.is_empty() {
+    let norm_hint = normalize_hall(hall_hint)
+    for i = 0; i < spacegroup_table.length(); i = i + 1 {
+      let e = spacegroup_table[i]
+      if normalize_hall(e.hall) == norm_hint &&
+        ops_match_entry(key_set, order, e) {
+        return e.hall_number
+      }
+    }
+  }
+  // 2. Check entries matching IT number (preferring matching H-M symbol if given)
+  if number >= 1 && number <= 230 {
+    let norm_hm = if hm_symbol.is_empty() {
+      ""
+    } else {
+      let (base, _) = parse_hm_and_choice(hm_symbol, "")
+      normalize_symbol(base)
+    }
+    if !norm_hm.is_empty() {
+      for i = 0; i < spacegroup_table.length(); i = i + 1 {
+        let e = spacegroup_table[i]
+        if e.number == number &&
+          hall_centering_matches(e.hall, centering) &&
+          (
+            normalize_symbol(e.hm_short) == norm_hm ||
+            normalize_symbol(e.hm_ita) == norm_hm ||
+            normalize_symbol(e.hm_full) == norm_hm
+          ) &&
+          ops_match_entry(key_set, order, e) {
+          return e.hall_number
+        }
+      }
+    }
+    for i = 0; i < spacegroup_table.length(); i = i + 1 {
+      let e = spacegroup_table[i]
+      if e.number == number &&
+        hall_centering_matches(e.hall, centering) &&
+        ops_match_entry(key_set, order, e) {
+        return e.hall_number
+      }
+    }
+  }
+  // 3. Full table search filtered by order and centering
+  for i = 0; i < spacegroup_table.length(); i = i + 1 {
+    let e = spacegroup_table[i]
+    if e.expected_order == order &&
+      hall_centering_matches(e.hall, centering) &&
+      ops_match_entry(key_set, order, e) {
+      return e.hall_number
+    }
+  }
+  0
+}
+
+///|
+fn from_xyz_ops_with_hall_hint(
   xyz_ops : Array[String],
   number~ : Int32 = 0,
   hm_symbol~ : String = "",
+  hall_hint~ : String = "",
 ) -> SpaceGroup raise CrystalError {
   if xyz_ops.is_empty() {
     raise InvalidSymOp("cannot construct space group from empty operation list")
@@ -377,12 +702,34 @@ pub fn SpaceGroup::from_xyz_ops(
     }
   }
   let centering = infer_centering_from_translations(translations)
+  let matched_hall = match_hall_number_from_ops(
+    ops,
+    centering,
+    number~,
+    hm_symbol~,
+    hall_hint~,
+  )
+  if matched_hall >= 1 && matched_hall <= spacegroup_table.length() {
+    return SpaceGroup::from_hall_number(matched_hall)
+  }
   let sys = if number >= 1 && number <= 230 {
     crystal_system_from_number(number)
   } else {
     infer_crystal_system_from_ops(ops)
   }
   build_space_group(number, 0, "", hm_symbol, "", sys, centering, ops)
+}
+
+///|
+/// Builds a `SpaceGroup` from an explicit list of Jones faithful `xyz` strings
+/// (e.g. from CIF `_space_group_symop_operation_xyz`), automatically closing the group
+/// and matching against the canonical 530-setting ITC Hall table when applicable.
+pub fn SpaceGroup::from_xyz_ops(
+  xyz_ops : Array[String],
+  number~ : Int32 = 0,
+  hm_symbol~ : String = "",
+) -> SpaceGroup raise CrystalError {
+  from_xyz_ops_with_hall_hint(xyz_ops, number~, hm_symbol~)
 }
 
 ///|
@@ -495,6 +842,130 @@ fn frac_periodic_close(a : Vec3, b : Vec3, tol : Double) -> Bool {
   wrap_half_scalar(a.x - b.x).abs() <= tol &&
   wrap_half_scalar(a.y - b.y).abs() <= tol &&
   wrap_half_scalar(a.z - b.z).abs() <= tol
+}
+
+///|
+/// Computes the Cartesian distance tolerance (Angstrom) corresponding to a fractional tolerance `tol`.
+/// At the default `tol = 1e-4`, yields `0.022 A` (or `tol * max_edge` for very large cells),
+/// collapsing 3-digit CIF special-position rounding (< 0.02 A) while never collapsing
+/// distinct sites separated by > 0.05 A.
+fn effective_cart_tol(lat : Lattice, tol : Double) -> Double {
+  let max_edge = if lat.a >= lat.b {
+    if lat.a >= lat.c {
+      lat.a
+    } else {
+      lat.c
+    }
+  } else if lat.b >= lat.c {
+    lat.b
+  } else {
+    lat.c
+  }
+  let t1 = tol * 220.0
+  let t2 = tol * max_edge
+  if t1 >= t2 {
+    t1
+  } else {
+    t2
+  }
+}
+
+///|
+fn periodic_close_cart(
+  lat : Lattice,
+  a : Vec3,
+  b : Vec3,
+  cart_tol : Double,
+) -> Bool {
+  if frac_periodic_close(a, b, 1.0e-12) &&
+    1.0e-12 * (lat.a + lat.b + lat.c) <= cart_tol {
+    return true
+  }
+  lat.periodic_distance(a, b) <= cart_tol
+}
+
+///|
+/// Snaps a fractional coordinate `frac` onto its exact site-symmetry fixed point
+/// `x_snapped = (1/|G_s|) sum_{g in G_s} (g*x wrapped near x)` whenever a valid
+/// stabilizer subgroup `G_s` maps `frac` within `cart_tol` (Angstrom) of itself.
+fn snap_frac_to_symmetry(
+  sg : SpaceGroup,
+  lat : Lattice,
+  frac : Vec3,
+  cart_tol : Double,
+) -> Vec3 {
+  let wrapped = frac.wrap_unit()
+  let cand : Array[SymOp] = []
+  for op in sg.operations {
+    let img = op.apply_frac_wrapped(wrapped)
+    if periodic_close_cart(lat, img, wrapped, cart_tol) {
+      cand.push(op)
+    }
+  }
+  if cand.length() <= 1 {
+    return wrapped
+  }
+  // Close candidate stabilizer into an exact subgroup of sg
+  let stab = generate_group(cand, max_order=sg.order()) catch {
+    _ => return wrapped
+  }
+  // A true site stabilizer cannot contain a non-identity pure lattice translation
+  for op in stab {
+    if op.is_pure_translation() && !op.is_identity() {
+      return wrapped
+    }
+  }
+  let mut dx = 0.0
+  let mut dy = 0.0
+  let mut dz = 0.0
+  for op in stab {
+    let img = op.apply_frac_wrapped(wrapped)
+    let (df, _) = lat.minimum_image(wrapped, img)
+    dx += df.x
+    dy += df.y
+    dz += df.z
+  }
+  let inv_n = 1.0 / stab.length().to_double()
+  let snapped = Vec3::new(
+    wrapped.x + dx * inv_n,
+    wrapped.y + dy * inv_n,
+    wrapped.z + dz * inv_n,
+  ).wrap_unit()
+  // Verify snapped coordinate stays within cart_tol of input and is fixed by every op in stab
+  if lat.periodic_distance(snapped, wrapped) > cart_tol {
+    return wrapped
+  }
+  for op in stab {
+    if lat.periodic_distance(op.apply_frac_wrapped(snapped), snapped) > 1.0e-6 {
+      return wrapped
+    }
+  }
+  snapped
+}
+
+///|
+fn orbit_multiplicity_cart(
+  sg : SpaceGroup,
+  lat : Lattice,
+  frac : Vec3,
+  cart_tol : Double,
+) -> Int32 {
+  let snapped = snap_frac_to_symmetry(sg, lat, frac, cart_tol)
+  let pts : Array[Vec3] = []
+  for op in sg.operations {
+    let p = op.apply_frac_wrapped(snapped)
+    let mut dup = false
+    for q in pts {
+      if periodic_close_cart(lat, p, q, cart_tol) {
+        dup = true
+        break
+      }
+    }
+    if !dup {
+      pts.push(p)
+    }
+  }
+  pts.length()
 }
 
 ///|

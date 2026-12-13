@@ -41,6 +41,189 @@ test "AFM GSF ASCII grid round-trip and unit conversion" {
 }
 
 ///|
+fn build_raw_gsf(header : String, floats : Array[Double]) -> Bytes {
+  // Encode UTF-8 header manually via ASCII/Unicode helpers
+  let hdr_bytes : Array[Byte] = []
+  for ch in header {
+    let cp = ch.to_int()
+    if cp < 0x80 {
+      hdr_bytes.push(cp.to_byte())
+    } else if cp < 0x800 {
+      hdr_bytes.push((0xC0 | (cp >> 6)).to_byte())
+      hdr_bytes.push((0x80 | (cp & 0x3F)).to_byte())
+    } else {
+      hdr_bytes.push((0xE0 | (cp >> 12)).to_byte())
+      hdr_bytes.push((0x80 | ((cp >> 6) & 0x3F)).to_byte())
+      hdr_bytes.push((0x80 | (cp & 0x3F)).to_byte())
+    }
+  }
+  let pad = 4 - hdr_bytes.length() % 4
+  for _i = 0; _i < pad; _i = _i + 1 {
+    hdr_bytes.push(b'\x00')
+  }
+  for v in floats {
+    let bits = Float::from_double(v).reinterpret_as_uint()
+    hdr_bytes.push((bits & 0xFFU).to_byte())
+    hdr_bytes.push(((bits >> 8) & 0xFFU).to_byte())
+    hdr_bytes.push(((bits >> 16) & 0xFFU).to_byte())
+    hdr_bytes.push(((bits >> 24) & 0xFFU).to_byte())
+  }
+  Bytes::from_array(hdr_bytes)
+}
+
+///|
+test "AFM binary Gwyddion GSF 1.0 round-trip, 4-byte NUL alignment, IEEE-754 LE f32, and units" {
+  // Include 0.0 as first sample (0x00 0x00 0x00 0x00) to verify NUL padding does NOT eat payload zeros,
+  // plus exact IEEE-754 values 1.0 (00 00 80 3F) and -2.5 (00 00 20 C0).
+  let z = [0.0, 1.0, -2.5, 0.39, 42.25, -0.125]
+  let img = @afm.AfmImage::new(3, 2, 150.0, 100.0, z)
+  let raw = img.to_gsf_bytes()
+
+  // 1. Verify exact magic bytes "Gwyddion Simple Field 1.0\n"
+  let magic = "Gwyddion Simple Field 1.0\n"
+  let mut m_idx = 0
+  for ch in magic {
+    assert_eq(raw[m_idx], ch.to_int().to_byte())
+    m_idx += 1
+  }
+
+  // 2. Verify 1..4 NUL padding bytes aligning payload to a 4-byte boundary
+  let mut nul_pos = -1
+  for i = m_idx; i < raw.length(); i = i + 1 {
+    if raw[i] == b'\x00' {
+      nul_pos = i
+      break
+    }
+  }
+  assert_true(nul_pos > m_idx)
+  let pad = 4 - nul_pos % 4
+  assert_true(pad >= 1 && pad <= 4)
+  let data_off = nul_pos + pad
+  assert_eq(data_off % 4, 0)
+  for i = nul_pos; i < data_off; i = i + 1 {
+    assert_eq(raw[i], b'\x00')
+  }
+  assert_eq(raw.length() - data_off, z.length() * 4)
+
+  // 3. Verify exact IEEE-754 little-endian float32 byte encoding of z[0]=0.0, z[1]=1.0, z[2]=-2.5
+  // 0.0f -> 00 00 00 00
+  assert_eq(raw[data_off], b'\x00')
+  assert_eq(raw[data_off + 1], b'\x00')
+  assert_eq(raw[data_off + 2], b'\x00')
+  assert_eq(raw[data_off + 3], b'\x00')
+  // 1.0f -> 00 00 80 3F
+  assert_eq(raw[data_off + 4], b'\x00')
+  assert_eq(raw[data_off + 5], b'\x00')
+  assert_eq(raw[data_off + 6], b'\x80')
+  assert_eq(raw[data_off + 7], b'\x3F')
+  // -2.5f -> 00 00 20 C0
+  assert_eq(raw[data_off + 8], b'\x00')
+  assert_eq(raw[data_off + 9], b'\x00')
+  assert_eq(raw[data_off + 10], b'\x20')
+  assert_eq(raw[data_off + 11], b'\xC0')
+
+  // 4. Round-trip parse via parse_gsf_bytes
+  let parsed = @afm.parse_gsf_bytes(raw)
+  assert_eq(parsed.nx, 3)
+  assert_eq(parsed.ny, 2)
+  assert_true(afm_approx(parsed.width_nm, 150.0, 1.0e-9))
+  assert_true(afm_approx(parsed.height_nm, 100.0, 1.0e-9))
+  for i = 0; i < z.length(); i = i + 1 {
+    assert_true(afm_approx(parsed.z_nm[i], z[i], 1.0e-5))
+  }
+
+  // 5. Verify all 4 NUL padding lengths (pad = 1, 2, 3, 4) with varied header titles
+  for extra = 0; extra < 4; extra = extra + 1 {
+    let mut pad_title = "T"
+    for _j = 0; _j < extra; _j = _j + 1 {
+      pad_title = pad_title + "x"
+    }
+    let hdr = "Gwyddion Simple Field 1.0\nXRes = 2\nYRes = 1\nXReal = 20\nYReal = 10\nXYUnits = nm\nZUnits = nm\nTitle = \{pad_title}\n"
+    let b = build_raw_gsf(hdr, [0.0, 3.25])
+    let img_p = @afm.parse_gsf_bytes(b)
+    assert_true(afm_approx(img_p.get(0, 0), 0.0, 1.0e-6))
+    assert_true(afm_approx(img_p.get(1, 0), 3.25, 1.0e-6))
+  }
+
+  // 6. Unit conversions in binary GSF: meters (m), micrometers (µm / μm / um), nanometers (nm), Angstroms (Å)
+  let si_m_hdr = "Gwyddion Simple Field 1.0\nXRes = 2\nYRes = 2\nXReal = 1.0e-6\nYReal = 2.0e-6\nXYUnits = m\nZUnits = m\nTitle = SI Meters\n"
+  let si_m = @afm.parse_gsf_bytes(
+    build_raw_gsf(si_m_hdr, [0.0, 1.0e-9, 2.5e-9, 5.0e-9]),
+  )
+  assert_true(afm_approx(si_m.width_nm, 1000.0, 1.0e-6))
+  assert_true(afm_approx(si_m.height_nm, 2000.0, 1.0e-6))
+  assert_true(afm_approx(si_m.get(1, 0), 1.0, 1.0e-5))
+  assert_true(afm_approx(si_m.get(1, 1), 5.0, 1.0e-5))
+
+  let unicode_hdr = "Gwyddion Simple Field 1.0\nXRes = 2\nYRes = 1\nXReal = 0.5\nYReal = 0.25\nXYUnits = µm\nZUnits = Å\n"
+  let uni = @afm.parse_gsf_bytes(build_raw_gsf(unicode_hdr, [3.9, 7.8]))
+  assert_true(afm_approx(uni.width_nm, 500.0, 1.0e-6))
+  assert_true(afm_approx(uni.height_nm, 250.0, 1.0e-6))
+  assert_true(afm_approx(uni.get(0, 0), 0.39, 1.0e-5))
+  assert_true(afm_approx(uni.get(1, 0), 0.78, 1.0e-5))
+
+  let greek_um_hdr = "Gwyddion Simple Field 1.0\nXRes = 1\nYRes = 1\nXReal = 1.2\nYReal = 1.2\nXYUnits = μm\nZUnits = pm\n"
+  let greek = @afm.parse_gsf_bytes(build_raw_gsf(greek_um_hdr, [500.0]))
+  assert_true(afm_approx(greek.width_nm, 1200.0, 1.0e-6))
+  assert_true(afm_approx(greek.get(0, 0), 0.5, 1.0e-5))
+}
+
+///|
+test "AFM strict physical unit validation rejects unknown units" {
+  // Unknown XYUnits in binary GSF must raise InvalidFormat
+  let bad_xy_hdr = "Gwyddion Simple Field 1.0\nXRes = 2\nYRes = 1\nXReal = 10\nYReal = 10\nXYUnits = parsecs\nZUnits = nm\n"
+  let bad_xy_failed = try {
+    let _ = @afm.parse_gsf_bytes(build_raw_gsf(bad_xy_hdr, [1.0, 2.0]))
+    false
+  } catch {
+    @afm.InvalidFormat(_) => true
+    _ => false
+  }
+  assert_true(bad_xy_failed)
+
+  // Unknown ZUnits (e.g. non-length voltage unit "V") in binary GSF must raise InvalidFormat
+  let bad_z_hdr = "Gwyddion Simple Field 1.0\nXRes = 2\nYRes = 1\nXReal = 10\nYReal = 10\nXYUnits = nm\nZUnits = V\n"
+  let bad_z_failed = try {
+    let _ = @afm.parse_gsf_bytes(build_raw_gsf(bad_z_hdr, [1.0, 2.0]))
+    false
+  } catch {
+    @afm.InvalidFormat(_) => true
+    _ => false
+  }
+  assert_true(bad_z_failed)
+
+  // Unknown unit in ASCII grid must also raise InvalidFormat
+  let bad_ascii =
+    #|Gwyddion Simple Field 1.0
+    #|XRes = 2
+    #|YRes = 1
+    #|XReal = 10
+    #|YReal = 10
+    #|XYUnits = furlongs
+    #|ZUnits = nm
+    #|1.0 2.0
+    #|
+  let bad_ascii_failed = try {
+    let _ = @afm.from_ascii_grid(bad_ascii)
+    false
+  } catch {
+    @afm.InvalidFormat(_) => true
+    _ => false
+  }
+  assert_true(bad_ascii_failed)
+
+  // Bad magic header must raise InvalidFormat
+  let bad_magic_failed = try {
+    let _ = @afm.parse_gsf_bytes(b"NOT A GSF FILE\x00\x00\x00\x00")
+    false
+  } catch {
+    @afm.InvalidFormat(_) => true
+    _ => false
+  }
+  assert_true(bad_magic_failed)
+}
+
+///|
 test "AFM leveling, row alignment, scar removal, and SrTiO3 0.39 nm step height" {
   // 1. Tilted + bowed + scanline-drifted flat surface -> zero residual roughness
   let nx = 48

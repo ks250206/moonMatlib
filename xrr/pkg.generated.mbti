@@ -19,6 +19,8 @@ pub fn fit_reflectivity(Array[Double], Array[Double], Layer, Array[Layer], Layer
 
 pub fn lookup_neutron_scattering_length_fm(String) -> Double?
 
+pub fn lookup_xray_anomalous(String, Double) -> (Double, Double)
+
 pub fn neutron_sld_from_structure(@crystal.CrystalStructure) -> Double raise XrrError
 
 pub fn qz_grid(Double, Double, Int32) -> Array[Double] raise XrrError
@@ -31,7 +33,7 @@ pub fn simulate_reflectivity(Array[Double], Layer, Array[Layer], Layer, scale? :
 
 pub fn two_theta_to_qz(Double, Double) -> Double raise XrrError
 
-pub fn xray_sld_from_structure(@crystal.CrystalStructure, Double) -> (Double, Double) raise XrrError
+pub fn xray_sld_from_structure(@crystal.CrystalStructure, Double, anomalous? : Map[String, (Double, Double)]) -> (Double, Double) raise XrrError
 
 // Errors
 #derive(Eq, @debug.Debug)
@@ -51,7 +53,7 @@ pub struct Layer {
   roughness_angstrom : Double
 }
 pub fn Layer::from_optical_constants(String, Double, Double, Double, Double, roughness_angstrom? : Double) -> Self raise XrrError
-pub fn Layer::from_structure(String, Double, @crystal.CrystalStructure, ReflectivityProbe, roughness_angstrom? : Double) -> Self raise XrrError
+pub fn Layer::from_structure(String, Double, @crystal.CrystalStructure, ReflectivityProbe, roughness_angstrom? : Double, anomalous? : Map[String, (Double, Double)]) -> Self raise XrrError
 pub fn Layer::new(String, Double, Double, sld_imag? : Double, roughness_angstrom? : Double) -> Self raise XrrError
 pub fn Layer::substrate(String, Double, sld_imag? : Double, roughness_angstrom? : Double) -> Self raise XrrError
 pub fn Layer::vacuum(name? : String) -> Self

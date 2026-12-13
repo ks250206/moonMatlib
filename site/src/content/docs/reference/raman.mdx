@@ -87,7 +87,7 @@ $$
 
 ### Silicon Biaxial Stress Gauge
 
-`silicon_biaxial_stress_mpa(measured_shift_cm1, ref_shift_cm1?) -> Double` converts the optical phonon shift of Si(001) relative to stress-free silicon (`ref_shift_cm1 = 520.5` $\text{cm}^{-1}$) into in-plane biaxial stress (MPa), where compressive stress shifts the peak upward and tensile stress shifts it downward.
+`silicon_biaxial_stress_mpa(measured_shift_cm1, ref_shift_cm1?) -> Double` converts the optical phonon shift of Si(001) relative to stress-free silicon (`ref_shift_cm1 = 520.7` $\text{cm}^{-1}$) into in-plane biaxial stress (De Wolf 1996, $-250\ \text{MPa/cm}^{-1}$), and `silicon_uniaxial_stress_mpa(measured_shift_cm1, ref_shift_cm1?) -> Double` computes uniaxial stress ($-434\ \text{MPa/cm}^{-1}$). Compressive stress shifts the peak upward and tensile stress shifts it downward.
 
 <Aside type="tip">
   Plot the observed spectrum, total fitted envelope, shaded individual vibrational modes, and peak labels directly with `@plot.render_raman_svg(spec, fit)`.

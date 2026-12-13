@@ -24,11 +24,15 @@ pub fn level_polynomial(AfmImage, order? : Int32) -> AfmImage raise AfmError
 
 pub fn measure_step_height(LineProfile, split_fraction? : Double) -> StepHeightResult raise AfmError
 
+pub fn parse_gsf_bytes(Bytes) -> AfmImage raise AfmError
+
 pub fn remove_scars(AfmImage, threshold_sigma? : Double) -> AfmImage raise AfmError
 
 pub fn surface_roughness(AfmImage) -> SurfaceRoughness
 
 pub fn to_ascii_grid(AfmImage) -> String
+
+pub fn to_gsf_bytes(AfmImage) -> Bytes
 
 // Errors
 #derive(Eq, @debug.Debug)
@@ -72,9 +76,11 @@ pub struct AfmImage {
 pub fn AfmImage::dx_nm(Self) -> Double
 pub fn AfmImage::dy_nm(Self) -> Double
 pub fn AfmImage::from_ascii_grid(String) -> Self raise AfmError
+pub fn AfmImage::from_gsf_bytes(Bytes) -> Self raise AfmError
 pub fn AfmImage::get(Self, Int32, Int32) -> Double raise AfmError
 pub fn AfmImage::new(Int32, Int32, Double, Double, Array[Double]) -> Self raise AfmError
 pub fn AfmImage::to_ascii_grid(Self) -> String
+pub fn AfmImage::to_gsf_bytes(Self) -> Bytes
 
 #derive(@debug.Debug)
 pub struct HhcfResult {

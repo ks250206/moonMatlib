@@ -162,12 +162,14 @@ pub fn Layer::from_optical_constants(
 
 ///|
 /// Constructs a `Layer` directly from a `@crystal.CrystalStructure` for the given probe.
+/// For X-ray probes, optional `anomalous` overrides `(f', f'')` per element symbol.
 pub fn Layer::from_structure(
   name : String,
   thickness_angstrom : Double,
   structure : @crystal.CrystalStructure,
   probe : ReflectivityProbe,
   roughness_angstrom~ : Double = 0.0,
+  anomalous~ : Map[String, (Double, Double)] = Map([]),
 ) -> Layer raise XrrError {
   match probe {
     Neutron => {
@@ -175,7 +177,11 @@ pub fn Layer::from_structure(
       Layer::new(name, thickness_angstrom, sld_re, roughness_angstrom~)
     }
     XRay(wavelength) => {
-      let (sld_re, sld_im) = xray_sld_from_structure(structure, wavelength)
+      let (sld_re, sld_im) = xray_sld_from_structure(
+        structure,
+        wavelength,
+        anomalous~,
+      )
       Layer::new(
         name,
         thickness_angstrom,
@@ -267,18 +273,37 @@ pub fn neutron_sld_from_structure(
 }
 
 ///|
-/// Tabulated anomalous X-ray scattering corrections `(f', f'')` at Cu Ka1 (1.540598 A)
-/// (Sasaki / Henke / NIST tables) for common thin-film elements.
+/// Mo Ka1 wavelength in Angstrom (17.479 keV).
+const MO_KA1_ANGSTROM : Double = 0.709319
+
+///|
+/// Tabulated anomalous X-ray scattering corrections `(f', f'')` at Cu Ka1 (1.540598 A, 8.048 keV)
+/// from Sasaki (1989) / Henke (1993) / International Tables for Crystallography Vol. C (H through Bi).
 fn lookup_cuka_anomalous(symbol : String) -> (Double, Double) {
   match symbol {
-    "H" | "D" => (0.0, 0.0)
+    "H" | "D" | "2H" => (0.000, 0.000)
+    "He" => (0.000, 0.000)
+    "Li" => (0.001, 0.000)
+    "Be" => (0.004, 0.001)
+    "B" => (0.009, 0.003)
     "C" => (0.018, 0.009)
     "N" => (0.031, 0.018)
     "O" => (0.049, 0.032)
     "F" => (0.073, 0.053)
+    "Ne" => (0.101, 0.084)
+    "Na" => (0.135, 0.124)
+    "Mg" => (0.173, 0.178)
     "Al" => (0.213, 0.246)
     "Si" => (0.254, 0.330)
+    "P" => (0.295, 0.434)
+    "S" => (0.333, 0.557)
+    "Cl" => (0.364, 0.702)
+    "Ar" => (0.384, 0.871)
+    "K" => (0.391, 1.066)
+    "Ca" => (0.364, 1.286)
+    "Sc" => (0.312, 1.533)
     "Ti" => (0.219, 1.807)
+    "V" => (0.068, 2.111)
     "Cr" => (-0.164, 2.444)
     "Mn" => (-0.530, 2.805)
     "Fe" => (-1.134, 3.197)
@@ -286,16 +311,181 @@ fn lookup_cuka_anomalous(symbol : String) -> (Double, Double) {
     "Ni" => (-3.003, 0.509)
     "Cu" => (-1.965, 0.589)
     "Zn" => (-1.549, 0.678)
+    "Ga" => (-1.285, 0.778)
+    "Ge" => (-1.089, 0.889)
+    "As" => (-0.930, 1.010)
+    "Se" => (-0.799, 1.142)
+    "Br" => (-0.687, 1.286)
+    "Kr" => (-0.620, 1.442)
+    "Rb" => (-0.562, 1.547)
     "Sr" => (-0.542, 1.662)
+    "Y" => (-0.442, 1.838)
     "Zr" => (-0.341, 2.025)
+    "Nb" => (-0.245, 2.466)
+    "Mo" => (-0.140, 2.734)
+    "Tc" => (-0.072, 3.012)
+    "Ru" => (-0.036, 3.296)
+    "Rh" => (-0.025, 3.605)
+    "Pd" => (-0.037, 3.931)
     "Ag" => (-0.066, 4.282)
+    "Cd" => (-0.130, 4.653)
+    "In" => (-0.246, 5.045)
     "Sn" => (-0.619, 5.512)
+    "Sb" => (-0.816, 5.950)
+    "Te" => (-0.840, 6.420)
+    "I" => (-0.805, 6.915)
+    "Xe" => (-0.742, 7.428)
+    "Cs" => (-0.671, 7.960)
     "Ba" => (-0.606, 8.524)
     "La" => (-0.517, 9.152)
+    "Ce" => (-0.860, 9.750)
+    "Pr" => (-1.280, 10.420)
+    "Nd" => (-1.820, 11.120)
+    "Pm" => (-2.510, 11.860)
+    "Sm" => (-3.410, 12.630)
+    "Eu" => (-4.670, 13.450)
+    "Gd" => (-7.620, 11.710)
+    "Tb" => (-9.350, 8.850)
+    "Dy" => (-8.150, 9.400)
+    "Ho" => (-12.100, 3.700)
+    "Er" => (-7.890, 3.920)
+    "Tm" => (-6.800, 4.180)
+    "Yb" => (-6.190, 4.460)
+    "Lu" => (-5.760, 4.760)
+    "Hf" => (-5.450, 5.080)
+    "Ta" => (-5.210, 5.390)
+    "W" => (-5.030, 5.710)
+    "Re" => (-4.880, 6.020)
+    "Os" => (-4.760, 6.320)
+    "Ir" => (-4.650, 6.620)
     "Pt" => (-4.557, 6.926)
     "Au" => (-4.640, 7.288)
+    "Hg" => (-4.600, 7.670)
+    "Tl" => (-4.490, 8.080)
     "Pb" => (-4.287, 8.516)
+    "Bi" => (-4.020, 8.930)
     _ => (0.0, 0.0)
+  }
+}
+
+///|
+/// Tabulated anomalous X-ray scattering corrections `(f', f'')` at Mo Ka1 (0.709319 A, 17.479 keV)
+/// from Sasaki (1989) / International Tables for Crystallography Vol. C (H through Bi).
+fn lookup_moka_anomalous(symbol : String) -> (Double, Double) {
+  match symbol {
+    "H" | "D" | "2H" => (0.000, 0.000)
+    "He" => (0.000, 0.000)
+    "Li" => (0.000, 0.000)
+    "Be" => (0.001, 0.000)
+    "B" => (0.001, 0.001)
+    "C" => (0.003, 0.002)
+    "N" => (0.006, 0.003)
+    "O" => (0.011, 0.006)
+    "F" => (0.017, 0.010)
+    "Ne" => (0.026, 0.017)
+    "Na" => (0.036, 0.025)
+    "Mg" => (0.049, 0.036)
+    "Al" => (0.064, 0.051)
+    "Si" => (0.082, 0.070)
+    "P" => (0.102, 0.094)
+    "S" => (0.125, 0.123)
+    "Cl" => (0.148, 0.159)
+    "Ar" => (0.174, 0.200)
+    "K" => (0.201, 0.250)
+    "Ca" => (0.229, 0.306)
+    "Sc" => (0.254, 0.372)
+    "Ti" => (0.278, 0.446)
+    "V" => (0.299, 0.529)
+    "Cr" => (0.317, 0.624)
+    "Mn" => (0.329, 0.729)
+    "Fe" => (0.336, 0.845)
+    "Co" => (0.335, 0.972)
+    "Ni" => (0.324, 1.112)
+    "Cu" => (0.300, 1.265)
+    "Zn" => (0.259, 1.431)
+    "Ga" => (0.197, 1.608)
+    "Ge" => (0.114, 1.800)
+    "As" => (0.006, 2.006)
+    "Se" => (-0.132, 2.224)
+    "Br" => (-0.307, 2.460)
+    "Kr" => (-0.529, 2.710)
+    "Rb" => (-0.818, 2.976)
+    "Sr" => (-1.204, 3.259)
+    "Y" => (-2.796, 3.557)
+    "Zr" => (-2.967, 0.560)
+    "Nb" => (-2.073, 0.622)
+    "Mo" => (-1.683, 0.688)
+    "Tc" => (-1.425, 0.760)
+    "Ru" => (-1.229, 0.836)
+    "Rh" => (-1.072, 0.917)
+    "Pd" => (-0.941, 1.004)
+    "Ag" => (-0.829, 1.096)
+    "Cd" => (-0.733, 1.193)
+    "In" => (-0.648, 1.296)
+    "Sn" => (-0.574, 1.405)
+    "Sb" => (-0.508, 1.520)
+    "Te" => (-0.449, 1.641)
+    "I" => (-0.398, 1.768)
+    "Xe" => (-0.352, 1.901)
+    "Cs" => (-0.312, 2.041)
+    "Ba" => (-0.278, 2.187)
+    "La" => (-0.249, 2.340)
+    "Ce" => (-0.226, 2.500)
+    "Pr" => (-0.207, 2.667)
+    "Nd" => (-0.194, 2.842)
+    "Pm" => (-0.186, 3.025)
+    "Sm" => (-0.184, 3.214)
+    "Eu" => (-0.187, 3.412)
+    "Gd" => (-0.197, 3.619)
+    "Tb" => (-0.214, 3.834)
+    "Dy" => (-0.239, 4.058)
+    "Ho" => (-0.272, 4.290)
+    "Er" => (-0.315, 4.532)
+    "Tm" => (-0.368, 4.783)
+    "Yb" => (-0.432, 5.044)
+    "Lu" => (-0.508, 5.315)
+    "Hf" => (-0.600, 5.596)
+    "Ta" => (-0.708, 5.888)
+    "W" => (-0.836, 6.191)
+    "Re" => (-0.988, 6.506)
+    "Os" => (-1.168, 6.832)
+    "Ir" => (-1.383, 7.171)
+    "Pt" => (-1.640, 7.523)
+    "Au" => (-1.947, 7.888)
+    "Hg" => (-2.316, 8.268)
+    "Tl" => (-2.765, 8.662)
+    "Pb" => (-3.318, 9.072)
+    "Bi" => (-4.011, 9.498)
+    _ => (0.0, 0.0)
+  }
+}
+
+///|
+/// Wavelength-aware anomalous X-ray scattering correction `(f', f'')` lookup for element `symbol`.
+/// - Near Cu Ka (`|lambda - 1.5406| <= 0.05 A`): exact tabulated Sasaki/Henke Cu Ka values.
+/// - Near Mo Ka (`|lambda - 0.7093| <= 0.03 A`): exact tabulated Sasaki/Henke Mo Ka values.
+/// - Other wavelengths: applies off-edge dispersion scaling `(lambda / lambda_ref)^2` relative
+///   to the nearest tabulated reference line (Mo Ka for `lambda < 1.1 A`, Cu Ka for `lambda >= 1.1 A`).
+/// For synchrotron energies near an absorption edge, pass explicit `(f', f'')` overrides via
+/// `xray_sld_from_structure(..., anomalous=...)` or `Layer::from_optical_constants(...)`.
+pub fn lookup_xray_anomalous(
+  symbol : String,
+  wavelength_angstrom : Double,
+) -> (Double, Double) {
+  if (wavelength_angstrom - CU_KA1_ANGSTROM).abs() <= 0.05 {
+    lookup_cuka_anomalous(symbol)
+  } else if (wavelength_angstrom - MO_KA1_ANGSTROM).abs() <= 0.03 {
+    lookup_moka_anomalous(symbol)
+  } else if wavelength_angstrom < 1.1 {
+    let (fp, fpp) = lookup_moka_anomalous(symbol)
+    let ratio = wavelength_angstrom / MO_KA1_ANGSTROM
+    let scale = ratio * ratio
+    (fp * scale, fpp * scale)
+  } else {
+    let (fp, fpp) = lookup_cuka_anomalous(symbol)
+    let ratio = wavelength_angstrom / CU_KA1_ANGSTROM
+    let scale = ratio * ratio
+    (fp * scale, fpp * scale)
   }
 }
 
@@ -305,11 +495,12 @@ fn lookup_cuka_anomalous(symbol : String) -> (Double, Double) {
 ///
 /// Uses `SLD_real = r_e * sum_i n_i*(Z_i + f'_i) / V * 1e6` and
 /// `SLD_imag = r_e * sum_i n_i*f''_i / V * 1e6`.
-/// For Cu Ka wavelengths (`1.50 .. 1.58 A`), built-in anomalous dispersion corrections `(f', f'')`
-/// are applied; for other wavelengths, Thomson scattering `(f' = 0, f'' = 0)` is used.
+/// Uses built-in wavelength-aware anomalous dispersion tables (exact at Cu Ka and Mo Ka,
+/// `lambda^2`-scaled off-edge elsewhere), overridable per element via `anomalous`.
 pub fn xray_sld_from_structure(
   structure : @crystal.CrystalStructure,
   wavelength_angstrom : Double,
+  anomalous~ : Map[String, (Double, Double)] = Map([]),
 ) -> (Double, Double) raise XrrError {
   if wavelength_angstrom <= 0.0 ||
     wavelength_angstrom.is_nan() ||
@@ -320,17 +511,20 @@ pub fn xray_sld_from_structure(
   if vol <= 0.0 || vol.is_nan() || vol.is_inf() {
     raise InvalidLayer("crystal structure has invalid unit-cell volume")
   }
-  let use_cuka = (wavelength_angstrom - CU_KA1_ANGSTROM).abs() <= 0.04
   let sites = structure.expanded_sites()
   let mut sum_re = 0.0
   let mut sum_im = 0.0
   for s in sites {
     for o in s.occupancies {
       let z = o.species.element.z.to_double()
-      let (fp, fpp) = if use_cuka {
-        lookup_cuka_anomalous(o.species.element.symbol)
-      } else {
-        (0.0, 0.0)
+      let sym = o.species.element.symbol
+      let (fp, fpp) = match anomalous.get(o.species.label()) {
+        Some(pair) => pair
+        None =>
+          match anomalous.get(sym) {
+            Some(pair) => pair
+            None => lookup_xray_anomalous(sym, wavelength_angstrom)
+          }
       }
       sum_re += o.occupancy * (z + fp)
       sum_im += o.occupancy * fpp
@@ -539,16 +733,13 @@ fn parratt_single_qz(qz : Double, media : Array[Layer]) -> Double {
     } else {
       c_div(c_sub(kj, kj1), denom)
     }
-    // Névot-Croce roughness factor at interface (j, j+1):
-    // exp(-2 * k_{z,j} * k_{z,j+1} * sigma_{j+1}^2)
+    // Standard Névot-Croce (1980) roughness factor at interface (j, j+1):
+    // exp(-2 * k_{z,j} * k_{z,j+1} * sigma_{j+1}^2) with Im(k_{z}) >= 0 (consistent with refnx/GenX).
     let sigma = media[j + 1].roughness_angstrom
     let r_j = if sigma > 0.0 {
       let prod = c_mul(kj, kj1)
       let s2 = -2.0 * sigma * sigma
-      // Guard unphysical growth if both layers are deeply evanescent
-      let exp_re = (s2 * prod.re).min(0.0)
-      let exp_im = s2 * prod.im
-      c_mul(r_fresnel, c_exp({ re: exp_re, im: exp_im, }))
+      c_mul(r_fresnel, c_exp({ re: s2 * prod.re, im: s2 * prod.im, }))
     } else {
       r_fresnel
     }

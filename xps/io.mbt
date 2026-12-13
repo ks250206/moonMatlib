@@ -11,6 +11,7 @@ pub struct VamasBlock {
   sample_id : String
   species : String
   transition : String
+  work_function : Double
   spectrum : XpsSpectrum
 }
 
@@ -184,7 +185,10 @@ pub fn parse_xps_xy(
 
 ///|
 /// Parses a VAMAS ISO 14976 (`.vms`) regular-format XPS file containing one or more blocks.
-/// Automatically converts Kinetic Energy axes to Binding Energy (`BE = h*nu - KE`) when needed.
+/// Reads the analyser work function `phi` (ISO 14976 block parameter 25) and converts Kinetic
+/// Energy axes to Binding Energy via the CasaXPS / ISO 14976 convention `BE = h*nu - KE - phi`
+/// (preserving Binding Energy axes as-is). Also handles ISO 14976 experiment-header inclusion/
+/// exclusion lists (40 block-parameter flags) and MAP/MAPDP header layouts.
 pub fn parse_vamas(text : String) -> Array[VamasBlock] raise XpsError {
   let lines = split_lines(text)
   if lines.length() < 30 {
@@ -205,28 +209,54 @@ pub fn parse_vamas(text : String) -> Array[VamasBlock] raise XpsError {
   idx = 5
   let n_comments = parse_int_line(lines, idx)
   idx += 1 + n_comments
-  // experiment_mode (e.g. NORM / MAP / SDP)
+  // experiment_mode (e.g. NORM / MAP / MAPDP / SDP / MAPSV / MAPSVDP / SDPSV / SEM)
   let exp_mode = to_lower_ascii(trim_ascii(lines[idx]))
   idx += 1
   // scan_mode (e.g. REGULAR)
   let scan_mode = to_lower_ascii(trim_ascii(lines[idx]))
   idx += 1
-  // For MAP/MAPDP/NORM/SDP: optional spectral regions count
+  // For MAP/MAPDP/NORM/SDP: number of spectral regions (1 line)
   if exp_mode == "map" ||
     exp_mode == "mapdp" ||
     exp_mode == "norm" ||
     exp_mode == "sdp" {
     idx += 1 // num_spectral_regions
   }
+  // ISO 14976 MAP / MAPDP: 3 integer lines (analysis_positions, discrete_x, discrete_y)
   if exp_mode == "map" || exp_mode == "mapdp" {
-    idx += 4 // analysis_positions, discrete_x, discrete_y, num_fov
+    idx += 3
   }
   // num_exp_vars
   let n_exp_vars = parse_int_line(lines, idx)
   idx += 1 + 2 * n_exp_vars // label + unit per exp var
-  // num_inclusion_entries (parameter inclusion/exclusion list)
+  // Parameter inclusion/exclusion list (ISO 14976, 40 1-indexed block parameters):
+  // n_incl == 0: all 40 parameters included in every block
+  // n_incl > 0:  inclusion list for blocks 2..N (block 1 always includes all 40)
+  // n_incl < 0:  exclusion list of |n_incl| items for blocks 2..N
   let n_incl = parse_int_line(lines, idx)
-  idx += 1 + n_incl
+  idx += 1
+  let param_included = Array::make(41, true)
+  if n_incl > 0 {
+    for k = 1; k <= 40; k = k + 1 {
+      param_included[k] = false
+    }
+    for _j = 0; _j < n_incl; _j = _j + 1 {
+      let pnum = parse_int_line(lines, idx)
+      idx += 1
+      if pnum >= 1 && pnum <= 40 {
+        param_included[pnum] = true
+      }
+    }
+  } else if n_incl < 0 {
+    let n_excl = -n_incl
+    for _j = 0; _j < n_excl; _j = _j + 1 {
+      let pnum = parse_int_line(lines, idx)
+      idx += 1
+      if pnum >= 1 && pnum <= 40 {
+        param_included[pnum] = false
+      }
+    }
+  }
   // num_manual_blocks
   let n_manual = parse_int_line(lines, idx)
   idx += 1 + n_manual
@@ -242,85 +272,196 @@ pub fn parse_vamas(text : String) -> Array[VamasBlock] raise XpsError {
     raise InvalidSpectrum("VAMAS file declares \{n_blocks} blocks")
   }
   let blocks : Array[VamasBlock] = []
-  // Parse each block sequentially (ISO 14976 standard XPS REGULAR block layout)
-  for _b = 0; _b < n_blocks; _b = _b + 1 {
+  // Persistent block state inherited when optional parameters are omitted in blocks 2..N
+  let mut technique = "xps"
+  let mut source_energy = 1486.68
+  let mut work_function = 0.0
+  let mut species = ""
+  let mut transition = ""
+  let mut abscissa_label = "binding energy"
+  let mut abs_start = 0.0
+  let mut abs_step = 1.0
+  let mut n_vars = 1
+  // Parse each block sequentially (ISO 14976 block layout with 40 optional parameters)
+  for b = 0; b < n_blocks; b = b + 1 {
     if idx >= lines.length() {
       break
     }
+    let has_p = fn(k : Int32) -> Bool { b == 0 || param_included[k] }
     let block_id = trim_ascii(lines[idx])
     idx += 1
     let sample_id = trim_ascii(lines[idx])
     idx += 1
-    // Date/time: year, month, day, hours, minutes, seconds, gmt_offset (7 lines)
-    idx += 7
-    // Block comment lines
-    let n_b_comm = parse_int_line(lines, idx)
-    idx += 1 + n_b_comm
-    // Technique (e.g. XPS)
-    let technique = to_lower_ascii(trim_ascii(lines[idx]))
-    idx += 1
-    if exp_mode == "map" || exp_mode == "mapdp" {
-      idx += 2 // x_coord, y_coord
+    // Params 1..7: year, month, day, hours, minutes, seconds, gmt_offset
+    for k = 1; k <= 7; k = k + 1 {
+      if has_p(k) {
+        idx += 1
+      }
     }
-    // Values of experimental variables
-    idx += n_exp_vars
-    // Analysis source label
-    idx += 1
-    // Optional sputtering ion info if technique includes SNMS/SIMS/FABMS/ISS
-    if contains_substr(technique, "sims") || contains_substr(technique, "iss") {
+    // Param 8: block comment lines
+    if has_p(8) {
+      let n_b_comm = parse_int_line(lines, idx)
+      idx += 1 + n_b_comm
+    }
+    // Param 9: technique (e.g. XPS)
+    if has_p(9) {
+      technique = to_lower_ascii(trim_ascii(lines[idx]))
+      idx += 1
+    }
+    // Param 10: x_coord, y_coord (MAP / MAPDP)
+    if has_p(10) && (exp_mode == "map" || exp_mode == "mapdp") {
+      idx += 2
+    }
+    // Param 11: values of experimental variables
+    if has_p(11) {
+      idx += n_exp_vars
+    }
+    // Param 12: analysis source label
+    if has_p(12) {
+      idx += 1
+    }
+    // Param 13: sputtering ion info if technique includes SIMS/ISS/SNMS/FABMS
+    if has_p(13) &&
+      (
+        contains_substr(technique, "sims") ||
+        contains_substr(technique, "iss") ||
+        contains_substr(technique, "snms") ||
+        contains_substr(technique, "fabms")
+      ) {
       idx += 3
     }
-    // Analysis source characteristic energy (eV)
-    let source_energy = parse_double_line(lines, idx)
-    idx += 1
-    // Analysis source strength, beam width x, beam width y (3 lines)
-    idx += 3
-    if exp_mode == "map" || exp_mode == "mapdp" || exp_mode == "mapsv" {
-      idx += 2 // field of view x, y
+    // Param 14: analysis source characteristic energy (eV)
+    if has_p(14) {
+      source_energy = parse_double_line(lines, idx)
+      idx += 1
     }
-    // Analysis source polar angle, azimuth (2 lines)
-    idx += 2
-    // Analyzer mode (FAT / FRR)
-    idx += 1
-    // Analyzer pass energy or retard ratio
-    idx += 1
-    // Magnification
-    idx += 1
-    // Analyzer work function or acceptance energy
-    idx += 1
-    // Target bias
-    idx += 1
-    // Analysis width x, y (2 lines)
-    idx += 2
-    // Analyzer axis takeoff polar angle, azimuth (2 lines)
-    idx += 2
-    // Species label & transition/charge state label
-    let species = trim_ascii(lines[idx])
-    idx += 1
-    let transition = trim_ascii(lines[idx])
-    idx += 1
-    // Charge of detected particle (-1 for electrons)
-    idx += 1
-    // Abscissa label, units, start, increment
-    let abscissa_label = to_lower_ascii(trim_ascii(lines[idx]))
-    idx += 1
-    idx += 1 // abscissa units (e.g. eV)
-    let abs_start = parse_double_line(lines, idx)
-    idx += 1
-    let abs_step = parse_double_line(lines, idx)
-    idx += 1
-    // Number of corresponding variables
-    let n_vars = parse_int_line(lines, idx)
-    idx += 1
-    // For each variable: label + units
-    idx += 2 * n_vars
-    // Signal mode, signal collection time, num scans, source time correction (4 lines)
-    idx += 4
-    // Sample normal polar tilt, azimuth, sample rotation angle (3 lines)
-    idx += 3
-    // Additional numerical parameters
-    let n_add_params = parse_int_line(lines, idx)
-    idx += 1 + 3 * n_add_params // label, unit, value per param
+    // Param 15: analysis source strength
+    if has_p(15) {
+      idx += 1
+    }
+    // Param 16: analysis source beam width x, y (2 lines)
+    if has_p(16) {
+      idx += 2
+    }
+    // Param 17: field of view x, y (MAP / MAPDP / MAPSV / MAPSVDP / SEM)
+    if has_p(17) &&
+      (
+        exp_mode == "map" ||
+        exp_mode == "mapdp" ||
+        exp_mode == "mapsv" ||
+        exp_mode == "mapsvdp" ||
+        exp_mode == "sem"
+      ) {
+      idx += 2
+    }
+    // Param 18: first linescan start x, y, finish x, y (MAPSV / MAPSVDP / SEM)
+    if has_p(18) &&
+      (exp_mode == "mapsv" || exp_mode == "mapsvdp" || exp_mode == "sem") {
+      idx += 4
+    }
+    // Param 19: analysis source polar angle
+    if has_p(19) {
+      idx += 1
+    }
+    // Param 20: analysis source azimuth
+    if has_p(20) {
+      idx += 1
+    }
+    // Param 21: analyzer mode (FAT / FRR)
+    if has_p(21) {
+      idx += 1
+    }
+    // Param 22: analyzer pass energy or retard ratio
+    if has_p(22) {
+      idx += 1
+    }
+    // Param 23: differential width (AES diff only)
+    if has_p(23) && technique == "aes diff" {
+      idx += 1
+    }
+    // Param 24: magnification of analyzer transfer lens
+    if has_p(24) {
+      idx += 1
+    }
+    // Param 25: analyzer work function or acceptance energy (eV)
+    if has_p(25) {
+      work_function = parse_double_line(lines, idx)
+      idx += 1
+    }
+    // Param 26: target bias
+    if has_p(26) {
+      idx += 1
+    }
+    // Param 27: analysis width x, y (2 lines)
+    if has_p(27) {
+      idx += 2
+    }
+    // Param 28: analyzer axis takeoff polar angle, azimuth (2 lines)
+    if has_p(28) {
+      idx += 2
+    }
+    // Param 29: species label
+    if has_p(29) {
+      species = trim_ascii(lines[idx])
+      idx += 1
+    }
+    // Param 30: transition/charge state label
+    if has_p(30) {
+      transition = trim_ascii(lines[idx])
+      idx += 1
+    }
+    // Param 31: charge of detected particle (-1 for electrons)
+    if has_p(31) {
+      idx += 1
+    }
+    // Param 32: abscissa label, units, start, increment (REGULAR scan mode)
+    if has_p(32) && scan_mode == "regular" {
+      abscissa_label = to_lower_ascii(trim_ascii(lines[idx]))
+      idx += 1
+      idx += 1 // abscissa units (e.g. eV)
+      abs_start = parse_double_line(lines, idx)
+      idx += 1
+      abs_step = parse_double_line(lines, idx)
+      idx += 1
+    }
+    // Param 33: number of corresponding variables + (label, units) per variable
+    if has_p(33) {
+      n_vars = parse_int_line(lines, idx)
+      idx += 1 + 2 * n_vars
+    }
+    // Param 34..37: signal mode, collection time, num scans, signal time correction
+    for k = 34; k <= 37; k = k + 1 {
+      if has_p(k) {
+        idx += 1
+      }
+    }
+    // Param 38: sputtering source (7 lines; depth-profile modes for electron/photon techniques)
+    if has_p(38) &&
+      (
+        exp_mode == "sdp" ||
+        exp_mode == "mapdp" ||
+        exp_mode == "sdpsv" ||
+        exp_mode == "mapsvdp"
+      ) &&
+      (
+        technique == "xps" ||
+        technique == "ups" ||
+        contains_substr(technique, "aes") ||
+        technique == "edp" ||
+        technique == "els" ||
+        technique == "xrf"
+      ) {
+      idx += 7
+    }
+    // Param 39: sample normal polar tilt, azimuth, sample rotation angle (3 lines)
+    if has_p(39) {
+      idx += 3
+    }
+    // Param 40: additional numerical parameters
+    if has_p(40) {
+      let n_add_params = parse_int_line(lines, idx)
+      idx += 1 + 3 * n_add_params // label, unit, value per param
+    }
     // Future upgrade block entries
     idx += n_fut_blk
     // Number of ordinate values (total = n_points * n_vars)
@@ -339,12 +480,8 @@ pub fn parse_vamas(text : String) -> Array[VamasBlock] raise XpsError {
     let iy = Array::make(n_pts, 0.0)
     // Read primary channel (channel 0 of each n_vars group)
     for p = 0; p < n_pts; p = p + 1 {
-      let x_val = if scan_mode == "regular" {
-        abs_start + p.to_double() * abs_step
-      } else {
-        abs_start + p.to_double() * abs_step
-      }
-      be[p] = if is_ke { source_energy - x_val } else { x_val }
+      let x_val = abs_start + p.to_double() * abs_step
+      be[p] = if is_ke { source_energy - x_val - work_function } else { x_val }
       iy[p] = parse_double_line(lines, idx)
       idx += n_vars
     }
@@ -356,7 +493,14 @@ pub fn parse_vamas(text : String) -> Array[VamasBlock] raise XpsError {
       Custom(source_energy)
     }
     let spec = XpsSpectrum::new(be, iy, source~)
-    blocks.push({ block_id, sample_id, species, transition, spectrum: spec, })
+    blocks.push({
+      block_id,
+      sample_id,
+      species,
+      transition,
+      work_function,
+      spectrum: spec,
+    })
   }
   blocks
 }

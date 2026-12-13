@@ -52,7 +52,11 @@ pub struct WilliamsonHallPoint {
 #derive(Debug)
 pub struct WilliamsonHallResult {
   /// Volume-weighted crystallite size `D` in nanometers (nm).
+  /// When `intercept <= 0` (no measurable size broadening or unphysical negative intercept),
+  /// `size_valid` is `false` and `crystallite_size_nm` is `0.0` (finite sentinel for downstream formatters).
   crystallite_size_nm : Double
+  /// `true` when the linear regression intercept is strictly positive and `crystallite_size_nm` is physically valid.
+  size_valid : Bool
   /// Dimensionless microstrain `epsilon` (e.g. `0.002` = 0.2%).
   microstrain : Double
   /// Microstrain in percent (`microstrain * 100`).
@@ -208,13 +212,15 @@ pub fn williamson_hall_analysis(
     ss_res += r * r
   }
   let r_squared = if syy > 1.0e-18 { 1.0 - ss_res / syy } else { 1.0 }
-  let size_nm = if intercept > 1.0e-12 {
+  let size_valid = intercept > 1.0e-12
+  let size_nm = if size_valid {
     k_shape * wavelength_angstrom / intercept * 0.1
   } else {
-    1.0e6
+    0.0
   }
   {
     crystallite_size_nm: size_nm,
+    size_valid,
     microstrain: slope,
     microstrain_pct: slope * 100.0,
     intercept,
@@ -229,15 +235,16 @@ pub fn williamson_hall_analysis(
 /// Microstructure parameters extracted from a Thompson-Cox-Hastings (TCH-pV) or Caglioti profile.
 #derive(Debug)
 pub struct ProfileMicrostructure {
-  /// Gaussian microstrain `epsilon_G = (pi / 180) * sqrt(max(U - U_inst, 0)) / (4 * sqrt(2 ln 2))` (%).
+  /// Gaussian RMS microstrain `epsilon_G = (pi / 180) * sqrt(max(U - U_inst, 0)) / (4 * sqrt(2 ln 2))` (%).
   gaussian_strain_pct : Double
-  /// Effective crystallite size estimated from W (or Lorentzian size broadening) at `ref_2theta` (nm).
+  /// Effective crystallite size estimated from size-only broadening (`W - W_inst` and TCH Lorentzian `Y / cos(theta)`) at `ref_2theta` (nm).
   apparent_size_nm : Double
 }
 
 ///|
-/// Estimates Gaussian microstrain (%) and apparent crystallite size (nm) from refined
-/// Caglioti/TCH profile parameters `(U, W)` relative to instrumental `(u_inst, w_inst)`.
+/// Estimates Gaussian RMS microstrain (%) and apparent crystallite size (nm) from refined
+/// Caglioti/TCH profile parameters `(U, W, Y)` relative to instrumental `(u_inst, w_inst)`,
+/// separating size broadening from strain broadening (`U`, `X`).
 pub fn microstructure_from_profile(
   profile : ProfileParams,
   wavelength_angstrom : Double,
@@ -247,25 +254,31 @@ pub fn microstructure_from_profile(
   k_shape~ : Double = 0.9,
 ) -> ProfileMicrostructure raise XrdError {
   let du = if profile.u > u_inst { profile.u - u_inst } else { 0.0 }
-  // H_G = sqrt(U) * tan(theta) deg -> beta_strain(rad) = sqrt(U) * (pi/180) * tan(theta) = 4 * eps * tan(theta)
-  let eps_g = du.sqrt() * DEG_TO_RAD / 4.0
-  let (fwhm_obs, _) = profile.fwhm_and_eta(ref_two_theta_deg)
-  let fwhm_inst = if w_inst > 0.0 || u_inst > 0.0 {
-    let t = @math.tan(0.5 * ref_two_theta_deg * DEG_TO_RAD)
-    let h2 = u_inst * t * t + w_inst
-    if h2 > 0.0 {
-      h2.sqrt()
-    } else {
-      0.0
+  // H_G,strain(rad) = sqrt(U - U_inst) * (pi/180) * tan(theta) = 4 * sqrt(2 ln 2) * eps_G * tan(theta)
+  let eps_g = du.sqrt() * DEG_TO_RAD / (4.0 * (2.0 * LN2).sqrt())
+  let dw = if profile.w > w_inst { profile.w - w_inst } else { 0.0 }
+  let hg_size = dw.sqrt()
+  let beta_size_deg = match profile.model {
+    ThompsonCoxHastings => {
+      let cos_t = @math.cos(0.5 * ref_two_theta_deg * DEG_TO_RAD)
+      let hl_size = if profile.eta1 > 0.0 && cos_t > 1.0e-6 {
+        profile.eta1 / cos_t
+      } else {
+        0.0
+      }
+      if hg_size > 0.0 || hl_size > 0.0 {
+        tch_fwhm_eta(hg_size, hl_size).0
+      } else {
+        0.0
+      }
     }
-  } else {
-    0.0
+    PseudoVoigt => hg_size
   }
   let size_nm = scherrer_size_nm(
     ref_two_theta_deg,
-    fwhm_obs,
+    beta_size_deg,
     wavelength_angstrom,
-    fwhm_inst_deg=fwhm_inst,
+    fwhm_inst_deg=0.0,
     k_shape~,
   )
   { gaussian_strain_pct: eps_g * 100.0, apparent_size_nm: size_nm, }

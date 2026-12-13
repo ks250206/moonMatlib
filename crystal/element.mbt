@@ -164,10 +164,15 @@ fn normalize_element_case(sym : String) -> String {
 }
 
 ///|
-pub fn Element::from_symbol(symbol : String) -> Element raise CrystalError {
+fn is_ascii_alpha(ch : Char) -> Bool {
+  (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')
+}
+
+///|
+fn try_element_from_symbol(symbol : String) -> Element? {
   let norm = normalize_element_case(symbol)
   if norm == "D" || norm == "T" {
-    return {
+    return Some({
       z: 1,
       symbol: "H",
       atomic_weight: if norm == "D" {
@@ -175,15 +180,23 @@ pub fn Element::from_symbol(symbol : String) -> Element raise CrystalError {
       } else {
         3.0160
       },
-    }
+    })
   }
   for i = 0; i < periodic_table.length(); i = i + 1 {
     let (s, w) = periodic_table[i]
     if s == norm {
-      return { z: i + 1, symbol: s, atomic_weight: w, }
+      return Some({ z: i + 1, symbol: s, atomic_weight: w, })
     }
   }
-  raise InvalidElement("unknown element symbol '\{symbol}'")
+  None
+}
+
+///|
+pub fn Element::from_symbol(symbol : String) -> Element raise CrystalError {
+  match try_element_from_symbol(symbol) {
+    Some(e) => e
+    None => raise InvalidElement("unknown element symbol '\{symbol}'")
+  }
 }
 
 ///|
@@ -200,7 +213,36 @@ pub fn Species::new(element : Element, charge~ : Int32 = 0) -> Species {
 }
 
 ///|
-/// Parses a species string such as `"Si"`, `"Fe3+"`, `"Fe+3"`, `"O2-"`, `"O-2"`, `"Na+"`, `"Cl-"`, `"Al1"`.
+/// Parses a numeric magnitude prefix/body for a formal charge (supporting integer
+/// or decimal strings like `"3"` or `"2.5"`, returning the integer part without
+/// concatenating fractional digits). Returns `None` if any invalid character appears.
+fn parse_charge_magnitude(
+  chars : Array[Char],
+  start : Int32,
+  end : Int32,
+) -> (Bool, Int32)? {
+  let mut has_digit = false
+  let mut seen_dot = false
+  let mut int_part = 0
+  for k = start; k < end; k = k + 1 {
+    let ch = chars[k]
+    if ch >= '0' && ch <= '9' {
+      has_digit = true
+      if !seen_dot {
+        int_part = int_part * 10 + (ch.to_int() - '0'.to_int())
+      }
+    } else if ch == '.' && !seen_dot {
+      seen_dot = true
+    } else {
+      return None
+    }
+  }
+  Some((has_digit, int_part))
+}
+
+///|
+/// Parses a species string such as `"Si"`, `"Fe3+"`, `"Fe+3"`, `"Fe2.5+"`, `"O2-"`,
+/// `"O-2"`, `"Na+"`, `"Cl-"`, or CIF atom-site labels such as `"Al1"`, `"Oa1"`, `"OH1"`, `"C_a1"`.
 pub fn Species::parse(s : String) -> Species raise CrystalError {
   let trimmed = StringBuilder()
   for ch in s {
@@ -212,51 +254,80 @@ pub fn Species::parse(s : String) -> Species raise CrystalError {
   if chars.is_empty() {
     raise InvalidElement("empty species string")
   }
-  // Extract leading alphabetic element symbol (1 or 2 letters)
-  let mut i = 0
-  let sym_buf = StringBuilder()
-  while i < chars.length() &&
-        (
-          (chars[i] >= 'A' && chars[i] <= 'Z') ||
-          (chars[i] >= 'a' && chars[i] <= 'z')
-        ) {
-    sym_buf.write_char(chars[i])
-    i = i + 1
-  }
-  let sym = sym_buf.to_string()
-  if sym.is_empty() {
+  if !is_ascii_alpha(chars[0]) {
     raise InvalidElement("no element symbol found in '\{s}'")
   }
-  let elem = Element::from_symbol(sym)
-  if i >= chars.length() {
+  // Extract valid 2-letter or 1-letter element prefix.
+  // Try 2-letter element first when second character is alphabetic; fall back to
+  // 1-letter element when 2-letter prefix is not a real element (e.g. "Oa1" -> "O", "OH1" -> "O").
+  let mut i = 0
+  let mut elem_opt : Element? = None
+  if chars.length() >= 2 && is_ascii_alpha(chars[1]) {
+    let two = StringBuilder()
+    two.write_char(chars[0])
+    two.write_char(chars[1])
+    match try_element_from_symbol(two.to_string()) {
+      Some(e) => {
+        elem_opt = Some(e)
+        i = 2
+      }
+      None => ()
+    }
+  }
+  if elem_opt is None {
+    let one = chars[0].to_string()
+    match try_element_from_symbol(one) {
+      Some(e) => {
+        elem_opt = Some(e)
+        i = 1
+      }
+      None => raise InvalidElement("unknown element symbol in '\{s}'")
+    }
+  }
+  let elem = elem_opt.unwrap()
+  let n = chars.length()
+  if i >= n {
     return { element: elem, charge: 0, }
   }
-  // Parse optional charge suffix: "3+", "+3", "2-", "-2", "+", "-"
-  // Note: pure trailing digits like "O1" or "Fe2" (CIF labels) have charge 0.
-  let mut has_sign = false
-  let mut sign = 1
-  let mut digits = 0
-  let mut has_digits = false
-  while i < chars.length() {
-    let ch = chars[i]
-    if ch == '+' {
-      has_sign = true
-      sign = 1
-    } else if ch == '-' {
-      has_sign = true
-      sign = -1
-    } else if ch >= '0' && ch <= '9' {
-      has_digits = true
-      digits = digits * 10 + (ch.to_int() - '0'.to_int())
+  // Check for repeated pure signs such as "Fe++" or "O--"
+  let mut all_plus = true
+  let mut all_minus = true
+  for k = i; k < n; k = k + 1 {
+    if chars[k] != '+' {
+      all_plus = false
     }
-    i = i + 1
+    if chars[k] != '-' {
+      all_minus = false
+    }
   }
-  let charge = if !has_sign {
-    0
-  } else if has_digits {
-    sign * digits
+  if all_plus {
+    return { element: elem, charge: n - i, }
+  }
+  if all_minus {
+    return { element: elem, charge: -(n - i), }
+  }
+  // Parse optional formal charge suffix:
+  //   Form 1: "+3", "-2", "+2.5", "-1.5"
+  //   Form 2: "3+", "2-", "2.5+", "1.5-"
+  // Any other suffix (e.g. CIF labels "1", "a1", "H1", "_a1", "1-a") has charge 0.
+  let first = chars[i]
+  let last = chars[n - 1]
+  let charge = if first == '+' || first == '-' {
+    let sign = if first == '+' { 1 } else { -1 }
+    match parse_charge_magnitude(chars, i + 1, n) {
+      Some((true, mag)) => sign * mag
+      Some((false, _)) => sign
+      None => 0
+    }
+  } else if last == '+' || last == '-' {
+    let sign = if last == '+' { 1 } else { -1 }
+    match parse_charge_magnitude(chars, i, n - 1) {
+      Some((true, mag)) => sign * mag
+      Some((false, _)) => sign
+      None => 0
+    }
   } else {
-    sign
+    0
   }
   { element: elem, charge, }
 }

@@ -1117,3 +1117,977 @@ test "rotated orthogonal cell periodic neighbors and skewed unreduced minimum_im
   )
   assert_true(approx(d_rev, 0.0049, 1.0e-9))
 }
+
+///|
+test "F-01: 3-digit CIF special-position snapping (ZnO P6_3mc), close distinct sites, and multiplicity validation" {
+  // 1. ZnO wurtzite CIF with 3-digit rounded special positions (0.333, 0.667, z)
+  let zno_cif =
+    #|data_ZnO_3digit
+    #|_cell_length_a 3.249
+    #|_cell_length_b 3.249
+    #|_cell_length_c 5.207
+    #|_cell_angle_alpha 90
+    #|_cell_angle_beta 90
+    #|_cell_angle_gamma 120
+    #|_space_group_name_H-M_alt 'P 6_3 m c'
+    #|loop_
+    #|  _atom_site_label
+    #|  _atom_site_type_symbol
+    #|  _atom_site_symmetry_multiplicity
+    #|  _atom_site_fract_x
+    #|  _atom_site_fract_y
+    #|  _atom_site_fract_z
+    #|  Zn1 Zn2+ 2 0.333 0.667 0.000
+    #|  O1  O2-  2 0.333 0.667 0.382
+    #|
+  let zno = @crystal.CrystalStructure::from_cif(zno_cif)
+  assert_eq(zno.space_group.number, 186)
+  let exp = zno.expanded_sites()
+  assert_eq(exp.length(), 4)
+  assert_true(approx(zno.density_g_cm3(), 5.677, 0.02))
+  assert_eq(zno.wyckoff_labels(), ["2b", "2b"])
+  // Verify coordinates were snapped to exact (1/3, 2/3, 0) / (2/3, 1/3, 0.5)
+  let mut found_exact_zn = false
+  for s in exp {
+    if s.label == "Zn1" && approx(s.frac.z, 0.0, 1.0e-9) {
+      assert_true(approx(s.frac.x, 1.0 / 3.0, 1.0e-9))
+      assert_true(approx(s.frac.y, 2.0 / 3.0, 1.0e-9))
+      found_exact_zn = true
+    }
+  }
+  assert_true(found_exact_zn)
+
+  // 2. Same 3-digit coordinates constructed directly (without CIF multiplicity tag)
+  let zno_direct = @crystal.CrystalStructure::new(
+    "ZnO_direct",
+    @crystal.Lattice::hexagonal(3.249, 5.207),
+    @crystal.SpaceGroup::from_hm("P6_3mc"),
+    [
+      @crystal.Site::single("Zn1", "Zn", @crystal.Vec3::new(0.333, 0.667, 0.0)),
+      @crystal.Site::single("O1", "O", @crystal.Vec3::new(0.333, 0.667, 0.382)),
+    ],
+  )
+  assert_eq(zno_direct.num_sites(), 4)
+  assert_true(approx(zno_direct.density_g_cm3(), 5.677, 0.02))
+  assert_eq(zno_direct.wyckoff_labels(), ["2b", "2b"])
+
+  // 3. Close but distinct sites (> 0.05 A apart) must NEVER collapse
+  let close_distinct = @crystal.CrystalStructure::new(
+    "CloseDistinct",
+    @crystal.Lattice::cubic(5.0),
+    @crystal.SpaceGroup::from_number(1),
+    [
+      @crystal.Site::single("O1", "O", @crystal.Vec3::new(0.0, 0.0, 0.0)),
+      @crystal.Site::single("O2", "O", @crystal.Vec3::new(0.012, 0.0, 0.0)), // 0.06 A apart
+    ],
+  )
+  assert_eq(close_distinct.num_sites(), 2)
+
+  // 4. Contradicting _atom_site_symmetry_multiplicity raises InvalidCif
+  let bad_mult_cif =
+    #|data_BadMult
+    #|_cell_length_a 3.249
+    #|_cell_length_b 3.249
+    #|_cell_length_c 5.207
+    #|_cell_angle_alpha 90
+    #|_cell_angle_beta 90
+    #|_cell_angle_gamma 120
+    #|_space_group_name_H-M_alt 'P 6_3 m c'
+    #|loop_
+    #|  _atom_site_label
+    #|  _atom_site_type_symbol
+    #|  _atom_site_symmetry_multiplicity
+    #|  _atom_site_fract_x
+    #|  _atom_site_fract_y
+    #|  _atom_site_fract_z
+    #|  Zn1 Zn2+ 6 0.333333333 0.666666667 0.0
+    #|
+  let mut caught_bad_mult = false
+  let _ : @crystal.CrystalStructure? = Some(
+    @crystal.CrystalStructure::from_cif(bad_mult_cif),
+  ) catch {
+    @crystal.InvalidCif(_) => {
+      caught_bad_mult = true
+      None
+    }
+    _ => None
+  }
+  assert_true(caught_bad_mult)
+}
+
+///|
+test "F-04: orbit-level substitutional disorder merging with occupancy-weighted B_iso and AnisoU" {
+  // Fe at (0.1, 0.2, 0.3) and Mg at (-0.1, -0.2, -0.3) are symmetry-equivalent in P-1!
+  let lat = @crystal.Lattice::from_parameters(5.0, 5.5, 6.0, 80.0, 85.0, 100.0)
+  let sg = @crystal.SpaceGroup::from_hm("P-1")
+  let u_fe = @crystal.AnisoU::new(0.010, 0.012, 0.014, 0.001, 0.0, 0.0)
+  let u_mg = @crystal.AnisoU::new(0.020, 0.024, 0.028, 0.003, 0.0, 0.0)
+  let s_fe = @crystal.Site::single(
+    "Fe1",
+    "Fe2+",
+    @crystal.Vec3::new(0.1, 0.2, 0.3),
+    occupancy=0.5,
+    b_iso=0.6,
+    aniso_u=Some(u_fe),
+  )
+  let s_mg = @crystal.Site::single(
+    "Mg1",
+    "Mg2+",
+    @crystal.Vec3::new(-0.1, -0.2, -0.3),
+    occupancy=0.5,
+    b_iso=1.0,
+    aniso_u=Some(u_mg),
+  )
+  let st = @crystal.CrystalStructure::new("FeMgDisorder", lat, sg, [s_fe, s_mg])
+  let exp = st.expanded_sites()
+  assert_eq(exp.length(), 2)
+  let comp = st.unit_cell_composition()
+  assert_true(approx(comp.get("Fe").unwrap(), 1.0, 1.0e-9))
+  assert_true(approx(comp.get("Mg").unwrap(), 1.0, 1.0e-9))
+  for s in exp {
+    assert_eq(s.occupancies.length(), 2)
+    assert_true(approx(s.total_occupancy(), 1.0, 1.0e-9))
+    assert_true(approx(s.b_iso, 0.8, 1.0e-9))
+    let u = s.aniso_u.unwrap()
+    assert_true(approx(u.u11, 0.015, 1.0e-9))
+    assert_true(approx(u.u22, 0.018, 1.0e-9))
+    assert_true(approx(u.u33, 0.021, 1.0e-9))
+    assert_true(approx(u.u12, 0.002, 1.0e-9))
+  }
+
+  // Over-occupied orbit disorder in CIF raises InvalidStructure
+  let overocc_cif =
+    #|data_OverOcc
+    #|_cell_length_a 5.0
+    #|_cell_length_b 5.0
+    #|_cell_length_c 5.0
+    #|_cell_angle_alpha 90
+    #|_cell_angle_beta 90
+    #|_cell_angle_gamma 90
+    #|_space_group_name_H-M_alt 'P -1'
+    #|loop_
+    #|  _atom_site_label
+    #|  _atom_site_type_symbol
+    #|  _atom_site_fract_x
+    #|  _atom_site_fract_y
+    #|  _atom_site_fract_z
+    #|  _atom_site_occupancy
+    #|  Fe1 Fe 0.1 0.2 0.3 0.7
+    #|  Mg1 Mg -0.1 -0.2 -0.3 0.6
+    #|
+  let mut caught_overocc = false
+  let _ : @crystal.CrystalStructure? = Some(
+    @crystal.CrystalStructure::from_cif(overocc_cif),
+  ) catch {
+    @crystal.InvalidStructure(_) => {
+      caught_overocc = true
+      None
+    }
+    _ => None
+  }
+  assert_true(caught_overocc)
+}
+
+///|
+fn vec3_approx(a : @crystal.Vec3, b : @crystal.Vec3, tol : Double) -> Bool {
+  approx(a.x, b.x, tol) && approx(a.y, b.y, tol) && approx(a.z, b.z, tol)
+}
+
+///|
+test "F-02 & F-10: Quantum ESPRESSO all ibrav values match exact QE latgen.f90 vectors" {
+  let bohr = 0.529177210903
+  let make_qe = fn(sys_body : String, pos_block : String) -> String {
+    "&SYSTEM\n" +
+    sys_body +
+    "\n  nat = 1, ntyp = 1,\n/\n" +
+    "ATOMIC_POSITIONS " +
+    pos_block +
+    "\n"
+  }
+
+  // ibrav = 1 (cubic P)
+  let s1 = @crystal.CrystalStructure::from_qe_input(
+    make_qe("  ibrav = 1, A = 4.0,", "(crystal)\n  Cu 0 0 0"),
+  )
+  assert_true(
+    vec3_approx(s1.lattice.a_vec(), @crystal.Vec3::new(4.0, 0.0, 0.0), 1.0e-10),
+  )
+  assert_true(
+    vec3_approx(s1.lattice.b_vec(), @crystal.Vec3::new(0.0, 4.0, 0.0), 1.0e-10),
+  )
+  assert_true(
+    vec3_approx(s1.lattice.c_vec(), @crystal.Vec3::new(0.0, 0.0, 4.0), 1.0e-10),
+  )
+
+  // ibrav = 2 (FCC)
+  let s2 = @crystal.CrystalStructure::from_qe_input(
+    make_qe("  ibrav = 2, A = 4.0,", "(crystal)\n  Cu 0 0 0"),
+  )
+  assert_true(
+    vec3_approx(s2.lattice.a_vec(), @crystal.Vec3::new(-2.0, 0.0, 2.0), 1.0e-10),
+  )
+  assert_true(
+    vec3_approx(s2.lattice.b_vec(), @crystal.Vec3::new(0.0, 2.0, 2.0), 1.0e-10),
+  )
+  assert_true(
+    vec3_approx(s2.lattice.c_vec(), @crystal.Vec3::new(-2.0, 2.0, 0.0), 1.0e-10),
+  )
+
+  // ibrav = 3 and -3 (BCC)
+  let s3 = @crystal.CrystalStructure::from_qe_input(
+    make_qe("  ibrav = 3, A = 4.0,", "(crystal)\n  Fe 0 0 0"),
+  )
+  assert_true(
+    vec3_approx(s3.lattice.a_vec(), @crystal.Vec3::new(2.0, 2.0, 2.0), 1.0e-10),
+  )
+  assert_true(
+    vec3_approx(s3.lattice.b_vec(), @crystal.Vec3::new(-2.0, 2.0, 2.0), 1.0e-10),
+  )
+  assert_true(
+    vec3_approx(
+      s3.lattice.c_vec(),
+      @crystal.Vec3::new(-2.0, -2.0, 2.0),
+      1.0e-10,
+    ),
+  )
+  let sm3 = @crystal.CrystalStructure::from_qe_input(
+    make_qe("  ibrav = -3, A = 4.0,", "(crystal)\n  Fe 0 0 0"),
+  )
+  assert_true(
+    vec3_approx(
+      sm3.lattice.a_vec(),
+      @crystal.Vec3::new(-2.0, 2.0, 2.0),
+      1.0e-10,
+    ),
+  )
+  assert_true(
+    vec3_approx(
+      sm3.lattice.b_vec(),
+      @crystal.Vec3::new(2.0, -2.0, 2.0),
+      1.0e-10,
+    ),
+  )
+  assert_true(
+    vec3_approx(
+      sm3.lattice.c_vec(),
+      @crystal.Vec3::new(2.0, 2.0, -2.0),
+      1.0e-10,
+    ),
+  )
+
+  // ibrav = 4 (hexagonal)
+  let s4 = @crystal.CrystalStructure::from_qe_input(
+    make_qe("  ibrav = 4, A = 3.0, C = 5.0,", "(crystal)\n  Mg 0 0 0"),
+  )
+  assert_true(
+    vec3_approx(s4.lattice.a_vec(), @crystal.Vec3::new(3.0, 0.0, 0.0), 1.0e-10),
+  )
+  assert_true(
+    vec3_approx(
+      s4.lattice.b_vec(),
+      @crystal.Vec3::new(-1.5, 1.5 * 3.0.sqrt(), 0.0),
+      1.0e-10,
+    ),
+  )
+  assert_true(
+    vec3_approx(s4.lattice.c_vec(), @crystal.Vec3::new(0.0, 0.0, 5.0), 1.0e-10),
+  )
+
+  // F-10: ibrav = 5 (trigonal R, 3-fold axis z) with cosAB AND celldm(4) + Cartesian alignment
+  let c4 = 0.5 // alpha = 60 deg -> primitive FCC!
+  let a5 = 4.0
+  let tx = ((1.0 - c4) / 2.0).sqrt()
+  let ty = ((1.0 - c4) / 6.0).sqrt()
+  let tz = ((1.0 + 2.0 * c4) / 3.0).sqrt()
+  let s5_cosab = @crystal.CrystalStructure::from_qe_input(
+    make_qe("  ibrav = 5, A = 4.0, cosAB = 0.5,", "(crystal)\n  Cu 0 0 0"),
+  )
+  assert_true(
+    vec3_approx(
+      s5_cosab.lattice.a_vec(),
+      @crystal.Vec3::new(a5 * tx, -a5 * ty, a5 * tz),
+      1.0e-10,
+    ),
+  )
+  assert_true(
+    vec3_approx(
+      s5_cosab.lattice.b_vec(),
+      @crystal.Vec3::new(0.0, 2.0 * a5 * ty, a5 * tz),
+      1.0e-10,
+    ),
+  )
+  assert_true(
+    vec3_approx(
+      s5_cosab.lattice.c_vec(),
+      @crystal.Vec3::new(-a5 * tx, -a5 * ty, a5 * tz),
+      1.0e-10,
+    ),
+  )
+  assert_true(approx(s5_cosab.lattice.alpha, 60.0, 1.0e-9))
+  assert_true(approx(s5_cosab.lattice.beta, 60.0, 1.0e-9))
+  assert_true(approx(s5_cosab.lattice.gamma, 60.0, 1.0e-9))
+  // Cartesian atom at (0, 0, 1.5 * a5 * tz) must land at fractional (0.5, 0.5, 0.5) along 3-fold z-axis!
+  let z_mid = 1.5 * a5 * tz
+  let s5_cart = @crystal.CrystalStructure::from_qe_input(
+    "&SYSTEM\n  ibrav = 5, celldm(1) = \{a5 / bohr}, celldm(4) = 0.5, nat = 2, ntyp = 1,\n/\n" +
+    "ATOMIC_POSITIONS (angstrom)\n  Cu 0.0 0.0 0.0\n  Cu 0.0 0.0 \{z_mid}\n",
+  )
+  assert_true(
+    vec3_approx(
+      s5_cart.asymmetric_sites[1].frac,
+      @crystal.Vec3::new(0.5, 0.5, 0.5),
+      1.0e-9,
+    ),
+  )
+
+  // F-10: ibrav = -5 (trigonal R, 3-fold axis [111]): at cosAB = 0.5 gives standard FCC primitive!
+  let sm5 = @crystal.CrystalStructure::from_qe_input(
+    make_qe("  ibrav = -5, A = 4.0, cosAB = 0.5,", "(crystal)\n  Cu 0 0 0"),
+  )
+  let fcc_e = a5 / 2.0.sqrt()
+  assert_true(
+    vec3_approx(
+      sm5.lattice.a_vec(),
+      @crystal.Vec3::new(0.0, fcc_e, fcc_e),
+      1.0e-10,
+    ),
+  )
+  assert_true(
+    vec3_approx(
+      sm5.lattice.b_vec(),
+      @crystal.Vec3::new(fcc_e, 0.0, fcc_e),
+      1.0e-10,
+    ),
+  )
+  assert_true(
+    vec3_approx(
+      sm5.lattice.c_vec(),
+      @crystal.Vec3::new(fcc_e, fcc_e, 0.0),
+      1.0e-10,
+    ),
+  )
+  assert_eq(@crystal.detect_space_group(sm5).number, 225)
+
+  // ibrav = 6, 7, 8, 9, -9, 10, 11
+  let s6 = @crystal.CrystalStructure::from_qe_input(
+    make_qe("  ibrav = 6, A = 3.0, C = 5.0,", "(crystal)\n  Ti 0 0 0"),
+  )
+  assert_true(
+    vec3_approx(s6.lattice.c_vec(), @crystal.Vec3::new(0.0, 0.0, 5.0), 1.0e-10),
+  )
+  let s7 = @crystal.CrystalStructure::from_qe_input(
+    make_qe("  ibrav = 7, A = 4.0, C = 6.0,", "(crystal)\n  Ti 0 0 0"),
+  )
+  assert_true(
+    vec3_approx(s7.lattice.a_vec(), @crystal.Vec3::new(2.0, -2.0, 3.0), 1.0e-10),
+  )
+  let s8 = @crystal.CrystalStructure::from_qe_input(
+    make_qe("  ibrav = 8, A = 3.0, B = 4.0, C = 5.0,", "(crystal)\n  S 0 0 0"),
+  )
+  assert_true(
+    vec3_approx(s8.lattice.b_vec(), @crystal.Vec3::new(0.0, 4.0, 0.0), 1.0e-10),
+  )
+  let s9 = @crystal.CrystalStructure::from_qe_input(
+    make_qe("  ibrav = 9, A = 4.0, B = 6.0, C = 8.0,", "(crystal)\n  S 0 0 0"),
+  )
+  assert_true(
+    vec3_approx(s9.lattice.a_vec(), @crystal.Vec3::new(2.0, 3.0, 0.0), 1.0e-10),
+  )
+  assert_true(
+    vec3_approx(s9.lattice.b_vec(), @crystal.Vec3::new(-2.0, 3.0, 0.0), 1.0e-10),
+  )
+  let sm9 = @crystal.CrystalStructure::from_qe_input(
+    make_qe("  ibrav = -9, A = 4.0, B = 6.0, C = 8.0,", "(crystal)\n  S 0 0 0"),
+  )
+  assert_true(
+    vec3_approx(
+      sm9.lattice.a_vec(),
+      @crystal.Vec3::new(2.0, -3.0, 0.0),
+      1.0e-10,
+    ),
+  )
+  assert_true(
+    vec3_approx(sm9.lattice.b_vec(), @crystal.Vec3::new(2.0, 3.0, 0.0), 1.0e-10),
+  )
+  let s10 = @crystal.CrystalStructure::from_qe_input(
+    make_qe("  ibrav = 10, A = 4.0, B = 6.0, C = 8.0,", "(crystal)\n  S 0 0 0"),
+  )
+  assert_true(
+    vec3_approx(s10.lattice.a_vec(), @crystal.Vec3::new(2.0, 0.0, 4.0), 1.0e-10),
+  )
+  assert_true(
+    vec3_approx(s10.lattice.b_vec(), @crystal.Vec3::new(2.0, 3.0, 0.0), 1.0e-10),
+  )
+  assert_true(
+    vec3_approx(s10.lattice.c_vec(), @crystal.Vec3::new(0.0, 3.0, 4.0), 1.0e-10),
+  )
+  let s11 = @crystal.CrystalStructure::from_qe_input(
+    make_qe("  ibrav = 11, A = 4.0, B = 6.0, C = 8.0,", "(crystal)\n  S 0 0 0"),
+  )
+  assert_true(
+    vec3_approx(s11.lattice.a_vec(), @crystal.Vec3::new(2.0, 3.0, 4.0), 1.0e-10),
+  )
+  assert_true(
+    vec3_approx(
+      s11.lattice.b_vec(),
+      @crystal.Vec3::new(-2.0, 3.0, 4.0),
+      1.0e-10,
+    ),
+  )
+  assert_true(
+    vec3_approx(
+      s11.lattice.c_vec(),
+      @crystal.Vec3::new(-2.0, -3.0, 4.0),
+      1.0e-10,
+    ),
+  )
+
+  // ibrav = 12, -12, 13, -13
+  let s12 = @crystal.CrystalStructure::from_qe_input(
+    make_qe(
+      "  ibrav = 12, celldm(1) = \{5.0 / bohr}, celldm(2) = 1.2, celldm(3) = 1.4, celldm(4) = -0.25,",
+      "(crystal)\n  O 0 0 0",
+    ),
+  )
+  assert_true(
+    approx(@math.cos(s12.lattice.gamma * @math.PI / 180.0), -0.25, 1.0e-10),
+  )
+  assert_true(approx(s12.lattice.alpha, 90.0, 1.0e-10))
+  assert_true(approx(s12.lattice.beta, 90.0, 1.0e-10))
+
+  let sm12 = @crystal.CrystalStructure::from_qe_input(
+    make_qe(
+      "  ibrav = -12, celldm(1) = \{5.0 / bohr}, celldm(2) = 1.2, celldm(3) = 1.4, celldm(5) = -0.2,",
+      "(crystal)\n  O 0 0 0",
+    ),
+  )
+  assert_true(
+    approx(@math.cos(sm12.lattice.beta * @math.PI / 180.0), -0.2, 1.0e-10),
+  )
+  assert_true(approx(sm12.lattice.alpha, 90.0, 1.0e-10))
+  assert_true(approx(sm12.lattice.gamma, 90.0, 1.0e-10))
+
+  let s13 = @crystal.CrystalStructure::from_qe_input(
+    make_qe(
+      "  ibrav = 13, A = 4.0, B = 6.0, C = 8.0, cosAB = -0.5,", "(crystal)\n  O 0 0 0",
+    ),
+  )
+  assert_true(
+    vec3_approx(
+      s13.lattice.a_vec(),
+      @crystal.Vec3::new(2.0, 0.0, -4.0),
+      1.0e-10,
+    ),
+  )
+  assert_true(
+    vec3_approx(
+      s13.lattice.b_vec(),
+      @crystal.Vec3::new(-3.0, 3.0 * 3.0.sqrt(), 0.0),
+      1.0e-10,
+    ),
+  )
+  assert_true(
+    vec3_approx(s13.lattice.c_vec(), @crystal.Vec3::new(2.0, 0.0, 4.0), 1.0e-10),
+  )
+
+  let sm13 = @crystal.CrystalStructure::from_qe_input(
+    make_qe(
+      "  ibrav = -13, A = 4.0, B = 6.0, C = 8.0, cosAC = -0.5,", "(crystal)\n  O 0 0 0",
+    ),
+  )
+  assert_true(
+    vec3_approx(
+      sm13.lattice.a_vec(),
+      @crystal.Vec3::new(2.0, 3.0, 0.0),
+      1.0e-10,
+    ),
+  )
+  assert_true(
+    vec3_approx(
+      sm13.lattice.b_vec(),
+      @crystal.Vec3::new(-2.0, 3.0, 0.0),
+      1.0e-10,
+    ),
+  )
+  assert_true(
+    vec3_approx(
+      sm13.lattice.c_vec(),
+      @crystal.Vec3::new(-4.0, 0.0, 4.0 * 3.0.sqrt()),
+      1.0e-10,
+    ),
+  )
+
+  // F-02: ibrav = 14 (triclinic) with DISTINCT celldm(4)=cos(alpha), celldm(5)=cos(beta), celldm(6)=cos(gamma)
+  let ca = 0.25 // cos(alpha)
+  let cb = 0.10 // cos(beta)
+  let cg = -0.30 // cos(gamma)
+  let a14 = 5.0
+  let b14 = 6.0
+  let c14 = 7.0
+  let sg14 = (1.0 - cg * cg).sqrt()
+  let vsq = 1.0 + 2.0 * ca * cb * cg - ca * ca - cb * cb - cg * cg
+  let s14_dm = @crystal.CrystalStructure::from_qe_input(
+    make_qe(
+      "  ibrav = 14, celldm(1) = \{a14 / bohr}, celldm(2) = \{b14 / a14}, celldm(3) = \{c14 / a14}, celldm(4) = \{ca}, celldm(5) = \{cb}, celldm(6) = \{cg},",
+      "(crystal)\n  Cu 0 0 0",
+    ),
+  )
+  assert_true(
+    vec3_approx(
+      s14_dm.lattice.a_vec(),
+      @crystal.Vec3::new(a14, 0.0, 0.0),
+      1.0e-9,
+    ),
+  )
+  assert_true(
+    vec3_approx(
+      s14_dm.lattice.b_vec(),
+      @crystal.Vec3::new(b14 * cg, b14 * sg14, 0.0),
+      1.0e-9,
+    ),
+  )
+  assert_true(
+    vec3_approx(
+      s14_dm.lattice.c_vec(),
+      @crystal.Vec3::new(
+        c14 * cb,
+        c14 * (ca - cb * cg) / sg14,
+        c14 * vsq.sqrt() / sg14,
+      ),
+      1.0e-9,
+    ),
+  )
+  assert_true(
+    approx(@math.cos(s14_dm.lattice.alpha * @math.PI / 180.0), ca, 1.0e-9),
+  )
+  assert_true(
+    approx(@math.cos(s14_dm.lattice.beta * @math.PI / 180.0), cb, 1.0e-9),
+  )
+  assert_true(
+    approx(@math.cos(s14_dm.lattice.gamma * @math.PI / 180.0), cg, 1.0e-9),
+  )
+
+  // Verify A/B/C/cosBC/cosAC/cosAB matches celldm(1..6) identically
+  let s14_abc = @crystal.CrystalStructure::from_qe_input(
+    make_qe(
+      "  ibrav = 14, A = \{a14}, B = \{b14}, C = \{c14}, cosBC = \{ca}, cosAC = \{cb}, cosAB = \{cg},",
+      "(crystal)\n  Cu 0 0 0",
+    ),
+  )
+  assert_true(
+    vec3_approx(s14_abc.lattice.a_vec(), s14_dm.lattice.a_vec(), 1.0e-9),
+  )
+  assert_true(
+    vec3_approx(s14_abc.lattice.b_vec(), s14_dm.lattice.b_vec(), 1.0e-9),
+  )
+  assert_true(
+    vec3_approx(s14_abc.lattice.c_vec(), s14_dm.lattice.c_vec(), 1.0e-9),
+  )
+}
+
+///|
+test "F-03: rhombohedral H/R metric inference and origin choice 1/2 handling from CIF" {
+  // 1. Rhombohedral Cu with 'R -3 m' and rhombohedral primitive cell (a=b=c, alpha=beta=gamma=60)
+  // Must infer :R (1 Cu atom, density ~8.93 g/cm^3), NOT :H (3 Cu atoms, 26.8 g/cm^3)!
+  let cu_rhomb_cif =
+    #|data_Cu_rhombohedral
+    #|_cell_length_a 2.556
+    #|_cell_length_b 2.556
+    #|_cell_length_c 2.556
+    #|_cell_angle_alpha 60
+    #|_cell_angle_beta 60
+    #|_cell_angle_gamma 60
+    #|_space_group_name_H-M_alt 'R -3 m'
+    #|loop_
+    #|  _atom_site_label
+    #|  _atom_site_type_symbol
+    #|  _atom_site_fract_x
+    #|  _atom_site_fract_y
+    #|  _atom_site_fract_z
+    #|  Cu1 Cu 0.0 0.0 0.0
+    #|
+  let cu_r = @crystal.CrystalStructure::from_cif(cu_rhomb_cif)
+  assert_eq(cu_r.space_group.number, 166)
+  assert_eq(cu_r.space_group.choice, "R")
+  assert_eq(cu_r.space_group.hall_number, 459)
+  assert_eq(cu_r.num_sites(), 1)
+  assert_true(approx(cu_r.density_g_cm3(), 8.93, 0.05))
+
+  // 2. Hexagonal axes with 'R -3 m' infers :H (Hall 458, 3 Cu atoms)
+  let cu_hex_cif =
+    #|data_Cu_hexagonal
+    #|_cell_length_a 2.556
+    #|_cell_length_b 2.556
+    #|_cell_length_c 6.261
+    #|_cell_angle_alpha 90
+    #|_cell_angle_beta 90
+    #|_cell_angle_gamma 120
+    #|_space_group_name_H-M_alt 'R -3 m'
+    #|loop_
+    #|  _atom_site_label
+    #|  _atom_site_type_symbol
+    #|  _atom_site_fract_x
+    #|  _atom_site_fract_y
+    #|  _atom_site_fract_z
+    #|  Cu1 Cu 0.0 0.0 0.0
+    #|
+  let cu_h = @crystal.CrystalStructure::from_cif(cu_hex_cif)
+  assert_eq(cu_h.space_group.number, 166)
+  assert_eq(cu_h.space_group.choice, "H")
+  assert_eq(cu_h.space_group.hall_number, 458)
+  assert_eq(cu_h.num_sites(), 3)
+  assert_true(approx(cu_h.density_g_cm3(), 8.93, 0.05))
+
+  // 3. Origin choice 1 CIF notations: ":1", "(origin choice 1)", and multiplicity-disambiguated
+  let si_o1_colon =
+    #|data_Si_O1
+    #|_cell_length_a 5.43095
+    #|_cell_length_b 5.43095
+    #|_cell_length_c 5.43095
+    #|_cell_angle_alpha 90
+    #|_cell_angle_beta 90
+    #|_cell_angle_gamma 90
+    #|_space_group_name_H-M_alt 'F d -3 m :1'
+    #|loop_
+    #|  _atom_site_label
+    #|  _atom_site_type_symbol
+    #|  _atom_site_fract_x
+    #|  _atom_site_fract_y
+    #|  _atom_site_fract_z
+    #|  Si1 Si 0.0 0.0 0.0
+    #|
+  let si1 = @crystal.CrystalStructure::from_cif(si_o1_colon)
+  assert_eq(si1.space_group.hall_number, 525)
+  assert_eq(si1.space_group.choice, "1")
+  assert_eq(si1.num_sites(), 8)
+  assert_true(approx(si1.density_g_cm3(), 2.329, 5.0e-3))
+
+  let sg_o1_paren = @crystal.SpaceGroup::from_hm("F d -3 m (origin choice 1)")
+  assert_eq(sg_o1_paren.hall_number, 525)
+  assert_eq(sg_o1_paren.choice, "1")
+  let sg_r_trailing = @crystal.SpaceGroup::from_hm("R -3 m R")
+  assert_eq(sg_r_trailing.hall_number, 459)
+  assert_eq(sg_r_trailing.choice, "R")
+
+  // Origin choice 1 disambiguated via _atom_site_symmetry_multiplicity when H-M lacks ":1"
+  let si_o1_mult =
+    #|data_Si_O1_Mult
+    #|_cell_length_a 5.43095
+    #|_cell_length_b 5.43095
+    #|_cell_length_c 5.43095
+    #|_cell_angle_alpha 90
+    #|_cell_angle_beta 90
+    #|_cell_angle_gamma 90
+    #|_space_group_name_H-M_alt 'F d -3 m'
+    #|loop_
+    #|  _atom_site_label
+    #|  _atom_site_type_symbol
+    #|  _atom_site_symmetry_multiplicity
+    #|  _atom_site_fract_x
+    #|  _atom_site_fract_y
+    #|  _atom_site_fract_z
+    #|  Si1 Si 8 0.0 0.0 0.0
+    #|
+  let si1m = @crystal.CrystalStructure::from_cif(si_o1_mult)
+  assert_eq(si1m.space_group.hall_number, 525)
+  assert_eq(si1m.space_group.choice, "1")
+  assert_eq(si1m.num_sites(), 8)
+}
+
+///|
+test "F-22: CIF self round-trip preserves hall_number, wyckoff_labels, and unique mixed-site labels" {
+  // 1. Corundum (R-3c:H, hall_number=460)
+  let corundum = @crystal.CrystalStructure::new(
+    "Corundum",
+    @crystal.Lattice::hexagonal(4.7589, 12.991),
+    @crystal.SpaceGroup::from_hm("R-3c:H"),
+    [
+      @crystal.Site::single(
+        "Al1",
+        "Al3+",
+        @crystal.Vec3::new(0.0, 0.0, 0.35216),
+      ),
+      @crystal.Site::single("O1", "O2-", @crystal.Vec3::new(0.30624, 0.0, 0.25)),
+    ],
+  )
+  let cor_cif = corundum.to_cif()
+  assert_true(cor_cif.contains("_space_group_name_Hall"))
+  let cor_rt = @crystal.CrystalStructure::from_cif(cor_cif)
+  assert_eq(cor_rt.space_group.hall_number, corundum.space_group.hall_number)
+  assert_eq(cor_rt.space_group.hall, corundum.space_group.hall)
+  assert_eq(cor_rt.space_group.choice, corundum.space_group.choice)
+  assert_eq(cor_rt.wyckoff_labels(), ["12c", "18e"])
+
+  // 2. Origin choice 1 Silicon (Fd-3m:1, hall_number=525)
+  let si_o1 = @crystal.CrystalStructure::new(
+    "Si_O1",
+    @crystal.Lattice::cubic(5.43095),
+    @crystal.SpaceGroup::from_hm("Fd-3m:1"),
+    [@crystal.Site::single("Si1", "Si", @crystal.Vec3::zero())],
+  )
+  let si_rt = @crystal.CrystalStructure::from_cif(si_o1.to_cif())
+  assert_eq(si_rt.space_group.hall_number, 525)
+  assert_eq(si_rt.space_group.choice, "1")
+  assert_eq(si_rt.wyckoff_labels(), ["8a"])
+
+  // 3. Mixed-occupancy site with AnisoU: unique labels emitted & full round-trip preserved
+  let lat_p = @crystal.Lattice::cubic(3.88)
+  let u_m = @crystal.AnisoU::new(0.011, 0.011, 0.011, 0.0, 0.0, 0.0)
+  let mixed_site = @crystal.Site::mixed(
+    "A1",
+    [
+      @crystal.SiteOccupancy::new(
+        @crystal.Species::parse("La3+"),
+        occupancy=0.7,
+      ),
+      @crystal.SiteOccupancy::new(
+        @crystal.Species::parse("Sr2+"),
+        occupancy=0.3,
+      ),
+    ],
+    @crystal.Vec3::zero(),
+    b_iso=u_m.b_eq(lat_p),
+    aniso_u=Some(u_m),
+  )
+  let lsmo = @crystal.CrystalStructure::new(
+    "LSMO",
+    lat_p,
+    @crystal.SpaceGroup::from_number(221),
+    [
+      mixed_site,
+      @crystal.Site::single("Mn1", "Mn3+", @crystal.Vec3::new(0.5, 0.5, 0.5)),
+      @crystal.Site::single("O1", "O2-", @crystal.Vec3::new(0.5, 0.5, 0.0)),
+    ],
+  )
+  let lsmo_cif = lsmo.to_cif()
+  // Verify all _atom_site_label entries are strictly unique
+  let blocks = @crystal.parse_cif(lsmo_cif)
+  let seen_lbls : Map[String, Bool] = Map([])
+  for lp in blocks[0].loops {
+    for c = 0; c < lp.columns.length(); c = c + 1 {
+      if lp.columns[c] == "_atom_site_label" {
+        for row in lp.rows {
+          assert_false(seen_lbls.contains(row[c]))
+          seen_lbls.set(row[c], true)
+        }
+      }
+    }
+  }
+  assert_eq(seen_lbls.length(), 4) // A1_La, A1_Sr, Mn1, O1
+  let lsmo_rt = @crystal.CrystalStructure::from_cif(lsmo_cif)
+  assert_eq(lsmo_rt.space_group.hall_number, lsmo.space_group.hall_number)
+  assert_eq(lsmo_rt.num_sites(), 5)
+  let comp_rt = lsmo_rt.unit_cell_composition()
+  assert_true(approx(comp_rt.get("La").unwrap(), 0.7, 1.0e-9))
+  assert_true(approx(comp_rt.get("Sr").unwrap(), 0.3, 1.0e-9))
+  assert_true(approx(lsmo_rt.density_g_cm3(), lsmo.density_g_cm3(), 1.0e-9))
+  let exp_rt = lsmo_rt.expanded_sites()
+  assert_true(approx(exp_rt[0].aniso_u.unwrap().u11, 0.011, 1.0e-9))
+}
+
+///|
+test "F-23: rigorous 530/530 mathematical group axioms, uniqueness, Laue classes, and cross-setting invariants" {
+  let seen_fingerprints : Map[String, Int32] = Map([])
+  let num_pg_order : Map[Int32, Int32] = Map([])
+  let num_laue_order : Map[Int32, Int32] = Map([])
+  let num_centro : Map[Int32, Bool] = Map([])
+  let num_wyck_cnt : Map[Int32, Int32] = Map([])
+
+  for h = 1; h <= 530; h = h + 1 {
+    let entry = @crystal.spacegroup_table[h - 1]
+    let sg = @crystal.SpaceGroup::from_hall_number(h)
+    assert_eq(sg.hall_number, h)
+    assert_eq(sg.number, entry.number)
+    assert_eq(sg.order(), entry.expected_order)
+
+    // 1. Centering count & coset decomposition: |G| == |PG| * |T_cent|
+    let cent_n = sg.centering_translations.length()
+    let expected_cent_n = match sg.centering {
+      @crystal.Primitive => 1
+      @crystal.AFace | @crystal.BFace | @crystal.CFace | @crystal.Body => 2
+      @crystal.Rhombohedral => 3
+      @crystal.Face => 4
+    }
+    assert_eq(cent_n, expected_cent_n)
+    let pg_n = sg.point_group_rotations().length()
+    assert_eq(sg.order(), pg_n * cent_n)
+
+    // 2. Centrosymmetry & valid crystallographic Laue group order
+    let laue_n = sg.laue_rotations().length()
+    if sg.centrosymmetric {
+      assert_eq(laue_n, pg_n)
+    } else {
+      assert_eq(laue_n, 2 * pg_n)
+    }
+    assert_true(
+      laue_n == 2 ||
+      laue_n == 4 ||
+      laue_n == 6 ||
+      laue_n == 8 ||
+      laue_n == 12 ||
+      laue_n == 16 ||
+      laue_n == 24 ||
+      laue_n == 48,
+    )
+
+    // 3. Full group axioms: unimodular det, identity, inverses, and FULL pairwise closure a*b in G
+    let keys : Map[String, Bool] = Map([])
+    let sorted_keys : Array[String] = []
+    let mut has_id = false
+    for op in sg.operations {
+      let d = op.det()
+      assert_true(d == 1 || d == -1)
+      let k = op.canonical_key()
+      assert_false(keys.contains(k))
+      keys.set(k, true)
+      sorted_keys.push(k)
+      if op.is_identity() {
+        has_id = true
+      }
+    }
+    assert_true(has_id)
+    for op in sg.operations {
+      assert_true(keys.contains(op.inverse().canonical_key()))
+    }
+    for a in sg.operations {
+      for b in sg.operations {
+        assert_true(keys.contains(a.compose(b).canonical_key()))
+      }
+    }
+
+    // 4. Operation-set uniqueness across all 530 Hall settings:
+    // In ITC Vol. B / spglib, 527 of 530 settings have unique operation sets; the ONLY 3 identical
+    // pairs are the origin-choice-1 axis permutations of No. 68 (Ccce): (322,324), (326,328), (330,332).
+    sorted_keys.sort()
+    let fp = StringBuilder()
+    for k in sorted_keys {
+      fp.write_string(k)
+      fp.write_char(';')
+    }
+    let fp_str = fp.to_string()
+    match seen_fingerprints.get(fp_str) {
+      Some(prev_h) =>
+        assert_true(
+          (prev_h == 322 && h == 324) ||
+          (prev_h == 326 && h == 328) ||
+          (prev_h == 330 && h == 332),
+        )
+      None => seen_fingerprints.set(fp_str, h)
+    }
+
+    // 5. Cross-setting invariance for all Hall settings sharing the same IT number (1..230)
+    let ws = sg.wyckoff_positions()
+    let w_cnt = ws.length()
+    for w in ws {
+      assert_eq(sg.order() % w.multiplicity, 0)
+    }
+    match num_pg_order.get(sg.number) {
+      Some(prev_pg) => {
+        assert_eq(pg_n, prev_pg)
+        assert_eq(laue_n, num_laue_order.get(sg.number).unwrap())
+        assert_eq(sg.centrosymmetric, num_centro.get(sg.number).unwrap())
+        assert_eq(w_cnt, num_wyck_cnt.get(sg.number).unwrap())
+      }
+      None => {
+        num_pg_order.set(sg.number, pg_n)
+        num_laue_order.set(sg.number, laue_n)
+        num_centro.set(sg.number, sg.centrosymmetric)
+        num_wyck_cnt.set(sg.number, w_cnt)
+      }
+    }
+  }
+  assert_eq(seen_fingerprints.length(), 527)
+  assert_eq(num_pg_order.length(), 230)
+
+  // Verify from_xyz_ops uniquely recovers hall_number for representative settings
+  // across all crystal systems, origin choices 1/2, monoclinic axes, and R/H settings
+  let sample_halls = [
+    1, 2, 3, 6, 81, 335, 336, 426, 427, 458, 459, 460, 461, 480, 525, 526, 530,
+  ]
+  for h in sample_halls {
+    let sg = @crystal.SpaceGroup::from_hall_number(h)
+    let xyzs : Array[String] = []
+    for op in sg.operations {
+      xyzs.push(op.to_xyz())
+    }
+    let recovered = @crystal.SpaceGroup::from_xyz_ops(xyzs)
+    assert_eq(recovered.hall_number, h)
+  }
+}
+
+///|
+test "F-24 & F-32: Species::parse edge cases and exact centering inference" {
+  // F-24: Fractional oxidation states must NOT concatenate digits across '.'
+  let fe25 = @crystal.Species::parse("Fe2.5+")
+  assert_eq(fe25.element.symbol, "Fe")
+  assert_eq(fe25.charge, 2)
+  let fe25_alt = @crystal.Species::parse("Fe+2.5")
+  assert_eq(fe25_alt.element.symbol, "Fe")
+  assert_eq(fe25_alt.charge, 2)
+  let o15 = @crystal.Species::parse("O1.5-")
+  assert_eq(o15.element.symbol, "O")
+  assert_eq(o15.charge, -1)
+
+  // CIF labels without type_symbol
+  let oa1 = @crystal.Species::parse("Oa1")
+  assert_eq(oa1.element.symbol, "O")
+  assert_eq(oa1.charge, 0)
+  let oh1 = @crystal.Species::parse("OH1")
+  assert_eq(oh1.element.symbol, "O")
+  assert_eq(oh1.charge, 0)
+  let ca1 = @crystal.Species::parse("C_a1")
+  assert_eq(ca1.element.symbol, "C")
+  assert_eq(ca1.charge, 0)
+  let o_hyph = @crystal.Species::parse("O1-a")
+  assert_eq(o_hyph.element.symbol, "O")
+  assert_eq(o_hyph.charge, 0)
+  let fe3 = @crystal.Species::parse("Fe3+")
+  assert_eq(fe3.element.symbol, "Fe")
+  assert_eq(fe3.charge, 3)
+  let o2m = @crystal.Species::parse("O2-")
+  assert_eq(o2m.element.symbol, "O")
+  assert_eq(o2m.charge, -2)
+  let deut = @crystal.Species::parse("D")
+  assert_eq(deut.element.symbol, "H")
+  assert_true(approx(deut.element.atomic_weight, 2.0141, 1.0e-4))
+
+  let mut caught_invalid = false
+  let _ : @crystal.Species? = Some(@crystal.Species::parse("Zz1")) catch {
+    @crystal.InvalidElement(_) => {
+      caught_invalid = true
+      None
+    }
+    _ => None
+  }
+  assert_true(caught_invalid)
+
+  // F-32: Exact centering inference — supercell translations must NOT be misclassified as F or R!
+  let super4 = @crystal.SpaceGroup::from_xyz_ops([
+    "x, y, z", "x+1/2, y, z", "x, y+1/2, z",
+  ])
+  assert_eq(super4.order(), 4)
+  assert_eq(super4.centering, @crystal.Primitive)
+
+  let super3 = @crystal.SpaceGroup::from_xyz_ops(["x, y, z", "x+1/3, y, z"])
+  assert_eq(super3.order(), 3)
+  assert_eq(super3.centering, @crystal.Primitive)
+
+  // True reverse rhombohedral centering IS recognized as Rhombohedral
+  let rev_r = @crystal.SpaceGroup::from_xyz_ops([
+    "x, y, z", "x+1/3, y+2/3, z+1/3",
+  ])
+  assert_eq(rev_r.order(), 3)
+  assert_eq(rev_r.centering, @crystal.Rhombohedral)
+
+  // True F, I, A, B, C centerings
+  let sg_f = @crystal.SpaceGroup::from_xyz_ops([
+    "x, y, z", "x, y+1/2, z+1/2", "x+1/2, y, z+1/2",
+  ])
+  assert_eq(sg_f.centering, @crystal.Face)
+  let sg_i = @crystal.SpaceGroup::from_xyz_ops([
+    "x, y, z", "x+1/2, y+1/2, z+1/2",
+  ])
+  assert_eq(sg_i.centering, @crystal.Body)
+  let sg_c = @crystal.SpaceGroup::from_xyz_ops(["x, y, z", "x+1/2, y+1/2, z"])
+  assert_eq(sg_c.centering, @crystal.CFace)
+}

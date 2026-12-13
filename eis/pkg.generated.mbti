@@ -14,7 +14,7 @@ pub fn fit_dual_rc(EisSpectrum, DualRcParams, refine_warburg? : Bool, modulus_we
 
 pub fn fit_randles(EisSpectrum, RandlesParams, refine_warburg? : Bool, modulus_weight? : Bool) -> EisFitResult[RandlesParams] raise EisError
 
-pub fn kramers_kronig_check(EisSpectrum, num_rc? : Int32, validity_threshold_pct? : Double) -> KramersKronigResult raise EisError
+pub fn kramers_kronig_check(EisSpectrum, num_rc? : Int32, validity_threshold_pct? : Double, include_inductance? : Bool, include_capacitance? : Bool, mu_threshold? : Double, max_rc? : Int32) -> KramersKronigResult raise EisError
 
 pub fn log_freq_grid(Double, Double, Int32) -> Array[Double] raise EisError
 
@@ -113,6 +113,9 @@ pub(all) struct KramersKronigResult {
   tau_s : Array[Double]
   r_inf : Double
   r_elements : Array[Double]
+  l_series : Double
+  c_series : Double
+  mu : Double
   z_calc : EisSpectrum
   rel_residual_re : Array[Double]
   rel_residual_im : Array[Double]

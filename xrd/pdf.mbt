@@ -89,7 +89,12 @@ pub fn simulate_pdf(
   let avg_f0 = sum_f0 / total_atoms
   let avg_f0_sq = avg_f0 * avg_f0
   let rho0 = total_atoms / structure.lattice.volume
-  let pad = if config.q_max > 0.0 { 2.5 } else { 1.0 }
+  let half_w_ang = if config.q_max > 0.0 {
+    (24.0 * @math.PI / config.q_max).max(8.0).min(24.0)
+  } else {
+    0.0
+  }
+  let pad = if config.q_max > 0.0 { half_w_ang + 1.0 } else { 1.0 }
   let r_search = config.r_max + pad
   // Build internal fine grid starting near 0 up to r_max + pad for clean sinc convolution
   let dr = config.r_step
@@ -155,23 +160,48 @@ pub fn simulate_pdf(
     let rdf_val = if idx_i >= 0 && idx_i < n_ext { rdf_ext[idx_i] } else { 0.0 }
     rdf_out.push(rdf_val)
     if config.q_max > 0.0 {
-      // Convolve G_ideal(r') with sinc kernel sin(Q_max*(r - r')) / (pi*(r - r'))
-      let half_w = (2.0 / dr).ceil().to_int()
+      // Convolve G_ideal(r') with odd-extended sinc kernel
+      // sin(Q_max*(r - r')) / (pi*(r - r')) - sin(Q_max*(r + r')) / (pi*(r + r'))
+      // over a wide half-window >= max(8 A, 24*pi/Q_max) with a smooth outer Tukey taper
+      // (flat 1.0 on inner 65%, raised-cosine taper on outer 35%) to eliminate boxcar baseline bias.
+      let half_w = (half_w_ang / dr).ceil().to_int()
+      let taper_start = 0.65 * half_w_ang
+      let taper_span = half_w_ang - taper_start
       let k0 = if idx_i - half_w < 1 { 1 } else { idx_i - half_w }
       let k1 = if idx_i + half_w >= n_ext { n_ext - 1 } else { idx_i + half_w }
       let mut conv = 0.0
       for k = k0; k <= k1; k = k + 1 {
         let rk = k.to_double() * dr
         let d = rm - rk
-        let sinc = if d.abs() < 1.0e-12 {
+        let ad = d.abs()
+        if ad >= half_w_ang {
+          continue
+        }
+        let w_dir = if ad <= taper_start {
+          1.0
+        } else {
+          0.5 * (1.0 + @math.cos(@math.PI * (ad - taper_start) / taper_span))
+        }
+        let sinc = if ad < 1.0e-12 {
           config.q_max / @math.PI
         } else {
           @math.sin(config.q_max * d) / (@math.PI * d)
         }
         // Symmetric odd-extension reflection term -sin(Q_max*(r + r'))/(pi*(r + r'))
         let s_sum = rm + rk
-        let sinc_ref = @math.sin(config.q_max * s_sum) / (@math.PI * s_sum)
-        conv += g_ext[k] * (sinc - sinc_ref) * dr
+        let w_ref = if s_sum <= taper_start {
+          1.0
+        } else if s_sum >= half_w_ang {
+          0.0
+        } else {
+          0.5 * (1.0 + @math.cos(@math.PI * (s_sum - taper_start) / taper_span))
+        }
+        let sinc_ref = if w_ref > 0.0 {
+          @math.sin(config.q_max * s_sum) / (@math.PI * s_sum)
+        } else {
+          0.0
+        }
+        conv += g_ext[k] * (w_dir * sinc - w_ref * sinc_ref) * dr
       }
       g_out.push(conv * damp)
     } else {

@@ -41,7 +41,7 @@ Three inelastic-scattering background models are provided, returning a `Backgrou
 The universal Tougaard loss function uses:
 
 $$
-K(T) = \frac{B \, T}{(C + T^2)^2 + D \, T^2}, \qquad B_{\text{bg}}(E) = B_{\text{end}} + \int_{E_{\min}}^{E} K(E - E') \, \left[I(E') - B_{\text{end}}\right] dE'
+K(T) = \frac{B \, T}{(C - T^2)^2 + D \, T^2}, \qquad B_{\text{bg}}(E) = B_{\text{end}} + \int_{E_{\min}}^{E} K(E - E') \, \left[I(E') - B_{\text{end}}\right] dE'
 $$
 
 ## Special Functions & Peak Lineshapes

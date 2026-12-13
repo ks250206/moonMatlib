@@ -128,12 +128,78 @@ pub fn interp_linear(
 }
 
 ///|
+/// Solves a 3x3 linear system for the linear coefficient `c1` of a local quadratic
+/// least-squares fit `p(u) = c0 + c1*u + c2*u^2` (generalized 5-point Savitzky-Golay
+/// first derivative supporting both uniform and non-uniform energy grids).
+fn savgol5_deriv1(
+  es : Array[Double],
+  ys : Array[Double],
+  center : Int32,
+) -> Double? {
+  let e0 = es[center]
+  // Scale u by local half-span for numerical conditioning
+  let span = 0.5 * (es[center + 2] - es[center - 2])
+  if span <= 1.0e-12 {
+    return None
+  }
+  let mut s0 = 0.0
+  let mut s1 = 0.0
+  let mut s2 = 0.0
+  let mut s3 = 0.0
+  let mut s4 = 0.0
+  let mut r0 = 0.0
+  let mut r1 = 0.0
+  let mut r2 = 0.0
+  for k = -2; k <= 2; k = k + 1 {
+    let u = (es[center + k] - e0) / span
+    let u2 = u * u
+    let y = ys[center + k]
+    s0 += 1.0
+    s1 += u
+    s2 += u2
+    s3 += u2 * u
+    s4 += u2 * u2
+    r0 += y
+    r1 += u * y
+    r2 += u2 * y
+  }
+  // 3x3 determinant of [[s0, s1, s2], [s1, s2, s3], [s2, s3, s4]]
+  let det = s0 * (s2 * s4 - s3 * s3) -
+    s1 * (s1 * s4 - s2 * s3) +
+    s2 * (s1 * s3 - s2 * s2)
+  if det.abs() <= 1.0e-15 {
+    return None
+  }
+  // Cramer's rule for c1 (column 1 replaced by [r0, r1, r2])
+  let det1 = s0 * (r1 * s4 - s3 * r2) -
+    r0 * (s1 * s4 - s2 * s3) +
+    s2 * (s1 * r2 - r1 * s2)
+  Some(det1 / (det * span))
+}
+
+///|
 /// Automatically locates the absorption edge energy `E0` (eV) at the maximum of the
-/// smoothed first derivative `dmu/dE`.
+/// 5-point Savitzky-Golay smoothed first derivative `dmu/dE` (handling both uniform
+/// and non-uniform synchrotron energy grids).
 pub fn find_e0(spec : XafsSpectrum) -> Double {
   let n = spec.energy.length()
   let mut best_e = spec.energy[n / 2]
   let mut best_d = -1.0e30
+  if n >= 5 {
+    for i = 2; i < n - 2; i = i + 1 {
+      match savgol5_deriv1(spec.energy, spec.mu, i) {
+        Some(d1) =>
+          if d1 > best_d {
+            best_d = d1
+            best_e = spec.energy[i]
+          }
+        None => ()
+      }
+    }
+    if best_d > -1.0e29 {
+      return best_e
+    }
+  }
   for i = 1; i < n - 1; i = i + 1 {
     let de = spec.energy[i + 1] - spec.energy[i - 1]
     if de <= 1.0e-12 {
@@ -392,18 +458,41 @@ pub fn fit_xanes_lcf(
     raise InvalidRange("too few XANES points in [e_min, e_max] for LCF")
   }
   let params : Array[@curvefit.Parameter] = []
-  let n_free_w = if constrain_sum_one && m > 1 { m - 1 } else { m }
-  let init_w = 1.0 / m.to_double()
-  for j = 0; j < n_free_w; j = j + 1 {
-    params.push(
-      @curvefit.parameter(
-        "w_\{standards[j].name}",
-        init_w,
-        lower=0.0,
-        upper=1.0,
-        scale=0.2,
-      ),
-    )
+  let use_softmax = constrain_sum_one && m > 1
+  let n_free_w = if use_softmax {
+    m - 1
+  } else if constrain_sum_one && m == 1 {
+    0
+  } else {
+    m
+  }
+  if use_softmax {
+    // Smooth softmax simplex parameterization: z_{m-1} = 0 (gauge fixed),
+    // w_j = exp(z_j) / sum_l exp(z_l) guarantees w_j >= 0 and sum(w_j) == 1 smoothly everywhere.
+    for j = 0; j < m - 1; j = j + 1 {
+      params.push(
+        @curvefit.parameter(
+          "logit_\{standards[j].name}",
+          0.0,
+          lower=-20.0,
+          upper=20.0,
+          scale=1.0,
+        ),
+      )
+    }
+  } else if !constrain_sum_one {
+    let init_w = 1.0 / m.to_double()
+    for j = 0; j < m; j = j + 1 {
+      params.push(
+        @curvefit.parameter(
+          "w_\{standards[j].name}",
+          init_w,
+          lower=0.0,
+          upper=2.0,
+          scale=0.2,
+        ),
+      )
+    }
   }
   let idx_de = params.length()
   params.push(
@@ -418,16 +507,24 @@ pub fn fit_xanes_lcf(
   )
 
   let extract_weights = fn(p : Array[Double]) -> Array[Double] {
-    if constrain_sum_one && m > 1 {
-      let ws : Array[Double] = Array::make(m, 0.0)
-      let mut sum = 0.0
+    if use_softmax {
+      let mut z_max = 0.0
       for j = 0; j < m - 1; j = j + 1 {
-        ws[j] = p[j]
-        sum += p[j]
+        if p[j] > z_max {
+          z_max = p[j]
+        }
       }
-      let last = 1.0 - sum
-      ws[m - 1] = if last > 0.0 { last } else { 0.0 }
-      ws
+      let exps : Array[Double] = Array::make(m, 0.0)
+      let mut sum_e = 0.0
+      for j = 0; j < m - 1; j = j + 1 {
+        let e = @math.exp(p[j] - z_max)
+        exps[j] = e
+        sum_e += e
+      }
+      let e_last = @math.exp(-z_max)
+      exps[m - 1] = e_last
+      sum_e += e_last
+      Array::makei(m, fn(j) { exps[j] / sum_e })
     } else if constrain_sum_one && m == 1 {
       [1.0]
     } else {
@@ -439,17 +536,6 @@ pub fn fit_xanes_lcf(
     let ws = extract_weights(p)
     let de = p[idx_de]
     let res : Array[Double] = Array::make(n, 0.0)
-    // Add gentle penalty if sum(w[0..m-2]) > 1.0 when constrain_sum_one
-    let mut pen = 0.0
-    if constrain_sum_one && m > 1 {
-      let mut s = 0.0
-      for j = 0; j < m - 1; j = j + 1 {
-        s += p[j]
-      }
-      if s > 1.0 {
-        pen = 50.0 * (s - 1.0)
-      }
-    }
     for i = 0; i < n; i = i + 1 {
       let mut yc = 0.0
       for j = 0; j < m; j = j + 1 {
@@ -460,17 +546,50 @@ pub fn fit_xanes_lcf(
             fit_e[i] - de,
           )
       }
-      res[i] = yc - fit_y[i] + pen
+      res[i] = yc - fit_y[i]
     }
     res
   }
 
-  let fit = match @curvefit.solve(params, residual_fn) {
-    Ok(r) => r
-    Err(_) => raise FitFailed("XANES LCF curvefit failed")
+  let base_opts = @curvefit.default_options()
+  let opts : @curvefit.Options = {
+    ..base_opts,
+    max_iterations: 400,
+    max_evaluations: 12000,
+    gradient_tolerance: 1.0e-12,
+    step_tolerance: 1.0e-12,
+    cost_tolerance: 1.0e-14,
   }
-  let ws = extract_weights(fit.values)
-  let de = fit.values[idx_de]
+  let (ws, de, converged, esds) = if n_free_w == 0 && !fit_energy_shift {
+    ([1.0], 0.0, true, [0.0])
+  } else {
+    let fit = match @curvefit.solve(params, residual_fn, options=opts) {
+      Ok(r) => r
+      Err(_) => raise FitFailed("XANES LCF curvefit failed")
+    }
+    let w_fit = extract_weights(fit.values)
+    let de_fit = fit.values[idx_de]
+    let w_esds : Array[Double] = match fit.standard_errors {
+      Some(se) =>
+        if use_softmax {
+          // Delta method propagation through softmax Jacobian d(w_j)/d(z_k) = w_j * (delta_jk - w_k)
+          Array::makei(m, fn(j) {
+            let mut var_j = 0.0
+            for k = 0; k < m - 1; k = k + 1 {
+              let delta = if j == k { 1.0 } else { 0.0 }
+              let jac = w_fit[j] * (delta - w_fit[k])
+              let s = if k < se.length() { se[k] } else { 0.0 }
+              var_j += jac * jac * s * s
+            }
+            var_j.sqrt()
+          })
+        } else {
+          Array::makei(m, fn(j) { if j < se.length() { se[j] } else { 0.0 } })
+        }
+      None => Array::make(m, 0.0)
+    }
+    (w_fit, de_fit, fit.termination.converged(), w_esds)
+  }
   let y_calc : Array[Double] = Array::make(n, 0.0)
   let resids : Array[Double] = Array::make(n, 0.0)
   let mut ss_res = 0.0
@@ -488,14 +607,10 @@ pub fn fit_xanes_lcf(
     ss_obs += fit_y[i] * fit_y[i]
   }
   let r_factor = if ss_obs > 1.0e-15 { ss_res / ss_obs } else { 0.0 }
-  let dof = if n > n_free_w { n - n_free_w } else { 1 }
-  let esds : Array[Double] = match fit.standard_errors {
-    Some(se) =>
-      Array::makei(m, fn(j) { if j < se.length() { se[j] } else { 0.0 } })
-    None => Array::make(m, 0.0)
-  }
+  let n_active = n_free_w + (if fit_energy_shift { 1 } else { 0 })
+  let dof = if n > n_active { n - n_active } else { 1 }
   {
-    converged: fit.termination.converged(),
+    converged,
     standard_names: Array::makei(m, fn(j) { standards[j].name }),
     weights: ws,
     weight_esds: esds,

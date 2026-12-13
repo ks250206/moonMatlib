@@ -8,6 +8,8 @@ import {
 // Values
 pub const E_TO_K2_CONST : Double = 0.2624682917
 
+pub fn bessel_i0(Double) -> Double
+
 pub fn eval_ft_window(Double, Double, Double, Double, FtWindow) -> Double
 
 pub fn extract_exafs(NormalizedXafs, rbkg? : Double, k_step? : Double, k_weight_bkg? : Double) -> ExafsData raise XafsError
@@ -24,7 +26,11 @@ pub fn forward_ft_exafs(Array[Double], Array[Double], k_min? : Double, k_max? : 
 
 pub fn interp_linear(Array[Double], Array[Double], Double) -> Double
 
+pub fn mckale_scattering_amp_phase(String, String, Double) -> (Double, Double, Double)
+
 pub fn normalize_xafs(XafsSpectrum, e0? : Double?, pre_range? : (Double, Double), norm_range? : (Double, Double), norm_order? : Int32) -> NormalizedXafs raise XafsError
+
+pub fn parse_feff_dat(String) -> ScatteringPathTable raise XafsError
 
 pub fn simulate_exafs_k(Array[Double], Array[ExafsShell]) -> Array[Double]
 
@@ -89,6 +95,7 @@ pub struct ExafsFtResult {
 #derive(@debug.Debug)
 pub struct ExafsShell {
   label : String
+  absorber : String
   scatterer : String
   coord_number : Double
   distance_r : Double
@@ -98,7 +105,8 @@ pub struct ExafsShell {
   c3 : Double
   feff_table : (Array[Double], Array[Double], Array[Double], Array[Double])?
 }
-pub fn ExafsShell::new(String, String, Double, Double, sigma2? : Double, s02? : Double, delta_e0? : Double, c3? : Double, feff_table? : (Array[Double], Array[Double], Array[Double], Array[Double])?) -> Self
+pub fn ExafsShell::from_feff_table(String, String, ScatteringPathTable, coord_number? : Double?, distance_r? : Double?, sigma2? : Double, s02? : Double, delta_e0? : Double, c3? : Double, absorber? : String) -> Self
+pub fn ExafsShell::new(String, String, Double, Double, sigma2? : Double, s02? : Double, delta_e0? : Double, c3? : Double, absorber? : String, feff_table? : (Array[Double], Array[Double], Array[Double], Array[Double])?) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum FtWindow {
@@ -119,6 +127,21 @@ pub struct NormalizedXafs {
   norm : Array[Double]
   flat : Array[Double]
 }
+
+#derive(@debug.Debug)
+pub struct ScatteringPathTable {
+  k : Array[Double]
+  real_2phc : Array[Double]
+  mag_feff : Array[Double]
+  phase_feff : Array[Double]
+  red_factor : Array[Double]
+  lambda : Array[Double]
+  real_p : Array[Double]
+  reff : Double
+  degeneracy : Double
+}
+pub fn ScatteringPathTable::eval_at(Self, Double) -> (Double, Double, Double)
+pub fn ScatteringPathTable::to_feff_table(Self) -> (Array[Double], Array[Double], Array[Double], Array[Double])
 
 #derive(@debug.Debug)
 pub struct XafsSpectrum {

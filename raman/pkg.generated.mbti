@@ -22,11 +22,13 @@ pub fn shift_grid(Double, Double, Double) -> Array[Double] raise RamanError
 
 pub fn silicon_biaxial_stress_mpa(Double, ref_shift_cm1? : Double) -> Double
 
+pub fn silicon_uniaxial_stress_mpa(Double, ref_shift_cm1? : Double) -> Double
+
 pub fn simulate_raman(Array[Double], Array[RamanPeakSpec], laser_nm? : Double) -> RamanSpectrum raise RamanError
 
 pub fn smooth_savgol(RamanSpectrum, window_length? : Int32, poly_order? : Int32) -> RamanSpectrum raise RamanError
 
-pub fn stokes_antistokes_temperature_k(Double, Double, Double, laser_nm? : Double) -> Double raise RamanError
+pub fn stokes_antistokes_temperature_k(Double, Double, Double, laser_nm? : Double, photon_counting? : Bool) -> Double raise RamanError
 
 pub fn subtract_baseline_asls(RamanSpectrum, lam? : Double, p? : Double) -> RamanSpectrum raise RamanError
 

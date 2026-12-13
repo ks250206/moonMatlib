@@ -237,9 +237,23 @@ pub fn CrystalStructure::wyckoff_infos(
   self : CrystalStructure,
   tol~ : Double = 1.0e-3,
 ) -> Array[WyckoffInfo?] {
+  let snap_tol = effective_cart_tol(
+    self.lattice,
+    if tol < 1.0e-4 {
+      tol
+    } else {
+      1.0e-4
+    },
+  )
   let out : Array[WyckoffInfo?] = []
   for s in self.asymmetric_sites {
-    out.push(self.space_group.identify_wyckoff(s.frac, tol~))
+    let snapped = snap_frac_to_symmetry(
+      self.space_group,
+      self.lattice,
+      s.frac,
+      snap_tol,
+    )
+    out.push(self.space_group.identify_wyckoff(snapped, tol~))
   }
   out
 }
@@ -251,12 +265,26 @@ pub fn CrystalStructure::wyckoff_labels(
   self : CrystalStructure,
   tol~ : Double = 1.0e-3,
 ) -> Array[String] {
+  let snap_tol = effective_cart_tol(
+    self.lattice,
+    if tol < 1.0e-4 {
+      tol
+    } else {
+      1.0e-4
+    },
+  )
   let out : Array[String] = []
   for s in self.asymmetric_sites {
-    match self.space_group.identify_wyckoff(s.frac, tol~) {
+    let snapped = snap_frac_to_symmetry(
+      self.space_group,
+      self.lattice,
+      s.frac,
+      snap_tol,
+    )
+    match self.space_group.identify_wyckoff(snapped, tol~) {
       Some(w) => out.push(w.label)
       None => {
-        let m = self.space_group.site_multiplicity(s.frac, tol~)
+        let m = self.space_group.site_multiplicity(snapped, tol~)
         out.push("\{m}?")
       }
     }

@@ -102,12 +102,38 @@ pub fn parse_xrd_xy(text : String) -> ObservedPattern raise XrdError {
   if tt.length() < 2 {
     raise InvalidRange("XY/CSV XRD input contains fewer than 2 numeric rows")
   }
-  let sigma = if has_sigma && sig.length() == tt.length() {
-    Some(sig)
-  } else {
-    None
+  let n = tt.length()
+  let mut is_asc = true
+  for i = 1; i < n; i = i + 1 {
+    if tt[i] < tt[i - 1] {
+      is_asc = false
+      break
+    }
   }
-  { two_theta: tt, intensity: iy, sigma, radiation: None, }
+  let use_sigma = has_sigma && sig.length() == n
+  if is_asc {
+    let sigma = if use_sigma { Some(sig) } else { None }
+    { two_theta: tt, intensity: iy, sigma, radiation: None, }
+  } else {
+    let order = Array::makei(n, fn(i) { i })
+    order.sort_by(fn(a, b) {
+      if tt[a] < tt[b] {
+        -1
+      } else if tt[a] > tt[b] {
+        1
+      } else {
+        0
+      }
+    })
+    let tt_s = Array::makei(n, fn(i) { tt[order[i]] })
+    let iy_s = Array::makei(n, fn(i) { iy[order[i]] })
+    let sigma = if use_sigma {
+      Some(Array::makei(n, fn(i) { sig[order[i]] }))
+    } else {
+      None
+    }
+    { two_theta: tt_s, intensity: iy_s, sigma, radiation: None, }
+  }
 }
 
 ///|
@@ -146,12 +172,12 @@ fn slice_chars(s : String, start : Int32, end_idx : Int32) -> String {
 }
 
 ///|
-/// Extracts the inner text of the first XML element matching `<tag ...>...</tag>`.
-fn extract_xml_tag_content(
+/// Extracts `(header, inner, next_pos)` of the first XML element matching `<tag ...>...</tag>`.
+fn extract_xml_tag_with_header(
   xml : String,
   tag : String,
   from~ : Int32 = 0,
-) -> (String, Int32)? {
+) -> (String, String, Int32)? {
   let open_prefix = "<\{tag}"
   let pos = find_substring(xml, open_prefix, from)
   if pos < 0 {
@@ -167,7 +193,7 @@ fn extract_xml_tag_content(
       ch != '\n' &&
       ch != '\r' &&
       ch != '/' {
-      return extract_xml_tag_content(xml, tag, from=after_name)
+      return extract_xml_tag_with_header(xml, tag, from=after_name)
     }
   }
   let gt = find_substring(xml, ">", after_name)
@@ -181,10 +207,24 @@ fn extract_xml_tag_content(
   }
   Some(
     (
+      slice_chars(xml, pos, gt + 1),
       slice_chars(xml, gt + 1, close_pos),
       close_pos + close_tag.to_array().length(),
     ),
   )
+}
+
+///|
+/// Extracts the inner text of the first XML element matching `<tag ...>...</tag>`.
+fn extract_xml_tag_content(
+  xml : String,
+  tag : String,
+  from~ : Int32 = 0,
+) -> (String, Int32)? {
+  match extract_xml_tag_with_header(xml, tag, from~) {
+    Some((_, inner, next_pos)) => Some((inner, next_pos))
+    None => None
+  }
 }
 
 ///|
@@ -240,21 +280,59 @@ pub fn parse_xrdml(xml : String) -> ObservedPattern raise XrdError {
     Some((inner, _)) => inner
     None => raise InvalidRange("XRDML file missing <dataPoints> element")
   }
-  // Extract intensities or counts
-  let intensities = match extract_xml_tag_content(dp_block, "intensities") {
+  // Prefer <counts> over <intensities>.
+  // When only <intensities> is present (cps unless unit="counts") and <commonCountingTime>
+  // is given, convert counts-per-second to counts via intensity * commonCountingTime.
+  let intensities = match extract_xml_tag_content(dp_block, "counts") {
     Some((inner, _)) => parse_xml_number_list(inner)
     None =>
-      match extract_xml_tag_content(dp_block, "counts") {
-        Some((inner, _)) => parse_xml_number_list(inner)
+      match extract_xml_tag_with_header(dp_block, "intensities") {
+        Some((header, inner, _)) => {
+          let vals = parse_xml_number_list(inner)
+          let explicit_counts = find_substring(header, "unit=\"counts\"", 0) >=
+            0 ||
+            find_substring(header, "unit='counts'", 0) >= 0
+          if !explicit_counts {
+            match parse_xml_double_tag(dp_block, "commonCountingTime") {
+              Some(ct) if ct > 0.0 =>
+                for i = 0; i < vals.length(); i = i + 1 {
+                  vals[i] *= ct
+                }
+              _ => ()
+            }
+          }
+          vals
+        }
         None =>
           raise InvalidRange(
-            "XRDML <dataPoints> missing <intensities> or <counts>",
+            "XRDML <dataPoints> missing <counts> or <intensities>",
           )
       }
   }
   let n = intensities.length()
   if n < 2 {
     raise InvalidRange("XRDML contains fewer than 2 intensity points")
+  }
+  // Apply <beamAttenuationFactors> when present
+  match extract_xml_tag_content(dp_block, "beamAttenuationFactors") {
+    Some((inner, _)) => {
+      let atten = parse_xml_number_list(inner)
+      if atten.length() == n {
+        for i = 0; i < n; i = i + 1 {
+          intensities[i] *= atten[i]
+        }
+      } else if atten.length() == 1 {
+        let f = atten[0]
+        for i = 0; i < n; i = i + 1 {
+          intensities[i] *= f
+        }
+      } else if !atten.is_empty() {
+        raise InvalidRange(
+          "XRDML beamAttenuationFactors length (\{atten.length()}) differs from intensity count (\{n})",
+        )
+      }
+    }
+    None => ()
   }
   // Find <positions axis="2Theta"> block (or first <positions>)
   let pos_block = {
@@ -312,5 +390,28 @@ pub fn parse_xrdml(xml : String) -> ObservedPattern raise XrdError {
           )
       }
   }
-  { two_theta, intensity: intensities, sigma: None, radiation, }
+  let mut is_asc = true
+  for i = 1; i < n; i = i + 1 {
+    if two_theta[i] < two_theta[i - 1] {
+      is_asc = false
+      break
+    }
+  }
+  if is_asc {
+    { two_theta, intensity: intensities, sigma: None, radiation, }
+  } else {
+    let order = Array::makei(n, fn(i) { i })
+    order.sort_by(fn(a, b) {
+      if two_theta[a] < two_theta[b] {
+        -1
+      } else if two_theta[a] > two_theta[b] {
+        1
+      } else {
+        0
+      }
+    })
+    let tt_s = Array::makei(n, fn(i) { two_theta[order[i]] })
+    let iy_s = Array::makei(n, fn(i) { intensities[order[i]] })
+    { two_theta: tt_s, intensity: iy_s, sigma: None, radiation, }
+  }
 }

@@ -52,8 +52,24 @@ fn eval_bg_grid(
   if n == 0 {
     return []
   }
-  let lo = two_theta[0]
-  let hi = two_theta[n - 1]
+  let lo = {
+    let mut m = two_theta[0]
+    for x in two_theta {
+      if x < m {
+        m = x
+      }
+    }
+    m
+  }
+  let hi = {
+    let mut m = two_theta[0]
+    for x in two_theta {
+      if x > m {
+        m = x
+      }
+    }
+    m
+  }
   Array::makei(n, fn(i) { bg.eval(two_theta[i], lo, hi) })
 }
 
@@ -215,14 +231,9 @@ fn lebail_extract_intensities(
       100.0
     }
   })
-  let y_net : Array[Double] = Array::makei(n, fn(i) {
-    let v = y_obs[i] - y_bg[i]
-    if v > 0.0 {
-      v
-    } else {
-      0.0
-    }
-  })
+  // Keep signed net intensity (y_obs - y_bg) so zero-mean noise does not cause
+  // upward bias on weak/absent peaks; clamp only the final extracted I_k >= 0.
+  let y_net : Array[Double] = Array::makei(n, fn(i) { y_obs[i] - y_bg[i] })
   let col_sums : Array[Double] = Array::makei(m, fn(k) {
     let mut s = 0.0
     for i = 0; i < n; i = i + 1 {
@@ -234,6 +245,9 @@ fn lebail_extract_intensities(
     let y_calc_net : Array[Double] = Array::make(n, 0.0)
     for k = 0; k < m; k = k + 1 {
       let ik = intens[k]
+      if ik <= 0.0 {
+        continue
+      }
       let bk = basis[k]
       for i = 0; i < n; i = i + 1 {
         y_calc_net[i] += ik * bk[i]
@@ -241,7 +255,7 @@ fn lebail_extract_intensities(
     }
     for k = 0; k < m; k = k + 1 {
       let denom_sum = col_sums[k]
-      if denom_sum <= 1.0e-15 {
+      if denom_sum <= 1.0e-15 || intens[k] <= 0.0 {
         intens[k] = 0.0
         continue
       }
@@ -254,7 +268,7 @@ fn lebail_extract_intensities(
         }
       }
       let next_i = intens[k] * num / denom_sum
-      intens[k] = if next_i > 1.0e-10 { next_i } else { 1.0e-10 }
+      intens[k] = if next_i > 0.0 { next_i } else { 0.0 }
     }
   }
   intens

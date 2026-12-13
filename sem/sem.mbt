@@ -93,15 +93,702 @@ pub fn SemImage::get(
 }
 
 ///|
-/// Decodes an encoded PNG, JPEG, TIFF, BMP, GIF, QOI, or TGA byte buffer via `riantr/moonbit_image`
-/// into a normalized `[0.0, 1.0]` grayscale `SemImage`.
-pub fn SemImage::from_image_bytes(
-  bytes : Bytes,
-  pixel_size_nm~ : Double = 1.0,
+/// Crops a rectangular region `[x0, x0 + width) x [y0, y0 + height)` from this `SemImage`,
+/// preserving the calibrated `pixel_size_nm`.
+pub fn SemImage::crop(
+  self : SemImage,
+  x0 : Int32,
+  y0 : Int32,
+  width : Int32,
+  height : Int32,
 ) -> SemImage raise SemError {
-  if !is_finite(pixel_size_nm) || pixel_size_nm <= 0.0 {
-    raise InvalidParameter("pixel_size_nm must be positive finite")
+  if width <= 0 || height <= 0 {
+    raise InvalidParameter(
+      "crop dimensions must be positive, got \{width}x\{height}",
+    )
   }
+  if x0 < 0 || y0 < 0 || width > self.nx - x0 || height > self.ny - y0 {
+    raise InvalidParameter(
+      "crop region (\{x0}, \{y0}, \{width}x\{height}) out of bounds for \{self.nx}x\{self.ny} image",
+    )
+  }
+  let out : Array[Double] = Array::make(width * height, 0.0)
+  for y = 0; y < height; y = y + 1 {
+    let src_off = (y0 + y) * self.nx + x0
+    let dst_off = y * width
+    for x = 0; x < width; x = x + 1 {
+      out[dst_off + x] = self.data[src_off + x]
+    }
+  }
+  { nx: width, ny: height, pixel_size_nm: self.pixel_size_nm, data: out, }
+}
+
+///|
+/// Excludes the bottom SEM instrument annotation/data bar occupying `bar_fraction`
+/// of the image height (e.g., `0.08` to strip an 8% bottom data bar), returning
+/// the cropped micrograph with `pixel_size_nm` preserved.
+pub fn SemImage::exclude_bottom_bar(
+  self : SemImage,
+  bar_fraction : Double,
+) -> SemImage raise SemError {
+  if !is_finite(bar_fraction) || bar_fraction < 0.0 || bar_fraction >= 1.0 {
+    raise InvalidParameter(
+      "bar_fraction must be finite and satisfy 0.0 <= bar_fraction < 1.0",
+    )
+  }
+  let bar_rows = (self.ny.to_double() * bar_fraction).round().to_int()
+  let keep_rows = self.ny - bar_rows
+  if keep_rows <= 0 {
+    raise InvalidParameter(
+      "bar_fraction \{bar_fraction} leaves no image rows for height \{self.ny}",
+    )
+  }
+  self.crop(0, 0, self.nx, keep_rows)
+}
+
+// ============================================================================
+// Full-Precision SEM TIFF Decoder (Little-Endian 'II' & Big-Endian 'MM',
+// 12-bit-in-16-bit & 16-bit Floating-Point Precision Preservation)
+// ============================================================================
+
+///|
+fn is_tiff_bytes(bytes : Bytes) -> Bool {
+  if bytes.length() < 8 {
+    return false
+  }
+  let is_le = bytes[0] == b'I' &&
+    bytes[1] == b'I' &&
+    bytes[2] == b'\x2A' &&
+    bytes[3] == b'\x00'
+  let is_be = bytes[0] == b'M' &&
+    bytes[1] == b'M' &&
+    bytes[2] == b'\x00' &&
+    bytes[3] == b'\x2A'
+  is_le || is_be
+}
+
+///|
+fn tiff_read_u16(
+  bytes : Bytes,
+  off : Int32,
+  is_le : Bool,
+) -> Int32 raise SemError {
+  if off < 0 || off > bytes.length() - 2 {
+    raise DecodeFailed("TIFF: truncated u16 field")
+  }
+  let b0 = bytes[off].to_int()
+  let b1 = bytes[off + 1].to_int()
+  if is_le {
+    b0 | (b1 << 8)
+  } else {
+    (b0 << 8) | b1
+  }
+}
+
+///|
+fn tiff_read_u32(
+  bytes : Bytes,
+  off : Int32,
+  is_le : Bool,
+) -> UInt32 raise SemError {
+  if off < 0 || off > bytes.length() - 4 {
+    raise DecodeFailed("TIFF: truncated u32 field")
+  }
+  let b0 = bytes[off].to_uint()
+  let b1 = bytes[off + 1].to_uint()
+  let b2 = bytes[off + 2].to_uint()
+  let b3 = bytes[off + 3].to_uint()
+  if is_le {
+    b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+  } else {
+    (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+  }
+}
+
+///|
+fn tiff_read_u32_int(
+  bytes : Bytes,
+  off : Int32,
+  is_le : Bool,
+) -> Int32 raise SemError {
+  let u = tiff_read_u32(bytes, off, is_le)
+  if u > 0x7FFFFFFFU {
+    raise DecodeFailed("TIFF: u32 value exceeds Int32 range")
+  }
+  u.reinterpret_as_int()
+}
+
+///|
+fn tiff_resolve_int_values(
+  bytes : Bytes,
+  typ : Int32,
+  count : Int32,
+  val_field_off : Int32,
+  is_le : Bool,
+) -> Array[Int32] raise SemError {
+  if count < 0 {
+    raise DecodeFailed("TIFF: negative IFD value count")
+  }
+  let elem_size = match typ {
+    1 => 1
+    3 => 2
+    4 => 4
+    _ => raise DecodeFailed("TIFF: unsupported integer IFD type \{typ}")
+  }
+  let total_bytes = count.to_int64() * elem_size.to_int64()
+  let data_off = if total_bytes <= 4L {
+    val_field_off
+  } else {
+    let off = tiff_read_u32_int(bytes, val_field_off, is_le)
+    if off < 0 || total_bytes > (bytes.length() - off).to_int64() {
+      raise DecodeFailed("TIFF: indirect IFD value out of bounds")
+    }
+    off
+  }
+  let vals : Array[Int32] = Array::make(count, 0)
+  for i = 0; i < count; i = i + 1 {
+    vals[i] = match typ {
+      1 => bytes[data_off + i].to_int()
+      3 => tiff_read_u16(bytes, data_off + i * 2, is_le)
+      _ => tiff_read_u32_int(bytes, data_off + i * 4, is_le)
+    }
+  }
+  vals
+}
+
+///|
+fn tiff_packbits_decode(
+  src : Bytes,
+  start : Int32,
+  len : Int32,
+  expected : Int32,
+) -> Array[Byte] raise SemError {
+  let out : Array[Byte] = Array(capacity=expected)
+  let end = start + len
+  let mut p = start
+  while p < end && out.length() < expected {
+    let hdr = src[p].to_int()
+    p += 1
+    if hdr <= 127 {
+      let run = hdr + 1
+      if p + run > end {
+        raise DecodeFailed("TIFF PackBits: truncated literal run")
+      }
+      for _i = 0; _i < run && out.length() < expected; _i = _i + 1 {
+        out.push(src[p])
+        p += 1
+      }
+    } else if hdr >= 129 {
+      let run = 257 - hdr
+      if p >= end {
+        raise DecodeFailed("TIFF PackBits: truncated repeat run")
+      }
+      let b = src[p]
+      p += 1
+      for _i = 0; _i < run && out.length() < expected; _i = _i + 1 {
+        out.push(b)
+      }
+    }
+    // hdr == 128 is PackBits no-op
+  }
+  out
+}
+
+///|
+fn tiff_lzw_decode(
+  src : Bytes,
+  start : Int32,
+  len : Int32,
+  expected : Int32,
+) -> Array[Byte] raise SemError {
+  let out : Array[Byte] = Array(capacity=expected)
+  let prefix : Array[Int32] = Array::make(4096, -1)
+  let suffix : Array[Byte] = Array::make(4096, b'\x00')
+  let stack : Array[Byte] = Array::make(4096, b'\x00')
+  for i = 0; i < 256; i = i + 1 {
+    suffix[i] = i.to_byte()
+  }
+  let mut next_code = 258
+  let mut code_size = 9
+  let mut bit_buf : UInt32 = 0U
+  let mut bits_in_buf = 0
+  let end = start + len
+  let mut pos = start
+  let read_code = fn(width : Int32) -> Int32 {
+    while bits_in_buf < width && pos < end {
+      bit_buf = (bit_buf << 8) | src[pos].to_uint()
+      bits_in_buf += 8
+      pos += 1
+    }
+    if bits_in_buf < width {
+      return 257 // EOI
+    }
+    bits_in_buf -= width
+    let mask = (1U << width) - 1U
+    ((bit_buf >> bits_in_buf) & mask).reinterpret_as_int()
+  }
+  let mut old_code = -1
+  let mut first_byte = b'\x00'
+  while out.length() < expected {
+    let code = read_code(code_size)
+    if code == 257 {
+      break
+    }
+    if code == 256 {
+      next_code = 258
+      code_size = 9
+      old_code = -1
+      continue
+    }
+    if old_code < 0 {
+      if code >= 256 {
+        raise DecodeFailed("TIFF LZW: invalid initial code \{code}")
+      }
+      let b = code.to_byte()
+      out.push(b)
+      old_code = code
+      first_byte = b
+      continue
+    }
+    let mut sp = 0
+    let mut cur = code
+    if cur == next_code {
+      stack[sp] = first_byte
+      sp += 1
+      cur = old_code
+    } else if cur > next_code {
+      raise DecodeFailed("TIFF LZW: out-of-range code \{cur}")
+    }
+    while cur >= 256 {
+      if sp >= 4096 {
+        raise DecodeFailed("TIFF LZW: dictionary cycle detected")
+      }
+      stack[sp] = suffix[cur]
+      sp += 1
+      cur = prefix[cur]
+    }
+    first_byte = suffix[cur]
+    stack[sp] = first_byte
+    sp += 1
+    while sp > 0 && out.length() < expected {
+      sp -= 1
+      out.push(stack[sp])
+    }
+    if next_code < 4096 {
+      prefix[next_code] = old_code
+      suffix[next_code] = first_byte
+      next_code += 1
+      // TIFF LZW uses early-change width bump
+      if next_code == 511 || next_code == 1023 || next_code == 2047 {
+        code_size += 1
+      }
+    }
+    old_code = code
+  }
+  out
+}
+
+///|
+fn decode_sem_tiff(
+  bytes : Bytes,
+  pixel_size_nm : Double,
+) -> SemImage raise SemError {
+  if bytes.length() < 8 {
+    raise DecodeFailed("TIFF: file too small for header")
+  }
+  let is_le = if bytes[0] == b'I' &&
+    bytes[1] == b'I' &&
+    bytes[2] == b'\x2A' &&
+    bytes[3] == b'\x00' {
+    true
+  } else if bytes[0] == b'M' &&
+    bytes[1] == b'M' &&
+    bytes[2] == b'\x00' &&
+    bytes[3] == b'\x2A' {
+    false
+  } else {
+    raise DecodeFailed("TIFF: invalid byte order or magic header")
+  }
+  let ifd_off = tiff_read_u32_int(bytes, 4, is_le)
+  if ifd_off < 8 || ifd_off > bytes.length() - 2 {
+    raise DecodeFailed("TIFF: IFD offset out of bounds")
+  }
+  let n_entries = tiff_read_u16(bytes, ifd_off, is_le)
+  let entries_start = ifd_off + 2
+  if entries_start.to_int64() + n_entries.to_int64() * 12L >
+    bytes.length().to_int64() {
+    raise DecodeFailed("TIFF: truncated IFD entries")
+  }
+
+  let mut width = 0
+  let mut height = 0
+  let mut bits_arr : Array[Int32] = [1]
+  let mut compression = 1
+  let mut photometric = 1
+  let mut samples_per_pixel = 1
+  let mut rows_per_strip = 0
+  let mut planar_config = 1
+  let mut predictor = 1
+  let mut sample_format = 1
+  let mut strip_offsets : Array[Int32] = []
+  let mut strip_byte_counts : Array[Int32] = []
+  let mut color_map : Array[Int32] = []
+
+  for i = 0; i < n_entries; i = i + 1 {
+    let e_off = entries_start + i * 12
+    let tag = tiff_read_u16(bytes, e_off, is_le)
+    let typ = tiff_read_u16(bytes, e_off + 2, is_le)
+    let cnt = tiff_read_u32_int(bytes, e_off + 4, is_le)
+    let val_off = e_off + 8
+    match tag {
+      256 => {
+        let v = tiff_resolve_int_values(bytes, typ, cnt, val_off, is_le)
+        if v.length() > 0 {
+          width = v[0]
+        }
+      }
+      257 => {
+        let v = tiff_resolve_int_values(bytes, typ, cnt, val_off, is_le)
+        if v.length() > 0 {
+          height = v[0]
+        }
+      }
+      258 => bits_arr = tiff_resolve_int_values(bytes, typ, cnt, val_off, is_le)
+      259 => {
+        let v = tiff_resolve_int_values(bytes, typ, cnt, val_off, is_le)
+        if v.length() > 0 {
+          compression = v[0]
+        }
+      }
+      262 => {
+        let v = tiff_resolve_int_values(bytes, typ, cnt, val_off, is_le)
+        if v.length() > 0 {
+          photometric = v[0]
+        }
+      }
+      273 =>
+        strip_offsets = tiff_resolve_int_values(bytes, typ, cnt, val_off, is_le)
+      277 => {
+        let v = tiff_resolve_int_values(bytes, typ, cnt, val_off, is_le)
+        if v.length() > 0 {
+          samples_per_pixel = v[0]
+        }
+      }
+      278 => {
+        let v = tiff_resolve_int_values(bytes, typ, cnt, val_off, is_le)
+        if v.length() > 0 {
+          rows_per_strip = v[0]
+        }
+      }
+      279 =>
+        strip_byte_counts = tiff_resolve_int_values(
+          bytes, typ, cnt, val_off, is_le,
+        )
+      284 => {
+        let v = tiff_resolve_int_values(bytes, typ, cnt, val_off, is_le)
+        if v.length() > 0 {
+          planar_config = v[0]
+        }
+      }
+      317 => {
+        let v = tiff_resolve_int_values(bytes, typ, cnt, val_off, is_le)
+        if v.length() > 0 {
+          predictor = v[0]
+        }
+      }
+      320 =>
+        color_map = tiff_resolve_int_values(bytes, typ, cnt, val_off, is_le)
+      339 => {
+        let v = tiff_resolve_int_values(bytes, typ, cnt, val_off, is_le)
+        if v.length() > 0 {
+          sample_format = v[0]
+        }
+      }
+      _ => () // Safely ignore vendor/SEM metadata tags (FEI, Zeiss, JEOL, EXIF, etc.)
+    }
+  }
+
+  if width <= 0 || height <= 0 {
+    raise InvalidImage("TIFF: non-positive dimensions \{width}x\{height}")
+  }
+  if bits_arr.length() == 0 {
+    raise DecodeFailed("TIFF: missing BitsPerSample")
+  }
+  let bits = bits_arr[0]
+  for b in bits_arr {
+    if b != bits {
+      raise DecodeFailed("TIFF: non-uniform BitsPerSample unsupported")
+    }
+  }
+  if bits != 1 && bits != 2 && bits != 4 && bits != 8 && bits != 16 {
+    raise DecodeFailed("TIFF: unsupported BitsPerSample \{bits}")
+  }
+  if planar_config != 1 {
+    raise DecodeFailed("TIFF: only chunky PlanarConfiguration (1) supported")
+  }
+  if sample_format != 1 {
+    raise DecodeFailed(
+      "TIFF: only unsigned integer SampleFormat (1) supported, got \{sample_format}",
+    )
+  }
+  if predictor != 1 && predictor != 2 {
+    raise DecodeFailed("TIFF: unsupported Predictor \{predictor}")
+  }
+  match photometric {
+    0 | 1 =>
+      if samples_per_pixel != 1 && samples_per_pixel != 2 {
+        raise DecodeFailed(
+          "TIFF: grayscale requires SamplesPerPixel 1 or 2, got \{samples_per_pixel}",
+        )
+      }
+    2 =>
+      if samples_per_pixel != 3 && samples_per_pixel != 4 {
+        raise DecodeFailed(
+          "TIFF: RGB requires SamplesPerPixel 3 or 4, got \{samples_per_pixel}",
+        )
+      }
+    3 =>
+      if samples_per_pixel != 1 {
+        raise DecodeFailed("TIFF: palette requires SamplesPerPixel 1")
+      }
+    _ =>
+      raise DecodeFailed(
+        "TIFF: unsupported PhotometricInterpretation \{photometric}",
+      )
+  }
+
+  // Fallback for Deflate-compressed 8-bit little-endian TIFFs via moonbit_image
+  if (compression == 8 || compression == 32946) && is_le && bits == 8 {
+    return decode_via_moonbit_image(bytes, pixel_size_nm)
+  }
+  if compression != 1 && compression != 5 && compression != 32773 {
+    raise DecodeFailed("TIFF: unsupported compression \{compression}")
+  }
+  if strip_offsets.length() == 0 {
+    raise DecodeFailed("TIFF: missing StripOffsets")
+  }
+  let row_bytes = (width * samples_per_pixel * bits + 7) / 8
+  let rps = if rows_per_strip <= 0 { height } else { rows_per_strip }
+  if strip_byte_counts.length() == 0 &&
+    compression == 1 &&
+    strip_offsets.length() == 1 {
+    strip_byte_counts = [row_bytes * height]
+  }
+  if strip_byte_counts.length() != strip_offsets.length() {
+    raise DecodeFailed("TIFF: StripOffsets and StripByteCounts length mismatch")
+  }
+
+  let raw : Array[Byte] = Array(capacity=row_bytes * height)
+  for s = 0; s < strip_offsets.length(); s = s + 1 {
+    let off = strip_offsets[s]
+    let cnt = strip_byte_counts[s]
+    if off < 0 ||
+      cnt < 0 ||
+      off.to_int64() + cnt.to_int64() > bytes.length().to_int64() {
+      raise DecodeFailed("TIFF: strip \{s} out of file bounds")
+    }
+    let rows_in_strip = if (s + 1) * rps > height {
+      height - s * rps
+    } else {
+      rps
+    }
+    if rows_in_strip <= 0 {
+      continue
+    }
+    let expected = rows_in_strip * row_bytes
+    let strip_bytes : Array[Byte] = match compression {
+      1 => {
+        if cnt < expected {
+          raise DecodeFailed("TIFF: uncompressed strip \{s} truncated")
+        }
+        Array::makei(expected, fn(i) { bytes[off + i] })
+      }
+      32773 => tiff_packbits_decode(bytes, off, cnt, expected)
+      5 => tiff_lzw_decode(bytes, off, cnt, expected)
+      _ => raise DecodeFailed("TIFF: unsupported compression \{compression}")
+    }
+    if strip_bytes.length() < expected {
+      raise DecodeFailed("TIFF: decompressed strip \{s} shorter than expected")
+    }
+    for i = 0; i < expected; i = i + 1 {
+      raw.push(strip_bytes[i])
+    }
+  }
+
+  // Undo 8-bit horizontal differencing predictor in-place on raw bytes
+  if predictor == 2 && bits == 8 {
+    for y = 0; y < height; y = y + 1 {
+      let row_off = y * row_bytes
+      for x = 1; x < width; x = x + 1 {
+        let cur_px = row_off + x * samples_per_pixel
+        let prev_px = row_off + (x - 1) * samples_per_pixel
+        for c = 0; c < samples_per_pixel; c = c + 1 {
+          raw[cur_px + c] = ((
+            raw[cur_px + c].to_int() + raw[prev_px + c].to_int()
+          ) &
+          0xFF).to_byte()
+        }
+      }
+    }
+  }
+
+  let total = width * height
+  let data : Array[Double] = Array::make(total, 0.0)
+  if bits == 16 {
+    // Decode all 16-bit samples in file endianness with full floating-point precision
+    let total_samples = total * samples_per_pixel
+    let sbuf : Array[Int32] = Array::make(total_samples, 0)
+    for i = 0; i < total_samples; i = i + 1 {
+      let b0 = raw[i * 2].to_int()
+      let b1 = raw[i * 2 + 1].to_int()
+      sbuf[i] = if is_le { b0 | (b1 << 8) } else { (b0 << 8) | b1 }
+    }
+    // Undo 16-bit horizontal differencing predictor per row
+    if predictor == 2 {
+      for y = 0; y < height; y = y + 1 {
+        let row_off = y * width * samples_per_pixel
+        for x = 1; x < width; x = x + 1 {
+          let cur_px = row_off + x * samples_per_pixel
+          let prev_px = row_off + (x - 1) * samples_per_pixel
+          for c = 0; c < samples_per_pixel; c = c + 1 {
+            sbuf[cur_px + c] = (sbuf[cur_px + c] + sbuf[prev_px + c]) & 0xFFFF
+          }
+        }
+      }
+    }
+    // Detect actual sample range to preserve 12-bit-in-16-bit (<= 4095) and full 16-bit SEM precision
+    let color_channels = if photometric == 2 { 3 } else { 1 }
+    let mut min_s = 65535
+    let mut max_s = 0
+    for i = 0; i < total; i = i + 1 {
+      let base = i * samples_per_pixel
+      for c = 0; c < color_channels; c = c + 1 {
+        let v = sbuf[base + c]
+        if v < min_s {
+          min_s = v
+        }
+        if v > max_s {
+          max_s = v
+        }
+      }
+    }
+    let denom = if max_s == 0 {
+      1.0
+    } else if max_s <= 4095 {
+      if max_s > min_s {
+        max_s.to_double()
+      } else {
+        4095.0
+      }
+    } else {
+      65535.0
+    }
+    let inv_denom = 1.0 / denom
+    if photometric == 2 {
+      for i = 0; i < total; i = i + 1 {
+        let base = i * samples_per_pixel
+        let r = sbuf[base].to_double() * inv_denom
+        let g = sbuf[base + 1].to_double() * inv_denom
+        let b = sbuf[base + 2].to_double() * inv_denom
+        data[i] = clamp_double(0.299 * r + 0.587 * g + 0.114 * b, 0.0, 1.0)
+      }
+    } else {
+      for i = 0; i < total; i = i + 1 {
+        let norm = clamp_double(
+          sbuf[i * samples_per_pixel].to_double() * inv_denom,
+          0.0,
+          1.0,
+        )
+        data[i] = if photometric == 0 { 1.0 - norm } else { norm }
+      }
+    }
+  } else if bits == 8 {
+    let inv255 = 1.0 / 255.0
+    if photometric == 0 || photometric == 1 {
+      for i = 0; i < total; i = i + 1 {
+        let norm = raw[i * samples_per_pixel].to_int().to_double() * inv255
+        data[i] = if photometric == 0 { 1.0 - norm } else { norm }
+      }
+    } else if photometric == 2 {
+      for i = 0; i < total; i = i + 1 {
+        let base = i * samples_per_pixel
+        let r = raw[base].to_int().to_double()
+        let g = raw[base + 1].to_int().to_double()
+        let b = raw[base + 2].to_int().to_double()
+        data[i] = (0.299 * r + 0.587 * g + 0.114 * b) * inv255
+      }
+    } else {
+      // Palette (photometric == 3)
+      let n_col = 1 << bits
+      if color_map.length() < n_col * 3 {
+        raise DecodeFailed("TIFF: ColorMap missing or too short")
+      }
+      let mut cmap_max = 0
+      for v in color_map {
+        if v > cmap_max {
+          cmap_max = v
+        }
+      }
+      let inv_cm = if cmap_max <= 255 { 1.0 / 255.0 } else { 1.0 / 65535.0 }
+      for i = 0; i < total; i = i + 1 {
+        let idx = raw[i].to_int()
+        let r = color_map[idx].to_double() * inv_cm
+        let g = color_map[n_col + idx].to_double() * inv_cm
+        let b = color_map[2 * n_col + idx].to_double() * inv_cm
+        data[i] = clamp_double(0.299 * r + 0.587 * g + 0.114 * b, 0.0, 1.0)
+      }
+    }
+  } else {
+    // Sub-byte packed (1, 2, or 4 bits per sample, MSB-first per TIFF 6.0 FillOrder=1)
+    let mask = (1 << bits) - 1
+    let inv_max = 1.0 / mask.to_double()
+    let n_col = 1 << bits
+    let mut inv_cm = 1.0 / 65535.0
+    if photometric == 3 {
+      if color_map.length() < n_col * 3 {
+        raise DecodeFailed("TIFF: ColorMap missing or too short")
+      }
+      let mut cmap_max = 0
+      for v in color_map {
+        if v > cmap_max {
+          cmap_max = v
+        }
+      }
+      if cmap_max <= 255 {
+        inv_cm = 1.0 / 255.0
+      }
+    }
+    for y = 0; y < height; y = y + 1 {
+      let r_off = y * row_bytes
+      for x = 0; x < width; x = x + 1 {
+        let bit_pos = x * bits
+        let byte_idx = r_off + bit_pos / 8
+        let shift = 8 - bits - bit_pos % 8
+        let v = (raw[byte_idx].to_int() >> shift) & mask
+        if photometric == 3 {
+          let r = color_map[v].to_double() * inv_cm
+          let g = color_map[n_col + v].to_double() * inv_cm
+          let b = color_map[2 * n_col + v].to_double() * inv_cm
+          data[y * width + x] = clamp_double(
+            0.299 * r + 0.587 * g + 0.114 * b,
+            0.0,
+            1.0,
+          )
+        } else {
+          let norm = v.to_double() * inv_max
+          data[y * width + x] = if photometric == 0 { 1.0 - norm } else { norm }
+        }
+      }
+    }
+  }
+  { nx: width, ny: height, pixel_size_nm, data, }
+}
+
+///|
+fn decode_via_moonbit_image(
+  bytes : Bytes,
+  pixel_size_nm : Double,
+) -> SemImage raise SemError {
   let decoded = @img.decode(bytes) catch {
     _ => raise DecodeFailed("failed to decode SEM image bytes")
   }
@@ -140,6 +827,24 @@ pub fn SemImage::from_image_bytes(
       }
   }
   { nx, ny, pixel_size_nm, data, }
+}
+
+///|
+/// Decodes an encoded TIFF (little-endian `II` or big-endian `MM`, 1/2/4/8/16-bit,
+/// preserving full 12-bit-in-16-bit and 16-bit SEM detector dynamic range directly in
+/// `Double`), PNG, JPEG, BMP, GIF, QOI, or TGA byte buffer into a normalized `[0.0, 1.0]`
+/// grayscale `SemImage`.
+pub fn SemImage::from_image_bytes(
+  bytes : Bytes,
+  pixel_size_nm~ : Double = 1.0,
+) -> SemImage raise SemError {
+  if !is_finite(pixel_size_nm) || pixel_size_nm <= 0.0 {
+    raise InvalidParameter("pixel_size_nm must be positive finite")
+  }
+  if is_tiff_bytes(bytes) {
+    return decode_sem_tiff(bytes, pixel_size_nm)
+  }
+  decode_via_moonbit_image(bytes, pixel_size_nm)
 }
 
 ///|
@@ -1069,25 +1774,104 @@ fn count_col_intercepts(mask : BinaryMask, x : Int32) -> (Int32, Int32) {
 }
 
 ///|
+fn count_diag_intercepts(
+  mask : BinaryMask,
+  x0 : Int32,
+  y0 : Int32,
+  dx : Int32,
+  dy : Int32,
+  n_px : Int32,
+) -> (Int32, Int32) {
+  let mut intercepts = 0
+  let mut true_px = 0
+  let mut prev = false
+  let mut prev_x = x0
+  let mut prev_y = y0
+  for i = 0; i < n_px; i = i + 1 {
+    let x = x0 + i * dx
+    let y = y0 + i * dy
+    let cur = mask.data[y * mask.nx + x]
+    if cur {
+      true_px += 1
+      if !prev {
+        intercepts += 1
+      }
+    } else if i > 0 && !prev {
+      // Detect diagonal traversal across a 1-px thin 8-connected boundary
+      let adj1 = mask.data[prev_y * mask.nx + x]
+      let adj2 = mask.data[y * mask.nx + prev_x]
+      if adj1 && adj2 {
+        intercepts += 1
+      }
+    }
+    prev = cur
+    prev_x = x
+    prev_y = y
+  }
+  (intercepts, true_px)
+}
+
+///|
+fn diag45_span(nx : Int32, ny : Int32, d : Int32) -> (Int32, Int32, Int32) {
+  let x0 = if d < 0 { -d } else { 0 }
+  let y0 = if d > 0 { d } else { 0 }
+  let len_x = nx - x0
+  let len_y = ny - y0
+  let n_px = if len_x < len_y { len_x } else { len_y }
+  (x0, y0, n_px)
+}
+
+///|
+fn diag135_span(nx : Int32, ny : Int32, s : Int32) -> (Int32, Int32, Int32) {
+  let x0 = if s > ny - 1 { s - (ny - 1) } else { 0 }
+  let y0 = s - x0
+  let x1 = if s < nx - 1 { s } else { nx - 1 }
+  let n_px = x1 - x0 + 1
+  (x0, y0, n_px)
+}
+
+///|
 /// Estimates grain size via the ASTM E112 Heyn Linear Intercept method across `num_lines`
-/// evenly spaced horizontal and vertical test lines over a binary grain-boundary mask.
+/// evenly spaced test lines over a binary grain-boundary mask.
+/// When `include_diagonals = true` (default, ASTM E112 4-direction isotropic grid), samples
+/// 0°, 90°, 45°, and 135° lines using exact `sqrt(2) * pixel_size_nm` diagonal step length
+/// to reduce orientation bias on anisotropic/elongated grains. When `include_diagonals = false`,
+/// samples only horizontal (0°) and vertical (90°) lines.
 /// Computes `astm_g = -3.2877 - 6.643856 * log10(mean_intercept_mm)`.
 pub fn heyn_grain_size(
   boundary_mask : BinaryMask,
   pixel_size_nm : Double,
   num_lines~ : Int32 = 12,
+  include_diagonals~ : Bool = true,
 ) -> HeynGrainResult raise SemError {
   if !is_finite(pixel_size_nm) || pixel_size_nm <= 0.0 {
     raise InvalidParameter("pixel_size_nm must be positive finite")
   }
-  if num_lines < 2 {
-    raise InvalidParameter("num_lines must be >= 2, got \{num_lines}")
+  let min_lines = if include_diagonals { 4 } else { 2 }
+  if num_lines < min_lines {
+    raise InvalidParameter(
+      "num_lines must be >= \{min_lines}, got \{num_lines}",
+    )
   }
-  let n_horiz = num_lines / 2
-  let n_vert = num_lines - n_horiz
+  let (n_horiz, n_vert, n_diag45, n_diag135) = if include_diagonals {
+    let base = num_lines / 4
+    let rem = num_lines % 4
+    (
+      base + (if rem > 0 { 1 } else { 0 }),
+      base + (if rem > 1 { 1 } else { 0 }),
+      base + (if rem > 2 { 1 } else { 0 }),
+      base,
+    )
+  } else {
+    let nh = num_lines / 2
+    (nh, num_lines - nh, 0, 0)
+  }
   let mut intercept_count = 0
+  let px_um = pixel_size_nm * 1.0e-3
+  let diag_px_um = 2.0.sqrt() * px_um
+  let mut total_line_length_um = 0.0
 
-  // Horizontal test lines (if a line lies directly along a horizontal boundary, nudge by 1 px)
+  // 0 deg: Horizontal test lines (if a line lies directly along a horizontal boundary, nudge by 1 px)
   for k = 0; k < n_horiz; k = k + 1 {
     let mut y = ((k.to_double() + 0.5) *
       boundary_mask.ny.to_double() /
@@ -1103,9 +1887,10 @@ pub fn heyn_grain_size(
     } else {
       intercept_count += ic
     }
+    total_line_length_um += boundary_mask.nx.to_double() * px_um
   }
 
-  // Vertical test lines (if a line lies directly along a vertical boundary, nudge by 1 px)
+  // 90 deg: Vertical test lines (if a line lies directly along a vertical boundary, nudge by 1 px)
   for k = 0; k < n_vert; k = k + 1 {
     let mut x = ((k.to_double() + 0.5) *
       boundary_mask.nx.to_double() /
@@ -1121,6 +1906,61 @@ pub fn heyn_grain_size(
     } else {
       intercept_count += ic
     }
+    total_line_length_um += boundary_mask.ny.to_double() * px_um
+  }
+
+  // 45 deg: Down-right diagonal test lines (y - x = d, step (+1, +1), length = n_px * sqrt(2) * px_um)
+  let d_span = 0.5 * (boundary_mask.nx + boundary_mask.ny).to_double()
+  for k = 0; k < n_diag45; k = k + 1 {
+    let t = (k.to_double() + 0.5) / n_diag45.to_double()
+    let mut d = (-0.5 * boundary_mask.nx.to_double() + t * d_span)
+      .round()
+      .to_int()
+    d = clamp_int(d, -(boundary_mask.nx - 1), boundary_mask.ny - 1)
+    let (x0, y0, n_px) = diag45_span(boundary_mask.nx, boundary_mask.ny, d)
+    let (ic, tp) = count_diag_intercepts(boundary_mask, x0, y0, 1, 1, n_px)
+    if tp * 5 > n_px * 4 && boundary_mask.nx > 2 && boundary_mask.ny > 2 {
+      let alt_d = if d + 1 <= boundary_mask.ny - 1 { d + 1 } else { d - 1 }
+      let (ax0, ay0, an_px) = diag45_span(
+        boundary_mask.nx,
+        boundary_mask.ny,
+        alt_d,
+      )
+      let (alt_ic, _) = count_diag_intercepts(
+        boundary_mask, ax0, ay0, 1, 1, an_px,
+      )
+      intercept_count += alt_ic
+      total_line_length_um += an_px.to_double() * diag_px_um
+    } else {
+      intercept_count += ic
+      total_line_length_um += n_px.to_double() * diag_px_um
+    }
+  }
+
+  // 135 deg: Up-right diagonal test lines (x + y = s, step (+1, -1), mirror-symmetric to 45 deg)
+  let max_s = boundary_mask.nx + boundary_mask.ny - 2
+  for k = 0; k < n_diag135; k = k + 1 {
+    let t = (k.to_double() + 0.5) / n_diag135.to_double()
+    let d = (-0.5 * boundary_mask.nx.to_double() + t * d_span).round().to_int()
+    let s = clamp_int(boundary_mask.nx - 1 + d, 0, max_s)
+    let (x0, y0, n_px) = diag135_span(boundary_mask.nx, boundary_mask.ny, s)
+    let (ic, tp) = count_diag_intercepts(boundary_mask, x0, y0, 1, -1, n_px)
+    if tp * 5 > n_px * 4 && boundary_mask.nx > 2 && boundary_mask.ny > 2 {
+      let alt_s = if s + 1 <= max_s { s + 1 } else { s - 1 }
+      let (ax0, ay0, an_px) = diag135_span(
+        boundary_mask.nx,
+        boundary_mask.ny,
+        alt_s,
+      )
+      let (alt_ic, _) = count_diag_intercepts(
+        boundary_mask, ax0, ay0, 1, -1, an_px,
+      )
+      intercept_count += alt_ic
+      total_line_length_um += an_px.to_double() * diag_px_um
+    } else {
+      intercept_count += ic
+      total_line_length_um += n_px.to_double() * diag_px_um
+    }
   }
 
   if intercept_count == 0 {
@@ -1128,10 +1968,6 @@ pub fn heyn_grain_size(
       "no grain boundary intercepts detected along test lines",
     )
   }
-  let horiz_len_um = boundary_mask.nx.to_double() * pixel_size_nm * 1.0e-3
-  let vert_len_um = boundary_mask.ny.to_double() * pixel_size_nm * 1.0e-3
-  let total_line_length_um = n_horiz.to_double() * horiz_len_um +
-    n_vert.to_double() * vert_len_um
   let mean_intercept_um = total_line_length_um / intercept_count.to_double()
   let mean_intercept_mm = mean_intercept_um * 1.0e-3
   let astm_g = -3.2877 - 6.643856 * @math.log10(mean_intercept_mm)

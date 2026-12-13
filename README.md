@@ -144,11 +144,13 @@ moon run examples/pub_figure --target native -- figure
 ```bash
 # Type-check all targets with zero warnings
 moon check --target wasm-gc --deny-warn
+moon check --target wasm --deny-warn
 moon check --target js --deny-warn
 moon check --target native --deny-warn
 
-# Run the full test suite (64 tests across all 11 packages)
+# Run the full test suite (86 tests across all 11 packages; 77 on linear wasm)
 moon test --target wasm-gc
+moon test --target wasm
 moon test --target js
 moon test --target native
 ```
