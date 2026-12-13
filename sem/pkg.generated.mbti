@@ -69,7 +69,7 @@ pub struct SemImage {
 }
 pub fn SemImage::crop(Self, Int32, Int32, Int32, Int32) -> Self raise SemError
 pub fn SemImage::exclude_bottom_bar(Self, Double) -> Self raise SemError
-pub fn SemImage::from_image_bytes(Bytes, pixel_size_nm? : Double) -> Self raise SemError
+pub fn SemImage::from_image_bytes(Bytes, pixel_size_nm? : Double, sample_bit_depth? : Int32) -> Self raise SemError
 pub fn SemImage::get(Self, Int32, Int32) -> Double raise SemError
 pub fn SemImage::new(Int32, Int32, Array[Double], pixel_size_nm? : Double) -> Self raise SemError
 pub fn SemImage::to_png_bytes(Self) -> Bytes raise SemError

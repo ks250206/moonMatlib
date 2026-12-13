@@ -367,7 +367,12 @@ test "SEM 12-bit-in-16-bit TIFF preserves full 4096-level dynamic range (not cru
   let ny = 64
   let samples12 = Array::makei(nx * ny, fn(i) { i })
   let tiff_le = build_gray_tiff(nx, ny, 16, samples12, true)
-  let img_le = @sem.SemImage::from_image_bytes(tiff_le, pixel_size_nm=4.0)
+  // 1) Explicit 12-bit detector range (`sample_bit_depth=12`) scales by 4095.0 preserving all 4096 levels
+  let img_le = @sem.SemImage::from_image_bytes(
+    tiff_le,
+    pixel_size_nm=4.0,
+    sample_bit_depth=12,
+  )
   assert_eq(img_le.nx, nx)
   assert_eq(img_le.ny, ny)
   assert_true(sem_approx(img_le.pixel_size_nm, 4.0, 1.0e-12))
@@ -386,13 +391,29 @@ test "SEM 12-bit-in-16-bit TIFF preserves full 4096-level dynamic range (not cru
   // If >> 8 had been applied, distinct would be <= 16; we preserve all 4096 levels!
   assert_eq(distinct, 4096)
 
-  // Also test a lower-exposure 12-bit SEM image spanning [100, 2000] (<= 4095):
-  // dynamic normalization maps max_sample=2000 to 1.0 with full single-count resolution
-  let sub12 = Array::makei(16 * 16, fn(i) { 100 + i * 7 }) // max = 100 + 255*7 = 1885
+  // 2) Default 16-bit decoding uses declared 65535.0 full scale continuously across 4095/4096
+  let img_4095 = @sem.SemImage::from_image_bytes(
+    build_gray_tiff(2, 1, 16, [1000, 4095], true),
+    pixel_size_nm=2.0,
+  )
+  let img_4096 = @sem.SemImage::from_image_bytes(
+    build_gray_tiff(2, 1, 16, [1000, 4096], true),
+    pixel_size_nm=2.0,
+  )
+  assert_true(sem_approx(img_4095.data[0], 1000.0 / 65535.0, 1.0e-12))
+  assert_true(sem_approx(img_4096.data[0], 1000.0 / 65535.0, 1.0e-12))
+  assert_true(sem_approx(img_4095.data[0], img_4096.data[0], 1.0e-12))
+
+  // Lower-exposure 12-bit SEM image with explicit sample_bit_depth=12 stays calibrated to 4095.0
+  let sub12 = Array::makei(16 * 16, fn(i) { 100 + i * 7 })
   let tiff_sub = build_gray_tiff(16, 16, 16, sub12, true)
-  let img_sub = @sem.SemImage::from_image_bytes(tiff_sub, pixel_size_nm=2.0)
-  assert_true(sem_approx(img_sub.data[0], 100.0 / 1885.0, 1.0e-12))
-  assert_true(sem_approx(img_sub.data[255], 1.0, 1.0e-12))
+  let img_sub = @sem.SemImage::from_image_bytes(
+    tiff_sub,
+    pixel_size_nm=2.0,
+    sample_bit_depth=12,
+  )
+  assert_true(sem_approx(img_sub.data[0], 100.0 / 4095.0, 1.0e-12))
+  assert_true(sem_approx(img_sub.data[255], 1885.0 / 4095.0, 1.0e-12))
   assert_true(img_sub.data[1] > img_sub.data[0] + 1.0e-4)
 
   // Full 16-bit SEM image spanning 0..65535
@@ -415,14 +436,17 @@ test "SEM big-endian (MM) TIFF decoding (8-bit, 12-bit-in-16-bit, and WhiteIsZer
   let tiff_mm16 = build_gray_tiff(nx, ny, 16, s12, false)
   assert_eq(tiff_mm16[0], b'M')
   assert_eq(tiff_mm16[1], b'M')
-  let img_mm16 = @sem.SemImage::from_image_bytes(tiff_mm16, pixel_size_nm=7.5)
+  let img_mm16 = @sem.SemImage::from_image_bytes(
+    tiff_mm16,
+    pixel_size_nm=7.5,
+    sample_bit_depth=12,
+  )
   assert_eq(img_mm16.nx, nx)
   assert_eq(img_mm16.ny, ny)
   assert_true(sem_approx(img_mm16.pixel_size_nm, 7.5, 1.0e-12))
-  let max_s = ((nx * ny - 1) * 32).to_double()
   for i = 0; i < nx * ny; i = i + 1 {
     assert_true(
-      sem_approx(img_mm16.data[i], s12[i].to_double() / max_s, 1.0e-12),
+      sem_approx(img_mm16.data[i], s12[i].to_double() / 4095.0, 1.0e-12),
     )
   }
 

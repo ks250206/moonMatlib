@@ -2091,3 +2091,33 @@ test "F-24 & F-32: Species::parse edge cases and exact centering inference" {
   let sg_c = @crystal.SpaceGroup::from_xyz_ops(["x, y, z", "x+1/2, y+1/2, z"])
   assert_eq(sg_c.centering, @crystal.CFace)
 }
+
+///|
+test "coincident independent same-species asymmetric sites accumulate occupancy" {
+  let s = @crystal.CrystalStructure::new(
+    "SplitSameSpecies",
+    @crystal.Lattice::cubic(5.0),
+    @crystal.SpaceGroup::from_hall_number(1),
+    [
+      @crystal.Site::single(
+        "O1a",
+        "O",
+        @crystal.Vec3::new(0.25, 0.25, 0.25),
+        occupancy=0.5,
+        b_iso=0.8,
+      ),
+      @crystal.Site::single(
+        "O1b",
+        "O",
+        @crystal.Vec3::new(0.25, 0.25, 0.25),
+        occupancy=0.5,
+        b_iso=1.2,
+      ),
+    ],
+  )
+  let exp = s.expanded_sites()
+  assert_eq(exp.length(), 1)
+  assert_eq(exp[0].occupancies.length(), 1)
+  assert_true(approx(exp[0].total_occupancy(), 1.0, 1.0e-12))
+  assert_true(approx(exp[0].b_iso, 1.0, 1.0e-12))
+}

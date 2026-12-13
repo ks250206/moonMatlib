@@ -392,6 +392,7 @@ fn tiff_lzw_decode(
 fn decode_sem_tiff(
   bytes : Bytes,
   pixel_size_nm : Double,
+  sample_bit_depth : Int32?,
 ) -> SemImage raise SemError {
   if bytes.length() < 8 {
     raise DecodeFailed("TIFF: file too small for header")
@@ -656,32 +657,19 @@ fn decode_sem_tiff(
         }
       }
     }
-    // Detect actual sample range to preserve 12-bit-in-16-bit (<= 4095) and full 16-bit SEM precision
-    let color_channels = if photometric == 2 { 3 } else { 1 }
-    let mut min_s = 65535
-    let mut max_s = 0
-    for i = 0; i < total; i = i + 1 {
-      let base = i * samples_per_pixel
-      for c = 0; c < color_channels; c = c + 1 {
-        let v = sbuf[base + c]
-        if v < min_s {
-          min_s = v
+    // Normalize 16-bit samples using the declared sample range (65535.0 by default)
+    // or an explicit detector bit depth (e.g., `sample_bit_depth=Some(12)` -> 4095.0),
+    // ensuring continuous, reproducible intensity calibration without 8-bit truncation.
+    let denom = match sample_bit_depth {
+      Some(d) =>
+        if d < 1 || d > 16 {
+          raise InvalidParameter(
+            "sample_bit_depth must be between 1 and 16, got \{d}",
+          )
+        } else {
+          ((1 << d) - 1).to_double()
         }
-        if v > max_s {
-          max_s = v
-        }
-      }
-    }
-    let denom = if max_s == 0 {
-      1.0
-    } else if max_s <= 4095 {
-      if max_s > min_s {
-        max_s.to_double()
-      } else {
-        4095.0
-      }
-    } else {
-      65535.0
+      None => 65535.0
     }
     let inv_denom = 1.0 / denom
     if photometric == 2 {
@@ -831,18 +819,22 @@ fn decode_via_moonbit_image(
 
 ///|
 /// Decodes an encoded TIFF (little-endian `II` or big-endian `MM`, 1/2/4/8/16-bit,
-/// preserving full 12-bit-in-16-bit and 16-bit SEM detector dynamic range directly in
-/// `Double`), PNG, JPEG, BMP, GIF, QOI, or TGA byte buffer into a normalized `[0.0, 1.0]`
-/// grayscale `SemImage`.
+/// preserving full floating-point precision in `Double`), PNG, JPEG, BMP, GIF, QOI, or TGA
+/// byte buffer into a normalized `[0.0, 1.0]` grayscale `SemImage`.
+///
+/// For 16-bit TIFF containers carrying sub-16-bit detector counts (e.g., 12-bit SEM data
+/// in `0..4095`), pass `sample_bit_depth=12` to normalize by `4095.0`; otherwise the
+/// declared 16-bit full range (`65535.0`) is used for continuous intensity calibration.
 pub fn SemImage::from_image_bytes(
   bytes : Bytes,
   pixel_size_nm~ : Double = 1.0,
+  sample_bit_depth? : Int32,
 ) -> SemImage raise SemError {
   if !is_finite(pixel_size_nm) || pixel_size_nm <= 0.0 {
     raise InvalidParameter("pixel_size_nm must be positive finite")
   }
   if is_tiff_bytes(bytes) {
-    return decode_sem_tiff(bytes, pixel_size_nm)
+    return decode_sem_tiff(bytes, pixel_size_nm, sample_bit_depth)
   }
   decode_via_moonbit_image(bytes, pixel_size_nm)
 }

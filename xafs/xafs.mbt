@@ -430,6 +430,177 @@ pub struct XanesLcfResult {
 }
 
 ///|
+/// Inverts a small `k x k` matrix via Gauss-Jordan elimination with partial pivoting.
+fn invert_small_matrix(a : Array[Double], k : Int32) -> Array[Double]? {
+  if k <= 0 {
+    return Some([])
+  }
+  let aug : Array[Double] = Array::make(k * 2 * k, 0.0)
+  for i = 0; i < k; i = i + 1 {
+    for j = 0; j < k; j = j + 1 {
+      aug[i * 2 * k + j] = a[i * k + j]
+    }
+    aug[i * 2 * k + k + i] = 1.0
+  }
+  for col = 0; col < k; col = col + 1 {
+    let mut piv = col
+    let mut max_v = aug[col * 2 * k + col].abs()
+    for row = col + 1; row < k; row = row + 1 {
+      let v = aug[row * 2 * k + col].abs()
+      if v > max_v {
+        max_v = v
+        piv = row
+      }
+    }
+    if max_v < 1.0e-18 {
+      return None
+    }
+    if piv != col {
+      for c = 0; c < 2 * k; c = c + 1 {
+        let tmp = aug[col * 2 * k + c]
+        aug[col * 2 * k + c] = aug[piv * 2 * k + c]
+        aug[piv * 2 * k + c] = tmp
+      }
+    }
+    let diag = aug[col * 2 * k + col]
+    for c = 0; c < 2 * k; c = c + 1 {
+      aug[col * 2 * k + c] = aug[col * 2 * k + c] / diag
+    }
+    for row = 0; row < k; row = row + 1 {
+      if row == col {
+        continue
+      }
+      let factor = aug[row * 2 * k + col]
+      if factor != 0.0 {
+        for c = 0; c < 2 * k; c = c + 1 {
+          aug[row * 2 * k + c] = aug[row * 2 * k + c] -
+            factor * aug[col * 2 * k + c]
+        }
+      }
+    }
+  }
+  let inv : Array[Double] = Array::make(k * k, 0.0)
+  for i = 0; i < k; i = i + 1 {
+    for j = 0; j < k; j = j + 1 {
+      inv[i * k + j] = aug[i * 2 * k + k + j]
+    }
+  }
+  Some(inv)
+}
+
+///|
+/// Computes full-covariance Gauss-Newton weight ESDs in the physical weight parameterization,
+/// properly including all off-diagonal covariance terms for `w_{m-1} = 1 - sum_{k<m-1} w_k`
+/// when `constrain_sum_one` is true.
+fn compute_lcf_weight_esds(
+  fit_e : Array[Double],
+  fit_y : Array[Double],
+  standards : Array[XanesStandard],
+  ws : Array[Double],
+  de : Double,
+  constrain_sum_one : Bool,
+  fit_energy_shift : Bool,
+) -> Array[Double] {
+  let n = fit_e.length()
+  let m = standards.length()
+  if m == 0 || n == 0 {
+    return Array::make(m, 0.0)
+  }
+  let n_free_w = if constrain_sum_one { m - 1 } else { m }
+  let n_p = n_free_w + (if fit_energy_shift { 1 } else { 0 })
+  if n_p == 0 {
+    return Array::make(m, 0.0)
+  }
+  let s_mat : Array[Double] = Array::make(n * m, 0.0)
+  let mut ss_res = 0.0
+  for i = 0; i < n; i = i + 1 {
+    let mut yc = 0.0
+    for j = 0; j < m; j = j + 1 {
+      let sj = interp_linear(
+        standards[j].energy,
+        standards[j].norm_mu,
+        fit_e[i] - de,
+      )
+      s_mat[i * m + j] = sj
+      yc += ws[j] * sj
+    }
+    let r = fit_y[i] - yc
+    ss_res += r * r
+  }
+  let dof = if n > n_p { n - n_p } else { 1 }
+  let s2 = ss_res / dof.to_double()
+  let h_step = 1.0e-3
+  let jtj : Array[Double] = Array::make(n_p * n_p, 0.0)
+  let row_j : Array[Double] = Array::make(n_p, 0.0)
+  for i = 0; i < n; i = i + 1 {
+    if constrain_sum_one {
+      let s_last = s_mat[i * m + (m - 1)]
+      for k = 0; k < m - 1; k = k + 1 {
+        row_j[k] = s_mat[i * m + k] - s_last
+      }
+    } else {
+      for k = 0; k < m; k = k + 1 {
+        row_j[k] = s_mat[i * m + k]
+      }
+    }
+    if fit_energy_shift {
+      let mut yp = 0.0
+      let mut ym = 0.0
+      for j = 0; j < m; j = j + 1 {
+        yp += ws[j] *
+          interp_linear(
+            standards[j].energy,
+            standards[j].norm_mu,
+            fit_e[i] - (de + h_step),
+          )
+        ym += ws[j] *
+          interp_linear(
+            standards[j].energy,
+            standards[j].norm_mu,
+            fit_e[i] - (de - h_step),
+          )
+      }
+      row_j[n_free_w] = (yp - ym) / (2.0 * h_step)
+    }
+    for a = 0; a < n_p; a = a + 1 {
+      for b = 0; b < n_p; b = b + 1 {
+        jtj[a * n_p + b] = jtj[a * n_p + b] + row_j[a] * row_j[b]
+      }
+    }
+  }
+  match invert_small_matrix(jtj, n_p) {
+    None => Array::make(m, 0.0)
+    Some(inv) =>
+      if constrain_sum_one {
+        let out : Array[Double] = Array::make(m, 0.0)
+        for k = 0; k < m - 1; k = k + 1 {
+          let v = s2 * inv[k * n_p + k]
+          out[k] = if v > 0.0 { v.sqrt() } else { 0.0 }
+        }
+        // Full covariance propagation for w_{m-1} = 1 - sum_{k=0}^{m-2} w_k:
+        // Var(w_{m-1}) = 1^T Cov(w_free) 1
+        let mut var_last = 0.0
+        for a = 0; a < m - 1; a = a + 1 {
+          for b = 0; b < m - 1; b = b + 1 {
+            var_last += s2 * inv[a * n_p + b]
+          }
+        }
+        out[m - 1] = if var_last > 0.0 { var_last.sqrt() } else { 0.0 }
+        out
+      } else {
+        Array::makei(m, fn(k) {
+          let v = s2 * inv[k * n_p + k]
+          if v > 0.0 {
+            v.sqrt()
+          } else {
+            0.0
+          }
+        })
+      }
+  }
+}
+
+///|
 /// Fits a normalized XANES spectrum `(energy, norm_mu)` over `[e_min, e_max]` as a
 /// non-negative linear combination of `standards`.
 pub fn fit_xanes_lcf(
@@ -569,25 +740,9 @@ pub fn fit_xanes_lcf(
     }
     let w_fit = extract_weights(fit.values)
     let de_fit = fit.values[idx_de]
-    let w_esds : Array[Double] = match fit.standard_errors {
-      Some(se) =>
-        if use_softmax {
-          // Delta method propagation through softmax Jacobian d(w_j)/d(z_k) = w_j * (delta_jk - w_k)
-          Array::makei(m, fn(j) {
-            let mut var_j = 0.0
-            for k = 0; k < m - 1; k = k + 1 {
-              let delta = if j == k { 1.0 } else { 0.0 }
-              let jac = w_fit[j] * (delta - w_fit[k])
-              let s = if k < se.length() { se[k] } else { 0.0 }
-              var_j += jac * jac * s * s
-            }
-            var_j.sqrt()
-          })
-        } else {
-          Array::makei(m, fn(j) { if j < se.length() { se[j] } else { 0.0 } })
-        }
-      None => Array::make(m, 0.0)
-    }
+    let w_esds = compute_lcf_weight_esds(
+      fit_e, fit_y, standards, w_fit, de_fit, constrain_sum_one, fit_energy_shift,
+    )
     (w_fit, de_fit, fit.termination.converged(), w_esds)
   }
   let y_calc : Array[Double] = Array::make(n, 0.0)

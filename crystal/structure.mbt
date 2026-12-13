@@ -207,59 +207,58 @@ pub fn CrystalStructure::expanded_sites(
           aniso_u: transformed_aniso,
         })
       } else {
+        // Merge independent asymmetric-unit entries landing on the same orbit site:
+        // own_orbit already deduplicated stabilizer images of `asym`, so matching species
+        // from distinct entries represent independent partial occupancy contributions.
         let existing = expanded[found]
-        let new_occs : Array[SiteOccupancy] = []
+        let w_old = existing.total_occupancy()
+        let w_new = asym.total_occupancy()
+        let w_tot = w_old + w_new
+        let merged_b_iso = if w_tot > 0.0 {
+          (w_old * existing.b_iso + w_new * asym.b_iso) / w_tot
+        } else {
+          0.5 * (existing.b_iso + asym.b_iso)
+        }
+        let merged_aniso : AnisoU? = match
+          (existing.aniso_u, transformed_aniso) {
+          (Some(u1), Some(u2)) => Some(blend_aniso_u(u1, w_old, u2, w_new))
+          (Some(u1), None) => {
+            let u2 = AnisoU::from_b_iso(asym.b_iso, self.lattice)
+            Some(blend_aniso_u(u1, w_old, u2, w_new))
+          }
+          (None, Some(u2)) => {
+            let u1 = AnisoU::from_b_iso(existing.b_iso, self.lattice)
+            Some(blend_aniso_u(u1, w_old, u2, w_new))
+          }
+          (None, None) => None
+        }
+        let combined : Array[SiteOccupancy] = []
+        for eo in existing.occupancies {
+          combined.push(eo)
+        }
         for o in asym.occupancies {
-          let mut already_present = false
-          for eo in existing.occupancies {
-            if eo.species == o.species {
-              already_present = true
+          let mut merged_idx = -1
+          for k = 0; k < combined.length(); k = k + 1 {
+            if combined[k].species == o.species {
+              merged_idx = k
               break
             }
           }
-          if !already_present {
-            new_occs.push(o)
+          if merged_idx >= 0 {
+            combined[merged_idx] = {
+              species: combined[merged_idx].species,
+              occupancy: combined[merged_idx].occupancy + o.occupancy,
+            }
+          } else {
+            combined.push(o)
           }
         }
-        if !new_occs.is_empty() {
-          let w_old = existing.total_occupancy()
-          let mut w_new = 0.0
-          for o in new_occs {
-            w_new += o.occupancy
-          }
-          let w_tot = w_old + w_new
-          let merged_b_iso = if w_tot > 0.0 {
-            (w_old * existing.b_iso + w_new * asym.b_iso) / w_tot
-          } else {
-            0.5 * (existing.b_iso + asym.b_iso)
-          }
-          let merged_aniso : AnisoU? = match
-            (existing.aniso_u, transformed_aniso) {
-            (Some(u1), Some(u2)) => Some(blend_aniso_u(u1, w_old, u2, w_new))
-            (Some(u1), None) => {
-              let u2 = AnisoU::from_b_iso(asym.b_iso, self.lattice)
-              Some(blend_aniso_u(u1, w_old, u2, w_new))
-            }
-            (None, Some(u2)) => {
-              let u1 = AnisoU::from_b_iso(existing.b_iso, self.lattice)
-              Some(blend_aniso_u(u1, w_old, u2, w_new))
-            }
-            (None, None) => None
-          }
-          let combined : Array[SiteOccupancy] = []
-          for o in existing.occupancies {
-            combined.push(o)
-          }
-          for o in new_occs {
-            combined.push(o)
-          }
-          expanded[found] = {
-            label: existing.label,
-            occupancies: combined,
-            frac: existing.frac,
-            b_iso: merged_b_iso,
-            aniso_u: merged_aniso,
-          }
+        expanded[found] = {
+          label: existing.label,
+          occupancies: combined,
+          frac: existing.frac,
+          b_iso: merged_b_iso,
+          aniso_u: merged_aniso,
         }
       }
     }
