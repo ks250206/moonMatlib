@@ -1,0 +1,93 @@
+---
+title: moonMatlib
+description: Pure MoonBit materials science library for crystallography, XRD/Rietveld/RSM/PDF, XPS, XAFS, XRR/NRR, TEM, AFM, SEM, EIS, Raman, and Nature/ACS publication plotting.
+template: splash
+hero:
+  title: moonMatlib
+  tagline: Pure MoonBit materials science library — crystallography, diffraction, spectroscopy, microscopy, electrochemistry, and publication-grade Nature/ACS plotting on Native, Wasm-GC, and JS with zero C FFI.
+  actions:
+    - text: Quick Start
+      link: /moonMatlib/guides/getting-started/
+      icon: right-arrow
+      variant: primary
+    - text: API Reference
+      link: /moonMatlib/reference/crystal/
+      icon: open-book
+      variant: secondary
+    - text: GitHub
+      link: https://github.com/ks250206/moonMatlib
+      icon: external
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+## Publication-Ready Showcase
+
+All three figures below were generated directly by `examples/pub_figure` using pure MoonBit computation and the `ks250206/moonMatlib/plot` vector engine — no Python, Matplotlib, or external rendering tools.
+
+<figure class="figure-card">
+  <img src="/moonMatlib/figures/rietveld_xps.svg" alt="Multi-phase P25 TiO2 Rietveld refinement and Ti 2p XPS deconvolution" />
+  <figcaption><strong>Figure 1.</strong> Nature double-column (183 mm) figure: (a) multi-phase P25 TiO<sub>2</sub> (Anatase + Rutile) Rietveld refinement with Hill–Howard weight fractions and difference curve; (b) Ti 2p XPS doublet-constrained Voigt deconvolution with Shirley background.</figcaption>
+</figure>
+
+<figure class="figure-card">
+  <img src="/moonMatlib/figures/crystal_tem_pdf.svg" alt="Anatase 3D crystal structure, Si [110] SAED, stereographic projection, and Rutile X-ray PDF" />
+  <figcaption><strong>Figure 2.</strong> Structure and diffraction showcase: (a) VESTA-style 3D Anatase TiO<sub>2</sub> polyhedral rendering; (b) 200 kV Si [110] SAED pattern; (c) Anatase [001] stereogram with Wulff net; (d) Rutile TiO<sub>2</sub> X-ray Pair Distribution Function <em>G</em>(<em>r</em>) at <em>Q</em><sub>max</sub> = 26 Å<sup>−1</sup>.</figcaption>
+</figure>
+
+<figure class="figure-card">
+  <img src="/moonMatlib/figures/characterization_suite.svg" alt="Six-panel characterization suite: EXAFS, XRR with SLD inset, 2D RSM, AFM, EIS Nyquist, and Graphene Raman" />
+  <figcaption><strong>Figure 3.</strong> Six-panel characterization suite: (a) Fe K-edge EXAFS <em>R</em>-space fit; (b) TiO<sub>2</sub>/Si Parratt XRR fit with SLD depth-profile inset; (c) BTO/STO (103) 2D RSM with pseudomorphic/relaxed strain lines; (d) SrTiO<sub>3</sub> AFM terrace topography; (e) Randles EIS Nyquist fit; (f) Graphene D/G/D' Raman deconvolution.</figcaption>
+</figure>
+
+## Package Overview
+
+`moonMatlib` is organized into **11 focused packages** covering the full experimental and computational materials characterization workflow.
+
+<CardGrid>
+  <Card title="crystal — Crystallography & DFT I/O" icon="puzzle">
+    All 230 space groups (530 ITC settings, verified against spglib), 3,467 Wyckoff positions, exact rational `SymOp`, anisotropic ADPs (`AnisoU`), Niggli reduction, P1 space-group detection, coordination polyhedra, Bond Valence Sums, and CIF / POSCAR / QE / EXTXYZ I/O.
+    [Explore crystal →](/moonMatlib/reference/crystal/)
+  </Card>
+  <Card title="xrd — Rietveld, Le Bail, RSM & PDF" icon="bars">
+    Waasmaier–Kirfel form factors, space-group-constrained single- and multi-phase Rietveld (with isotropic &amp; anisotropic ADPs and Hill–Howard quantification), Le Bail decomposition, Scherrer &amp; Williamson–Hall, 2D epitaxial RSM, X-ray PDF $G(r)$, and XY/XRDML parsers.
+    [Explore xrd →](/moonMatlib/reference/xrd/)
+  </Card>
+  <Card title="xrr — Parratt XRR & NRR Reflectometry" icon="random">
+    Exact Parratt (1954) recursion with Névot–Croce interfacial roughness, X-ray optical constants &amp; NIST coherent neutron scattering lengths, smooth `erf` SLD depth profiles, resolution smearing, and nonlinear multilayer fitting.
+    [Explore xrr →](/moonMatlib/reference/xrr/)
+  </Card>
+  <Card title="tem — Electron Diffraction & Stereograms" icon="star">
+    Relativistic electron wavelength (80–300 kV), Mott–Bethe electron scattering factors, zone-axis SAED simulation with Ewald excitation errors and thin-foil relrods, 7-crystal-system stereographic projections, and Wulff nets.
+    [Explore tem →](/moonMatlib/reference/tem/)
+  </Card>
+  <Card title="xps — X-ray Photoelectron Spectroscopy" icon="sun">
+    Linear, iterative Shirley, and Tougaard backgrounds; Weideman Faddeeva Voigt, CasaXPS GL/SGL, and Doniach–Šunjić lineshapes; spin-orbit doublet constraints; Scofield RSF atomic-% quantification; and XY/VAMAS ISO 14976 parsers.
+    [Explore xps →](/moonMatlib/reference/xps/)
+  </Card>
+  <Card title="xafs — Athena / Artemis XANES & EXAFS" icon="magnifier">
+    Transmission and fluorescence spectra, derivative $E_0$ detection, pre-/post-edge normalization, XANES linear combination fitting, AUTOBK-style spline extraction, windowed $k \to R$ Fourier transforms, and multi-shell $k$- and $R$-space fitting.
+    [Explore xafs →](/moonMatlib/reference/xafs/)
+  </Card>
+  <Card title="raman — Raman & FTIR Spectroscopy" icon="rocket">
+    Whitaker–Hayes cosmic-ray despiking, AsLS &amp; SNIP baselines, Savitzky–Golay smoothing, Lorentzian / Gaussian / PseudoVoigt / Breit–Wigner–Fano fitting, Stokes/anti-Stokes thermometry, graphene Cançado $L_a/L_D$, and Si biaxial stress.
+    [Explore raman →](/moonMatlib/reference/raman/)
+  </Card>
+  <Card title="eis — Impedance, CNLS, Lin-KK & DRT" icon="seti:clock">
+    Composable equivalent-circuit AST (R, C, L, CPE, semi-infinite &amp; finite Warburg, Series/Parallel), Randles &amp; dual-RC CNLS fitting, Linear Kramers–Kronig causality checks, and Tikhonov-regularized DRT inversion.
+    [Explore eis →](/moonMatlib/reference/eis/)
+  </Card>
+  <Card title="afm — AFM Surface Metrology" icon="document">
+    Gwyddion-style plane/polynomial leveling, row alignment, scar removal, ISO 25178 areal roughness ($S_a, S_q, S_z, S_{sk}, S_{ku}$), line profiles &amp; atomic step heights, grain segmentation, and height–height correlation $H(r)$.
+    [Explore afm →](/moonMatlib/reference/afm/)
+  </Card>
+  <Card title="sem — SEM Particle & Grain Analysis" icon="laptop">
+    Pure-MoonBit PNG/JPEG/TIFF/BMP decoding, Gaussian/median/Sobel filtering, Otsu &amp; adaptive thresholding, binary morphology, connected-component particle statistics (D10/D50/D90, log-normal fit), and ASTM E112 Heyn grain size.
+    [Explore sem →](/moonMatlib/reference/sem/)
+  </Card>
+  <Card title="plot — Nature / ACS Multi-Format Export" icon="approve-check">
+    Exact Nature/ACS physical presets, NPG &amp; Okabe–Ito palettes, VESTA-style 3D crystal rendering with polyhedra &amp; ORTEP ellipsoids, domain plotters for every package, multi-panel composition, and pure-MoonBit SVG / PDF / EPS / PNG / TIFF / JPEG / BMP export.
+    [Explore plot →](/moonMatlib/reference/plot/)
+  </Card>
+</CardGrid>

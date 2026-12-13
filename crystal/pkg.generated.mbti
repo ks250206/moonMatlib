@@ -1,0 +1,399 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "ks250206/moonMatlib/crystal"
+
+import {
+  "CXREN/CBAKD",
+  "moonbitlang/core/debug",
+  "moonbitlang/x/rational",
+}
+
+// Values
+pub fn b_iso_to_u_iso(Double) -> Double
+
+pub fn crystal_system_from_number(Int32) -> CrystalSystem raise CrystalError
+
+pub fn detect_space_group(CrystalStructure, symprec? : Double) -> SymmetryDataset raise CrystalError
+
+pub fn find_lattice_point_group(Lattice, symprec? : Double) -> Array[FixedArray[Int32]] raise CrystalError
+
+pub fn find_primitive_cell(CrystalStructure, symprec? : Double) -> (CrystalStructure, FixedArray[Double]) raise CrystalError
+
+pub fn find_symmetry_operations(CrystalStructure, symprec? : Double) -> Array[SymOp] raise CrystalError
+
+pub fn generate_group(Array[SymOp], max_order? : Int32) -> Array[SymOp] raise CrystalError
+
+pub fn lookup_bvs_params(Species, Species) -> (Double, Double)?
+
+pub fn niggli_reduce(Lattice, eps_rel? : Double) -> (Lattice, FixedArray[Int32]) raise CrystalError
+
+pub fn parse_cif(String) -> Array[CifBlock] raise CrystalError
+
+pub fn parse_cif_number(String) -> Double raise CrystalError
+
+pub fn parse_cif_structures(String) -> Array[CrystalStructure] raise CrystalError
+
+pub fn parse_hall_symbol(String) -> (Centering, Array[SymOp]) raise CrystalError
+
+pub let spacegroup_table : FixedArray[SpaceGroupEntry]
+
+pub fn u_iso_to_b_iso(Double) -> Double
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror CrystalError {
+  InvalidLattice(String)
+  InvalidSymOp(String)
+  InvalidHallSymbol(String)
+  UnknownSpaceGroup(String)
+  InvalidElement(String)
+  InvalidStructure(String)
+  InvalidCif(String)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub struct AnisoU {
+  u11 : Double
+  u22 : Double
+  u33 : Double
+  u12 : Double
+  u13 : Double
+  u23 : Double
+}
+pub fn AnisoU::b_eq(Self, Lattice) -> Double
+pub fn AnisoU::debye_waller(Self, Lattice, Int32, Int32, Int32) -> Double
+pub fn AnisoU::from_b_iso(Double, Lattice) -> Self
+pub fn AnisoU::from_beta(FixedArray[Double], Lattice) -> Self
+pub fn AnisoU::from_iso(Double, Lattice) -> Self
+pub fn AnisoU::is_positive_definite(Self, Lattice) -> Bool raise CrystalError
+pub fn AnisoU::new(Double, Double, Double, Double, Double, Double) -> Self
+pub fn AnisoU::principal_u(Self, Lattice) -> (Double, Double, Double) raise CrystalError
+pub fn AnisoU::to_beta(Self, Lattice) -> FixedArray[Double]
+pub fn AnisoU::transform(Self, SymOp, Lattice) -> Self
+pub fn AnisoU::u_eq(Self, Lattice) -> Double
+
+#derive(Eq, @debug.Debug)
+pub struct BondInfo {
+  site_i : Int32
+  site_j : Int32
+  label_i : String
+  label_j : String
+  species_i : String
+  species_j : String
+  length : Double
+  image_shift : (Int32, Int32, Int32)
+}
+
+#derive(@debug.Debug)
+pub struct BvsResult {
+  site_index : Int32
+  label : String
+  species : String
+  formal_charge : Int32
+  bvs : Double
+  deviation : Double
+  num_bonds : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Centering {
+  Primitive
+  AFace
+  BFace
+  CFace
+  Body
+  Face
+  Rhombohedral
+}
+
+#derive(Eq, @debug.Debug)
+pub struct CifBlock {
+  name : String
+  tags : Map[String, String]
+  loops : Array[CifLoop]
+}
+
+#derive(Eq, @debug.Debug)
+pub struct CifLoop {
+  columns : Array[String]
+  rows : Array[Array[String]]
+}
+
+#derive(@debug.Debug)
+pub struct CrystalStructure {
+  name : String
+  lattice : Lattice
+  space_group : SpaceGroup
+  asymmetric_sites : Array[Site]
+}
+pub fn CrystalStructure::bond_valence_sum(Self, Int32, cutoff? : Double) -> BvsResult raise CrystalError
+pub fn CrystalStructure::bvs_report(Self, cutoff? : Double) -> Array[BvsResult] raise CrystalError
+pub fn CrystalStructure::compute_bonds(Self, cutoff? : Double, min_dist? : Double) -> Array[BondInfo] raise CrystalError
+pub fn CrystalStructure::coordination_number(Self, Int32, Double, tol? : Double) -> Int32 raise CrystalError
+pub fn CrystalStructure::coordination_polyhedron(Self, Int32, cutoff? : Double, ligand_element? : String) -> PolyhedronMetrics raise CrystalError
+pub fn CrystalStructure::density_g_cm3(Self, tol? : Double) -> Double
+pub fn CrystalStructure::expanded_sites(Self, tol? : Double) -> Array[Site]
+pub fn CrystalStructure::from_cif(String) -> Self raise CrystalError
+pub fn CrystalStructure::from_cif_block(CifBlock) -> Self raise CrystalError
+pub fn CrystalStructure::from_extxyz(String) -> Self raise CrystalError
+pub fn CrystalStructure::from_poscar(String, species_override? : Array[String]) -> Self raise CrystalError
+pub fn CrystalStructure::from_qe_input(String) -> Self raise CrystalError
+pub fn CrystalStructure::from_qe_output(String) -> Self raise CrystalError
+pub fn CrystalStructure::neighbors(Self, Int32, Double, tol? : Double) -> Array[NeighborSite] raise CrystalError
+pub fn CrystalStructure::new(String, Lattice, SpaceGroup, Array[Site]) -> Self
+pub fn CrystalStructure::num_sites(Self, tol? : Double) -> Int32
+pub fn CrystalStructure::symmetrize(Self, symprec? : Double) -> Self raise CrystalError
+pub fn CrystalStructure::to_cif(Self) -> String
+pub fn CrystalStructure::to_extxyz(Self) -> String
+pub fn CrystalStructure::to_poscar(Self, cartesian? : Bool) -> String
+pub fn CrystalStructure::to_qe_input(Self, calculation? : String, ecutwfc? : Double, ecutrho? : Double, kpoints? : (Int32, Int32, Int32)) -> String
+pub fn CrystalStructure::unit_cell_composition(Self, tol? : Double) -> Map[String, Double]
+pub fn CrystalStructure::unit_cell_molar_mass(Self, tol? : Double) -> Double
+pub fn CrystalStructure::wyckoff_infos(Self, tol? : Double) -> Array[WyckoffInfo?]
+pub fn CrystalStructure::wyckoff_labels(Self, tol? : Double) -> Array[String]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CrystalSystem {
+  Triclinic
+  Monoclinic
+  Orthorhombic
+  Tetragonal
+  Trigonal
+  Hexagonal
+  Cubic
+}
+
+#derive(Eq, @debug.Debug)
+pub struct Element {
+  z : Int32
+  symbol : String
+  atomic_weight : Double
+}
+pub fn Element::from_symbol(String) -> Self raise CrystalError
+pub fn Element::from_z(Int32) -> Self raise CrystalError
+
+#derive(@debug.Debug)
+pub struct Lattice {
+  a : Double
+  b : Double
+  c : Double
+  alpha : Double
+  beta : Double
+  gamma : Double
+  volume : Double
+  matrix : FixedArray[Double]
+  inv_matrix : FixedArray[Double]
+  metric : FixedArray[Double]
+  reciprocal_metric : FixedArray[Double]
+}
+pub fn Lattice::a_vec(Self) -> Vec3
+pub fn Lattice::b_vec(Self) -> Vec3
+pub fn Lattice::c_vec(Self) -> Vec3
+pub fn Lattice::cart_to_frac(Self, Vec3) -> Vec3
+pub fn Lattice::cubic(Double) -> Self raise CrystalError
+pub fn Lattice::d_spacing(Self, Int32, Int32, Int32) -> Double raise CrystalError
+pub fn Lattice::frac_norm_sq(Self, Vec3) -> Double
+pub fn Lattice::frac_to_cart(Self, Vec3) -> Vec3
+pub fn Lattice::from_parameters(Double, Double, Double, Double, Double, Double) -> Self raise CrystalError
+pub fn Lattice::from_vectors(Vec3, Vec3, Vec3) -> Self raise CrystalError
+pub fn Lattice::hexagonal(Double, Double) -> Self raise CrystalError
+pub fn Lattice::matches_crystal_system(Self, CrystalSystem, length_tol? : Double, angle_tol? : Double) -> Bool
+pub fn Lattice::minimum_image(Self, Vec3, Vec3) -> (Vec3, Double)
+pub fn Lattice::monoclinic(Double, Double, Double, Double) -> Self raise CrystalError
+pub fn Lattice::orthorhombic(Double, Double, Double) -> Self raise CrystalError
+pub fn Lattice::periodic_distance(Self, Vec3, Vec3) -> Double
+pub fn Lattice::reciprocal(Self) -> Self raise CrystalError
+pub fn Lattice::reciprocal_length_sq(Self, Int32, Int32, Int32) -> Double
+pub fn Lattice::rhombohedral(Double, Double) -> Self raise CrystalError
+pub fn Lattice::sin_theta_over_lambda(Self, Int32, Int32, Int32) -> Double
+pub fn Lattice::tetragonal(Double, Double) -> Self raise CrystalError
+pub fn Lattice::to_linalg_matrix(Self) -> @CBAKD.Matrix
+
+#derive(Eq, @debug.Debug)
+pub struct NeighborSite {
+  site_index : Int32
+  label : String
+  image_shift : (Int32, Int32, Int32)
+  displacement_cart : Vec3
+  distance : Double
+}
+
+#derive(@debug.Debug)
+pub struct PolyhedronMetrics {
+  center_index : Int32
+  center_label : String
+  center_species : String
+  coordination_number : Int32
+  effective_cn : Double
+  mean_bond_length : Double
+  min_bond_length : Double
+  max_bond_length : Double
+  distortion_index : Double
+  angle_variance : Double
+  bond_lengths : Array[Double]
+  angles_deg : Array[Double]
+}
+
+#derive(Eq, @debug.Debug)
+pub struct Site {
+  label : String
+  occupancies : Array[SiteOccupancy]
+  frac : Vec3
+  b_iso : Double
+  aniso_u : AnisoU?
+}
+pub fn Site::mixed(String, Array[SiteOccupancy], Vec3, b_iso? : Double, aniso_u? : AnisoU?) -> Self raise CrystalError
+pub fn Site::single(String, String, Vec3, occupancy? : Double, b_iso? : Double, aniso_u? : AnisoU?) -> Self raise CrystalError
+pub fn Site::total_occupancy(Self) -> Double
+pub fn Site::with_aniso_u(Self, AnisoU, Lattice) -> Self
+
+#derive(@debug.Debug)
+pub struct SiteAdpConstraint {
+  multiplicity : Int32
+  site_symmetry_order : Int32
+  num_free_params : Int32
+  beta_basis : Array[FixedArray[Double]]
+}
+
+#derive(Eq, @debug.Debug)
+pub struct SiteOccupancy {
+  species : Species
+  occupancy : Double
+}
+pub fn SiteOccupancy::new(Species, occupancy? : Double) -> Self raise CrystalError
+
+#derive(@debug.Debug)
+pub struct SitePositionConstraint {
+  multiplicity : Int32
+  site_symmetry_order : Int32
+  free_directions : Array[Vec3]
+}
+
+#derive(@debug.Debug)
+pub struct SpaceGroup {
+  number : Int32
+  hall_number : Int32
+  hall : String
+  hm_symbol : String
+  choice : String
+  crystal_system : CrystalSystem
+  centering : Centering
+  centrosymmetric : Bool
+  operations : Array[SymOp]
+  centering_translations : Array[SymOp]
+}
+pub fn SpaceGroup::equivalent_hkls(Self, Int32, Int32, Int32) -> Array[(Int32, Int32, Int32)]
+pub fn SpaceGroup::expand_position(Self, Vec3, tol? : Double) -> Array[Vec3]
+pub fn SpaceGroup::from_hall(String) -> Self raise CrystalError
+pub fn SpaceGroup::from_hall_number(Int32) -> Self raise CrystalError
+pub fn SpaceGroup::from_hm(String, choice? : String) -> Self raise CrystalError
+pub fn SpaceGroup::from_number(Int32, choice? : String) -> Self raise CrystalError
+pub fn SpaceGroup::from_xyz_ops(Array[String], number? : Int32, hm_symbol? : String) -> Self raise CrystalError
+pub fn SpaceGroup::identify_wyckoff(Self, Vec3, tol? : Double) -> WyckoffInfo?
+pub fn SpaceGroup::is_systematically_absent(Self, Int32, Int32, Int32) -> Bool
+pub fn SpaceGroup::laue_rotations(Self) -> Array[FixedArray[Int32]]
+pub fn SpaceGroup::multiplicity_hkl(Self, Int32, Int32, Int32) -> Int32
+pub fn SpaceGroup::order(Self) -> Int32
+pub fn SpaceGroup::point_group_rotations(Self) -> Array[FixedArray[Int32]]
+pub fn SpaceGroup::site_adp_constraint(Self, Vec3, tol? : Double) -> SiteAdpConstraint raise CrystalError
+pub fn SpaceGroup::site_multiplicity(Self, Vec3, tol? : Double) -> Int32
+pub fn SpaceGroup::site_position_constraint(Self, Vec3, tol? : Double) -> SitePositionConstraint raise CrystalError
+pub fn SpaceGroup::site_symmetry(Self, Vec3, tol? : Double) -> Array[SymOp]
+pub fn SpaceGroup::symmetrize_adp(Self, Vec3, AnisoU, Lattice, tol? : Double) -> AnisoU
+pub fn SpaceGroup::wyckoff_positions(Self) -> Array[WyckoffInfo]
+
+#derive(Eq, @debug.Debug)
+pub struct SpaceGroupEntry {
+  hall_number : Int32
+  number : Int32
+  schoenflies : String
+  hall : String
+  hm_short : String
+  hm_full : String
+  hm_ita : String
+  choice : String
+  expected_order : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub struct Species {
+  element : Element
+  charge : Int32
+}
+pub fn Species::label(Self) -> String
+pub fn Species::new(Element, charge? : Int32) -> Self
+pub fn Species::parse(String) -> Self raise CrystalError
+
+#derive(Eq, @debug.Debug)
+pub struct SymOp {
+  rot : FixedArray[Int32]
+  trans : FixedArray[@rational.Rational[Int64]]
+}
+pub fn SymOp::apply_frac(Self, Vec3) -> Vec3
+pub fn SymOp::apply_frac_wrapped(Self, Vec3) -> Vec3
+pub fn SymOp::apply_hkl(Self, Int32, Int32, Int32) -> (Int32, Int32, Int32)
+pub fn SymOp::canonical_key(Self) -> String
+pub fn SymOp::compose(Self, Self) -> Self
+pub fn SymOp::det(Self) -> Int32
+pub fn SymOp::from_ints(FixedArray[Int32], FixedArray[Int64], FixedArray[Int64]) -> Self raise CrystalError
+pub fn SymOp::from_rot_trans(FixedArray[Int32], FixedArray[@rational.Rational[Int64]]) -> Self raise CrystalError
+pub fn SymOp::identity() -> Self
+pub fn SymOp::inverse(Self) -> Self
+pub fn SymOp::inversion() -> Self
+pub fn SymOp::is_identity(Self) -> Bool
+pub fn SymOp::is_inversion_rotation(Self) -> Bool
+pub fn SymOp::is_pure_translation(Self) -> Bool
+pub fn SymOp::parse_xyz(String) -> Self raise CrystalError
+pub fn SymOp::phase_cycles(Self, Int32, Int32, Int32) -> @rational.Rational[Int64]
+pub fn SymOp::phase_radians(Self, Int32, Int32, Int32) -> Double
+pub fn SymOp::to_xyz(Self) -> String
+pub fn SymOp::trace(Self) -> Int32
+pub fn SymOp::translation(@rational.Rational[Int64], @rational.Rational[Int64], @rational.Rational[Int64]) -> Self
+
+#derive(@debug.Debug)
+pub struct SymmetryDataset {
+  space_group : SpaceGroup
+  number : Int32
+  hall_number : Int32
+  hm_symbol : String
+  hall : String
+  point_group : String
+  operations : Array[SymOp]
+  basis_transform : FixedArray[Double]
+  origin_shift : Vec3
+  standard_lattice : Lattice
+  equivalent_atoms : Array[Int32]
+  asymmetric_sites : Array[Site]
+  wyckoff_labels : Array[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Vec3 {
+  x : Double
+  y : Double
+  z : Double
+}
+pub fn Vec3::cross(Self, Self) -> Self
+pub fn Vec3::dot(Self, Self) -> Double
+pub fn Vec3::new(Double, Double, Double) -> Self
+pub fn Vec3::norm(Self) -> Double
+pub fn Vec3::norm_sq(Self) -> Double
+pub fn Vec3::scale(Self, Double) -> Self
+pub fn Vec3::wrap_unit(Self) -> Self
+pub fn Vec3::zero() -> Self
+pub impl Add for Vec3
+pub impl Neg for Vec3
+pub impl Sub for Vec3
+
+#derive(Eq, @debug.Debug)
+pub struct WyckoffInfo {
+  multiplicity : Int32
+  letter : String
+  label : String
+  site_symmetry_symbol : String
+  representative_xyz : String
+}
+
+// Type aliases
+
+// Traits

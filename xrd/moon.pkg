@@ -1,0 +1,7 @@
+import {
+  "ks250206/moonMatlib/crystal",
+  "Qjoy127/moonspectralprep" @spectral,
+  "yyyt0807/curvefit/src" @curvefit,
+  "moonbitlang/core/math",
+  "moonbitlang/core/string",
+}

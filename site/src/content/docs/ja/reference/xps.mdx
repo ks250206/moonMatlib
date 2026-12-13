@@ -1,0 +1,129 @@
+---
+title: xps — X線光電子分光（XPS）
+description: ks250206/moonMatlib/xps パッケージの完全リファレンス。Shirley / Tougaard / 線形バックグラウンド、Faddeeva Voigt / GL / SGL / Doniach-Šunjić ピーク形状、スピン軌道ダブレット拘束フィッティング、Scofield RSF 定量、XY・VAMAS ISO 14976 パーサ。
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+`ks250206/moonMatlib/xps` は、X 線光電子分光（XPS）スペクトルの帯電補正・バックグラウンド除去・高精度特殊関数に基づくピーク波形分離（スピン軌道ダブレット拘束付き）・Scofield RSF 表面組成定量・実験データ（XY / VAMAS ISO 14976）読込を統合した分光解析パッケージです。
+
+## 対応ターゲット・対応 OS
+
+| ターゲット | 対応 | 動作環境・備考 |
+| :--- | :---: | :--- |
+| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
+| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム |
+| **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
+| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
+
+## 1. スペクトル表現と前処理（`XpsSpectrum` / `XpsSource`）
+
+`XpsSpectrum::new(binding_energy, intensity, source?)` は、入力エネルギー軸が昇順・降順のいずれであっても自動的に昇順（低 BE → 高 BE）に正規化します。
+
+- **励起 X 線源（`XpsSource`）**: `AlKa`（$1486.6\ \text{eV}$）, `MgKa`（$1253.6\ \text{eV}$）, `AgLa`（$2984.3\ \text{eV}$）, `CrKa`（$5414.9\ \text{eV}$）, `Custom(hnu_ev)`
+- **帯電補正・エネルギー変換**:
+  - `calibrate_c1s(measured_c1s_be, reference_be?)` — 汚染炭素 C 1s ピーク（標準 $284.8\ \text{eV}$）による帯電シフト補正
+  - `shift_energy(delta_ev)` / `slice(be_min, be_max)`
+  - `kinetic_energy(work_function?)` — $E_K = h\nu - E_B - \phi$ による運動エネルギー軸算出
+  - `smooth_savgol(window?, degree?, derivative?)` — Savitzky-Golay 平滑化および 1 次・2 次微分
+
+## 2. バックグラウンド除去（線形 / Shirley / Tougaard）
+
+`BackgroundKind` として `None`, `Linear`, `Shirley`, `Tougaard` の 4 種類をサポートします。
+
+- **線形バックグラウンド（`linear_background`）**: 両端（`endpoint_avg` 点平均）を結ぶ直線ベースライン。
+- **反復 Shirley (1972) 法（`shirley_background`）**: 非弾性散乱電子の累積積分 $B(E) = B_{\text{low}} + (B_{\text{high}} - B_{\text{low}})\,\frac{\int_{E_{\min}}^{E}(I - B)\,dE'}{\int_{E_{\min}}^{E_{\max}}(I - B)\,dE'}$ を収束するまで反復計算します。`smart=true` を指定すると、バックグラウンドがスペクトル強度を上回らないスマートクランプが有効になります。
+- **Tougaard (1989/1997) 普遍散乱断面積法（`tougaard_background`）**: 2 パラメータ / 3 パラメータ普遍損失関数 $K(T) = \frac{B T}{(C + T^2)^2 + D T^2}$ による物理的バックグラウンド評価（`TougaardParams::universal` / `TougaardParams::polymer`、`auto_scale_b` による自動 $B$ スケーリング対応）。
+
+## 3. 特殊関数と XPS ピーク形状（`Lineshape`）
+
+Weideman (1994) の 32 項有理近似による高精度複素 Faddeeva 関数 $w(z) = e^{-z^2}\operatorname{erfc}(-iz)$（`faddeeva(x, y)`、精度約 $10^{-14}$）および `erfcx` / `erfc` / `erf` を実装し、すべてのピーク関数を**面積正規化**で評価します。
+
+| `Lineshape` | 関数 | 特徴・用途 |
+| :--- | :--- | :--- |
+| `Voigt` | `voigt_profile` / `voigt_fwhm` | ガウス（装置関数）とローレンツ（自然幅）の厳密畳み込み（Faddeeva 実部）。最も物理的に厳密。 |
+| `GL` | `gl_profile` | CasaXPS 準拠のガウス・ローレンツ積型 $\text{GL}(m)$（解析的面積正規化済み）。 |
+| `SGL` | `sgl_profile` | ガウス・ローレンツ和型 $\text{SGL}(m)$（擬 Voigt）。 |
+| `DoniachSunjic` | `doniach_sunjic_raw` / `doniach_sunjic_voigt` | 金属のフェルミ準位近傍電子-正孔対励起による高 BE 側非対称テール（特異点指数 $\alpha$）＋ガウス畳み込み。 |
+| `AsymmetricGL` | `asymmetric_gl_profile` | 非対称 GL ラインシェイプ。 |
+
+## 4. スピン軌道ダブレット拘束フィッティング（`fit_xps`）
+
+$p$, $d$, $f$ 軌道のスピン軌道分裂ダブレットでは、分裂エネルギー $\Delta E_B$・面積比（理論縮退比：`DOUBLET_RATIO_P = 0.5`, `DOUBLET_RATIO_D = 2/3`, `DOUBLET_RATIO_F = 0.75`）・FWHM 比（Coster-Kronig 遷移による $2p_{1/2}$ 広幅化など）を `DoubletLink` で拘束したまま、全自由パラメータを非線形最小二乗最適化します。
+
+```moonbit
+let init_peaks : Array[@xps.PeakSpec] = []
+// Ti4+ 2p3/2 & 2p1/2 ダブレット（ΔE = 5.72 eV, 面積比 1:2, FWHM 比 1.35）
+@xps.add_spin_orbit_doublet(
+  init_peaks,
+  "Ti^{4+} 2p_{3/2}",
+  "Ti^{4+} 2p_{1/2}",
+  458.5,
+  11000.0,
+  1.25,
+  5.72,
+  @xps.DOUBLET_RATIO_P,
+  shape=@xps.Voigt,
+  mixing=0.35,
+  fwhm_ratio=1.35,
+)
+// 欠陥 Ti3+ ダブレットを追加
+@xps.add_spin_orbit_doublet(
+  init_peaks,
+  "Ti^{3+} 2p_{3/2}",
+  "Ti^{3+} 2p_{1/2}",
+  456.7,
+  2000.0,
+  1.35,
+  5.60,
+  @xps.DOUBLET_RATIO_P,
+  shape=@xps.Voigt,
+  mixing=0.35,
+  fwhm_ratio=1.30,
+)
+
+let res = @xps.fit_xps(
+  spec_ti,
+  init_peaks,
+  options=@xps.XpsFitOptions::default(
+    background=@xps.Shirley,
+    endpoint_avg=3,
+    smart_shirley=true,
+  ),
+)
+println("R^2 = \{res.r_squared}, reduced chi^2 = \{res.reduced_chi_sq}")
+```
+
+単一ピーク（$s$ 軌道等）には `PeakSpec::singlet(...)` を使用し、各パラメータの固定・範囲制限は `ParamBound::free` / `bounded` / `fixed` で柔軟に制御できます。
+
+## 5. Scofield RSF 原子組成定量と軌道参照表
+
+Scofield (1976) の相対感度因子（RSF）データベース（`lookup_orbital("Ti 2p")` など）と運動エネルギー依存の非弾性平均自由行程（IMFP）補正 $E_K^{\lambda}$・装置透過関数 $T(E_K)$ により原子百分率（`atomic_percent`）を算出します。
+
+$$
+C_i = \frac{I_i / \left(\text{RSF}_i \cdot T(E_{K,i}) \cdot E_{K,i}^{p}\right)}{\sum_j I_j / \left(\text{RSF}_j \cdot T(E_{K,j}) \cdot E_{K,j}^{p}\right)} \times 100\ \text{at.\%}
+$$
+
+```moonbit
+let quant = @xps.quantify_atomic_percent(
+  [
+    @xps.QuantificationInput::new("Ti", "Ti 2p", ti_total_area),
+    @xps.QuantificationInput::new("O", "O 1s", o_total_area),
+  ],
+  source=@xps.AlKa,
+  work_function=4.5,
+  imfp_exponent=0.7,
+)
+for q in quant {
+  println("\{q.label} (\{q.orbital}): \{q.atomic_percent} at.% (RSF=\{q.rsf})")
+}
+```
+
+## 6. 実験データパーサ（XY / VAMAS ISO 14976）
+
+- `parse_xps_xy(text, source?)` — 2 列の XY / CSV / TSV テキストをパース
+- `parse_vamas(vms_text)` — 表面分析標準フォーマット **VAMAS ISO 14976**（`.vms`）のマルチブロックをパースし、運動エネルギー軸で記録されている場合は励起 X 線エネルギーから自動で結合エネルギー軸の `XpsSpectrum` へ変換して `Array[VamasBlock]` を返します。
+
+<Aside type="tip" title="XPS デコンボリューション図の生成">
+  `@plot.plot_xps_svg(spec_ti, res, config=@plot.XpsPlotConfig::default(show_peak_labels=true, show_area_percent=true))` により、高 BE を左に配置した論文仕様の成分塗り分け・残差パネル付き SVG 図を直接出力できます。
+</Aside>

@@ -1,0 +1,102 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "ks250206/moonMatlib/tem"
+
+import {
+  "ks250206/moonMatlib/crystal",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn electron_form_factor(@crystal.Element, Double) -> Double raise TemError
+
+pub fn electron_wavelength_angstrom(Double) -> Double raise TemError
+
+pub fn interdirectional_angle_deg(@crystal.Lattice, Int32, Int32, Int32, Int32, Int32, Int32) -> Double raise TemError
+
+pub fn interplanar_angle_deg(@crystal.Lattice, Int32, Int32, Int32, Int32, Int32, Int32) -> Double raise TemError
+
+pub fn reciprocal_vector_cart(@crystal.Lattice, Int32, Int32, Int32) -> @crystal.Vec3
+
+pub fn simulate_saed(@crystal.CrystalStructure, (Int32, Int32, Int32), config? : SaedConfig) -> SaedPattern raise TemError
+
+pub fn stereographic_projection(@crystal.Lattice, (Int32, Int32, Int32), center_kind? : PoleKind, pole_kind? : PoleKind, max_index? : Int32, north_ref? : (Int32, Int32, Int32)?) -> Stereogram raise TemError
+
+pub fn wulff_net_curves(step_deg? : Double, samples? : Int32) -> Array[Array[(Double, Double)]]
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror TemError {
+  InvalidZoneAxis(String)
+  InvalidVoltage(String)
+  InvalidParameter(String)
+  ScatteringFailure(String)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum PoleKind {
+  PlaneNormal
+  Direction
+}
+
+#derive(@debug.Debug)
+pub struct SaedConfig {
+  voltage_kv : Double
+  g_max : Double
+  max_excitation_error : Double
+  foil_thickness_angstrom : Double
+  max_laue_zone : Int32
+  x_ref_hkl : (Int32, Int32, Int32)?
+  min_rel_intensity : Double
+}
+pub fn SaedConfig::default(voltage_kv? : Double, g_max? : Double, max_excitation_error? : Double, foil_thickness_angstrom? : Double, max_laue_zone? : Int32, x_ref_hkl? : (Int32, Int32, Int32)?, min_rel_intensity? : Double) -> Self
+
+#derive(@debug.Debug)
+pub struct SaedPattern {
+  zone_axis : (Int32, Int32, Int32)
+  voltage_kv : Double
+  wavelength_angstrom : Double
+  g_max : Double
+  detector_x : @crystal.Vec3
+  detector_y : @crystal.Vec3
+  beam_dir : @crystal.Vec3
+  spots : Array[SaedSpot]
+}
+
+#derive(@debug.Debug)
+pub struct SaedSpot {
+  h : Int32
+  k : Int32
+  l : Int32
+  laue_zone : Int32
+  gx : Double
+  gy : Double
+  g_norm : Double
+  d_spacing : Double
+  excitation_error : Double
+  f_sq : Double
+  rel_intensity : Double
+}
+
+#derive(@debug.Debug)
+pub struct Stereogram {
+  center_label : String
+  center_kind : PoleKind
+  poles : Array[StereogramPole]
+}
+
+#derive(@debug.Debug)
+pub struct StereogramPole {
+  h : Int32
+  k : Int32
+  l : Int32
+  kind : PoleKind
+  label : String
+  x : Double
+  y : Double
+  polar_angle_deg : Double
+}
+
+// Type aliases
+
+// Traits

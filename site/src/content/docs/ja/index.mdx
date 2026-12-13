@@ -1,0 +1,101 @@
+---
+title: moonMatlib — Pure MoonBit 材料科学ライブラリ
+description: 結晶学・XRD リートベルト精密化・XPS・XAFS・XRR/NRR・TEM・AFM・SEM・EIS・ラマン分光・Nature/ACS 論文品質プロットを統合した Pure MoonBit 材料科学ライブラリ。
+template: splash
+hero:
+  title: moonMatlib
+  tagline: 結晶構造解析・回折・分光・電気化学・顕微鏡画像解析から Nature / ACS 論文品質の図出力までを Native / Wasm-GC / JS で完結する Pure MoonBit 材料科学ライブラリ。
+  actions:
+    - text: クイックスタート
+      link: /moonMatlib/ja/guides/getting-started/
+      icon: right-arrow
+      variant: primary
+    - text: API リファレンスを読む
+      link: /moonMatlib/ja/reference/crystal/
+      icon: open-book
+      variant: minimal
+---
+
+import { Card, CardGrid, Aside } from '@astrojs/starlight/components';
+
+<Aside type="tip" title="ゼロ C FFI・マルチターゲット＆マルチ OS">
+  `moonMatlib` はすべての数値計算・空間群演算・非線形最小二乗精密化・SVG/PDF/EPS/ラスター画像出力を **Pure MoonBit** で実装しています。全 11 パッケージが **Native（Linux x86\_64/arm64・macOS Apple Silicon/Intel・Windows x86\_64）**・**Wasm-GC（ブラウザ / Node.js / Wasmtime）**・**JS（ブラウザ / Node.js / Deno / Bun）** で動作し、さらに 9 つのコア解析パッケージは **Wasm（linear）** にも対応します（詳細は [概要・インストール](/moonMatlib/ja/guides/getting-started/) のマトリクス表を参照）。
+</Aside>
+
+## 全 11 パッケージ一覧
+
+<CardGrid>
+  <Card title="crystal — 結晶学・空間群・DFT入出力" icon="puzzle">
+    全 230 空間群 / 530 ITC セッティング、全 3,467 Wyckoff 位置判定、異方性温度因子 `AnisoU`（$U_{ij} / \beta_{ij}$）、Niggli 簡約・P1 空間群自動判定、配位多面体歪み・BVS、CIF 1.1 / VASP POSCAR / Quantum ESPRESSO / EXTXYZ 入出力。
+    [リファレンスを見る →](/moonMatlib/ja/reference/crystal/)
+  </Card>
+
+  <Card title="xrd — 粉末 XRD・リートベルト・RSM・PDF" icon="bars">
+    Waasmaier-Kirfel 散乱因子、空間群拘束付き単相・多相リートベルト精密化（等方・異方性 ADP、Hill-Howard 定量）、Le Bail 全パターン分解、Scherrer / Williamson-Hall 結晶子サイズ・歪み解析、2D 逆格子空間マッピング（RSM）、X 線対分布関数（PDF）$G(r)$。
+    [リファレンスを見る →](/moonMatlib/ja/reference/xrd/)
+  </Card>
+
+  <Card title="xrr — Parratt XRR / NRR 反射率解析" icon="seti:graphql">
+    Parratt (1954) 厳密再帰法と Névot-Croce 界面粗さ、X 線光学定数 $(\delta, \beta)$ および NIST 中性子散乱長 $b_c$ による SLD 計算、滑らかな深さ方向 SLD プロファイル生成、多層膜フィッティング。
+    [リファレンスを見る →](/moonMatlib/ja/reference/xrr/)
+  </Card>
+
+  <Card title="tem — 電子回折（SAED）・ステレオ投影" icon="star">
+    相対論的電子波長 $\lambda_e(V)$ と Mott-Bethe 電子散乱因子、任意晶帯軸 `[u v w]` の制限視野電子回折（SAED）シミュレーション、全 7 晶系対応のステレオ投影・面間角・Wulff ネット。
+    [リファレンスを見る →](/moonMatlib/ja/reference/tem/)
+  </Card>
+
+  <Card title="xps — X 線光電子分光（XPS）" icon="magnifier">
+    線形・Shirley・Tougaard バックグラウンド除去、高精度 Faddeeva Voigt / CasaXPS GL・SGL / Doniach-Šunjić ピーク形状、スピン軌道ダブレット拘束フィッティング、Scofield RSF 定量、XY / VAMAS (ISO 14976) パーサ。
+    [リファレンスを見る →](/moonMatlib/ja/reference/xps/)
+  </Card>
+
+  <Card title="xafs — Athena / Artemis 風 XAFS 解析" icon="random">
+    透過・蛍光スペクトルの吸収端 $E_0$ 自動検出と正規化・平坦化、XANES 線形結合フィッティング（LCF）、AUTOBK 風 EXAFS 抽出・窓付きフーリエ変換、Artemis 風 $k$ 空間・$R$ 空間マルチシェルフィッティング。
+    [リファレンスを見る →](/moonMatlib/ja/reference/xafs/)
+  </Card>
+
+  <Card title="raman — ラマン・FTIR 振動分光" icon="rocket">
+    Whitaker-Hayes 宇宙線スパイク除去、AsLS / SNIP ベースライン補正、Savitzky-Golay 平滑化、Lorentzian / Gaussian / Pseudo-Voigt / BWF-Fano フィッティング、Stokes/anti-Stokes 温度計、グラフェン欠陥評価・Si 応力評価。
+    [リファレンスを見る →](/moonMatlib/ja/reference/raman/)
+  </Card>
+
+  <Card title="eis — 電気化学インピーダンス（EIS / DRT）" icon="setting">
+    合成可能な等価回路 AST（R, C, L, CPE, 半無限・有限 Warburg, 直並列）、Randles および Dual-RC の複素非線形最小二乗（CNLS）フィッティング、Lin-KK 妥当性検証、Tikhonov 正則化による緩和時間分布（DRT）。
+    [リファレンスを見る →](/moonMatlib/ja/reference/eis/)
+  </Card>
+
+  <Card title="afm — AFM 表面形状・粗さ解析" icon="document">
+    Gwyddion 形式（GSF テキストヘッダ＋ASCII グリッド）入出力、平面・多項式レベリング、走査線補正・スカー除去、ISO 25178 面粗さパラメータ（$S_a, S_q, S_z, S_{sk}, S_{ku}$）、断面プロファイル・ステップ高さ・グレイン抽出・$H(r)$。
+    [リファレンスを見る →](/moonMatlib/ja/reference/afm/)
+  </Card>
+
+  <Card title="sem — SEM 粒子解析・ASTM 結晶粒度" icon="laptop">
+    PNG / JPEG / TIFF / BMP 直接読込、平滑化・Sobel エッジ・Otsu / 適応的二値化・モルフォロジー演算、円相当径・円形度・D10/D50/D90・対数正規分布フィット・面積率、ASTM E112 Heyn 線分切片法結晶粒度。
+    [リファレンスを見る →](/moonMatlib/ja/reference/sem/)
+  </Card>
+
+  <Card title="plot — Nature / ACS 論文品質プロット" icon="approve-check">
+    `NatureSingle` / `NatureDouble` / `AcsSingle` / `AcsDouble` の厳密な物理寸法プリセット、VESTA 風 3D→2D 結晶レンダラー（配位多面体・ORTEP 楕円体）、全解析パネル合成、外部ツール不要の SVG / PDF 1.4 / EPS 3.0 / PNG / TIFF / JPEG / BMP 出力。
+    [リファレンスを見る →](/moonMatlib/ja/reference/plot/)
+  </Card>
+</CardGrid>
+
+## 生成図ショーケース（Pure MoonBit 出力）
+
+以下の図はすべて `examples/pub_figure` を Pure MoonBit で実行して直接生成された SVG ベクタ図です。
+
+<figure class="figure-card">
+  <img src="/moonMatlib/figures/rietveld_xps.svg" alt="P25 TiO2 多相リートベルト精密化と Ti 2p XPS スピン軌道ダブレット分離の 2 パネル論文図" />
+  <figcaption>図 1: Nature Double Column（183 mm）2 パネル図 — (a) P25 TiO₂（アナターゼ / ルチル）多相リートベルト精密化と Hill-Howard 定量、(b) Ti 2p XPS の Shirley バックグラウンド除去および Voigt スピン軌道ダブレット分離。</figcaption>
+</figure>
+
+<figure class="figure-card">
+  <img src="/moonMatlib/figures/crystal_tem_pdf.svg" alt="アナターゼ結晶構造・Si [110] SAED・ステレオ投影・ルチル X線 PDF の 4 パネル図" />
+  <figcaption>図 2: 結晶構造・電子回折・全散乱の 4 パネル図 — (a) VESTA 風アナターゼ TiO₂ 配位多面体レンダリング、(b) Si [110] 制限視野電子回折（SAED）、(c) アナターゼ [001] ステレオ投影（Wulff ネット付き）、(d) ルチル TiO₂ X 線対分布関数 G(r)。</figcaption>
+</figure>
+
+<figure class="figure-card">
+  <img src="/moonMatlib/figures/characterization_suite.svg" alt="EXAFS・XRR/SLD・RSM・AFM・EIS Nyquist・グラフェンラマンの 6 パネル材料評価スイート" />
+  <figcaption>図 3: 材料評価 6 パネル統合図 — (a) Fe K 端 EXAFS R 空間マルチシェルフィット、(b) TiO₂/Si XRR 反射率フィットと SLD 深さプロファイル挿入図、(c) BTO/STO (103) 2D 逆格子空間マップ（RSM）と緩和線、(d) SrTiO₃ 原子ステップ AFM 像、(e) Randles 等価回路 EIS ナイキスト線図、(f) グラフェン D / G / D′ ラマン波形分離。</figcaption>
+</figure>

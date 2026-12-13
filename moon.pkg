@@ -1,0 +1,8 @@
+import {
+  "CXREN/CBAKD" @linalg,
+  "qchen-fdii-cardc/nlopt4m/least_squares" @nlopt_ls,
+  "Qjoy127/moonspectralprep" @spectral,
+  "Quietcatalpa/kdtree",
+  "yyyt0807/curvefit/src" @curvefit,
+  "moonbitlang/x/rational",
+} for "test"

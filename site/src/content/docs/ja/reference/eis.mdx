@@ -1,0 +1,98 @@
+---
+title: eis — 電気化学インピーダンス（EIS / DRT）
+description: ks250206/moonMatlib/eis パッケージの完全リファレンス。合成可能な等価回路 AST（R, C, L, CPE, 半無限・有限 Warburg, 直並列）、Randles・Dual-RC の CNLS フィッティング、Lin-KK（Kramers-Kronig）妥当性検証、Tikhonov 正則化 DRT（緩和時間分布）。
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+`ks250206/moonMatlib/eis` は、電池・燃料電池・腐食・固体電解質解析のための電気化学インピーダンス分光（EIS）パッケージです。宣言的な等価回路 AST、複素非線形最小二乗法（CNLS）フィッティング、Linear Kramers-Kronig（Lin-KK）による測定妥当性検証、および Tikhonov 正則化による緩和時間分布（DRT）インバージョンを一貫して提供します。
+
+## 対応ターゲット・対応 OS
+
+| ターゲット | 対応 | 動作環境・備考 |
+| :--- | :---: | :--- |
+| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
+| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム |
+| **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
+| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
+
+## 1. 合成可能な等価回路 AST（`CircuitElement`）
+
+任意の等価回路を `Series` と `Parallel` の再帰的組み合わせで記述し、`eval_impedance(circuit, freq_hz)` または `simulate_circuit(circuit, freq_grid)` で複素インピーダンス $Z(\omega) = Z'(\omega) + j Z''(\omega)$（$\omega = 2\pi f$）を計算できます。
+
+| バリアント | 物理モデル・インピーダンス式 |
+| :--- | :--- |
+| `Resistor(r)` | 抵抗 $Z = R$ |
+| `Capacitor(c)` | 理想キャパシタ $Z = 1 / (j\omega C)$ |
+| `Inductor(l)` | インダクタ $Z = j\omega L$ |
+| `Cpe(q, alpha)` | 定位相要素（Constant Phase Element）$Z = 1 / \left(Q (j\omega)^\alpha\right)$ |
+| `WarburgSemiInf(sigma)` | 半無限拡散 Warburg $Z = \sigma(1 - j) / \sqrt{\omega}$ |
+| `WarburgFiniteShort(r_d, tau_d)` | 透過型有限長 Warburg（FLW / $W_s$）$Z = R_d \frac{\tanh(\sqrt{j\omega\tau_d})}{\sqrt{j\omega\tau_d}}$ |
+| `WarburgFiniteOpen(r_d, tau_d)` | 反射・ブロッキング型有限長 Warburg（FSW / $W_o$）$Z = R_d \frac{\coth(\sqrt{j\omega\tau_d})}{\sqrt{j\omega\tau_d}}$ |
+| `Series(Array[CircuitElement])` | 直列結合 $Z = \sum_i Z_i$ |
+| `Parallel(Array[CircuitElement])` | 並列結合 $Z = \left(\sum_i Z_i^{-1}\right)^{-1}$ |
+
+```moonbit
+// 任意の等価回路を構築: R_s + (R_sei || CPE_sei) + ((R_ct + W_s) || CPE_dl)
+let circuit = @eis.Series([
+  @eis.Resistor(8.5),
+  @eis.Parallel([@eis.Resistor(18.0), @eis.Cpe(5.0e-6, 0.85)]),
+  @eis.Parallel([
+    @eis.Series([@eis.Resistor(62.0), @eis.WarburgSemiInf(12.0)]),
+    @eis.Cpe(3.0e-5, 0.88),
+  ]),
+])
+let freqs = @eis.log_freq_grid(0.01, 1.0e5, 65)
+let spec = @eis.simulate_circuit(circuit, freqs)
+```
+
+## 2. CNLS 等価回路フィッティング（Randles / Dual-RC）
+
+実部と虚部を同時にフィットする複素非線形最小二乗法（CNLS）により、標準的な電気化学モデルのパラメータと標準不確かさ（`esds`）を抽出します。`modulus_weight=true`（デフォルト）では各周波数点の $|Z(\omega)|$ で正規化重み付けを行い、高周波側と低周波側をバランスよくフィットします。
+
+- **`fit_randles(spec, init, refine_warburg?, modulus_weight?)`**: $R_s + \left[(R_{ct} + W) \parallel \text{CPE}_{dl}\right]$（`RandlesParams`）
+- **`fit_dual_rc(spec, init, refine_warburg?, modulus_weight?)`**: リチウムイオン電池（SEI 層＋電荷移動＋拡散）の標準モデル $R_s + (R_1 \parallel \text{CPE}_1) + (R_2 \parallel \text{CPE}_2) + W$（`DualRcParams`）
+
+```moonbit
+let init : @eis.RandlesParams = {
+  r_s: 10.0,
+  r_ct: 65.0,
+  q_dl: 2.0e-5,
+  alpha_dl: 0.9,
+  sigma_w: 12.0,
+}
+let fit = @eis.fit_randles(eis_obs, init, refine_warburg=true, modulus_weight=true)
+println("R_s = \{fit.params.r_s} Ω, R_ct = \{fit.params.r_ct} Ω, R-factor = \{fit.r_factor}")
+```
+
+## 3. Lin-KK（Linear Kramers-Kronig）妥当性検証
+
+電気化学測定が**線形性・因果性・定常性**を満たしているかを検証するため、Schönleber et al. (2014) に基づく対数等間隔 Voigt 回路（並列 RC 素子の直列接続）への線形最小二乗フィットを実行します（`kramers_kronig_check(spec, num_rc?, validity_threshold_pct?)`）。
+
+$$
+Z_{\text{KK}}(\omega) = R_\infty + \sum_{k=1}^{M} \frac{R_k}{1 + j\omega \tau_k}
+$$
+
+`KramersKronigResult` は相対残差（`rel_residual_re`, `rel_residual_im`）、平均・最大絶対残差率（`mean_abs_residual_pct`, `max_abs_residual_pct`）、および妥当性判定フラグ `is_valid` を返します。
+
+## 4. Tikhonov 正則化による緩和時間分布（DRT）解析
+
+ナイキスト線図では重なり合って分離困難な複数プロセス（粒界抵抗・SEI・電荷移動など）を、時定数 $\tau$ 空間上の連続スペクトル $\gamma(\ln\tau)$ として高分解能分離します。
+
+$$
+Z(\omega) = R_\infty + \int_{-\infty}^{\infty} \frac{\gamma(\ln\tau)}{1 + j\omega\tau}\, d(\ln\tau)
+$$
+
+`compute_drt(spec, lambda_reg?, num_tau?)` は、2 次微分平滑化ペナルティ項 $\lambda \|L_2 \mathbf{x}\|_2^2$ を伴う Tikhonov 正則化（＋非負性射影）により逆問題を安定に解き、`DrtResult`（`tau_s`, `freq_hz`, `gamma`, `r_inf`, `z_calc`）を返します。
+
+```moonbit
+// Lin-KK 妥当性チェック後に DRT 解析を実行
+let kk = @eis.kramers_kronig_check(eis_obs, num_rc=20, validity_threshold_pct=1.0)
+println("Lin-KK valid = \{kk.is_valid}, max residual = \{kk.max_abs_residual_pct} %")
+
+let drt = @eis.compute_drt(eis_obs, lambda_reg=1.0e-3, num_tau=80)
+```
+
+<Aside type="tip" title="ナイキスト線図と DRT 図の出力">
+  `@plot.render_eis_nyquist_svg(eis_obs, calc=Some(fit.z_calc))`（等アスペクト比 `equal_aspect=true` 対応）および `@plot.render_eis_drt_svg(drt)` を用いることで、論文品質のナイキスト線図と DRT スペクトルをそのまま描画できます。
+</Aside>

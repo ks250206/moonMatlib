@@ -1,0 +1,6 @@
+import {
+  "riantr/moonbit_image" @img,
+  "moonbitlang/core/math",
+}
+
+supported_targets = "+native+js+wasm-gc"

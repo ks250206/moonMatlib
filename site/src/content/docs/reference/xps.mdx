@@ -1,0 +1,119 @@
+---
+title: xps — X-ray Photoelectron Spectroscopy
+description: Complete API reference for ks250206/moonMatlib/xps covering Linear/Shirley/Tougaard backgrounds, Weideman Faddeeva Voigt/GL/SGL/Doniach-Šunjić lineshapes, spin-orbit doublet fitting, Scofield RSF quantification, and XY/VAMAS ISO 14976 parsers.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**Package:** `ks250206/moonMatlib/xps`
+
+### Target & OS Support
+
+| Target | Status | Notes |
+| --- | --- | --- |
+| `wasm-gc` | ✅ Supported | Browser / Node / Wasmtime |
+| `wasm` (linear) | ✅ Supported | Pure MoonBit |
+| `js` | ✅ Supported | Browser / Node.js / Deno / Bun |
+| `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — pure MoonBit, zero external C FFI |
+
+The `xps` package provides laboratory-grade X-ray Photoelectron Spectroscopy (XPS) analysis in pure MoonBit: spectrum normalization &amp; charge calibration, **Linear / iterative Shirley / Tougaard** backgrounds, high-accuracy **Weideman Faddeeva Voigt**, CasaXPS **GL/SGL**, and metallic **Doniach–Šunjić** lineshapes, **spin-orbit doublet-constrained deconvolution**, **Scofield RSF** atomic-% quantification, and **XY / VAMAS ISO 14976** parsers.
+
+## Spectrum Model & Preprocessing
+
+`XpsSpectrum` normalizes arbitrary ascending or descending binding-energy grids automatically and supports standard laboratory X-ray sources (`XpsSource::AlKa` $1486.6\;\text{eV}$, `MgKa` $1253.6\;\text{eV}$, `AgLa`, `CrKa`, `Custom(ev)`):
+
+- `XpsSpectrum::new(binding_energy, intensity, source?) -> XpsSpectrum raise XpsError`
+- `binding_energy_grid(start, end, step) -> Array[Double]`
+- `spec.calibrate_c1s(measured_c1s_be, reference_be?)` — Charge-shift calibration (default reference `284.8` eV)
+- `spec.shift_energy(delta_ev)` / `spec.slice(be_min, be_max)` / `spec.kinetic_energy(work_function?)`
+- `spec.smooth_savgol(window?, degree?, derivative?)` — Savitzky–Golay smoothing and derivative evaluation via `Qjoy127/moonspectralprep`
+
+## Background Models
+
+Three inelastic-scattering background models are provided, returning a `BackgroundResult` (`kind`, `baseline`, `corrected`, `iterations`, `converged`):
+
+| Function | Model | Notes |
+| --- | --- | --- |
+| `linear_background(spec, endpoint_avg?)` | Linear chord | Averages `endpoint_avg` points at both ends |
+| `shirley_background(spec, max_iterations?, tolerance?, endpoint_avg?, smart?)` | Iterative Shirley (1972) | `smart=true` prevents the baseline from exceeding the measured spectrum |
+| `tougaard_background(spec, params?, endpoint_avg?)` | Tougaard (1989/1997) universal cross-section | Supports `TougaardParams::universal(b?, c?, d?, auto_scale_b?)` and `TougaardParams::polymer(auto_scale_b?)` |
+
+The universal Tougaard loss function uses:
+
+$$
+K(T) = \frac{B \, T}{(C + T^2)^2 + D \, T^2}, \qquad B_{\text{bg}}(E) = B_{\text{end}} + \int_{E_{\min}}^{E} K(E - E') \, \left[I(E') - B_{\text{end}}\right] dE'
+$$
+
+## Special Functions & Peak Lineshapes
+
+High-precision special functions are exported directly alongside area-normalized lineshapes:
+
+- **Faddeeva &amp; error functions**: `faddeeva(x, y) -> (Double, Double)` (Weideman 1994 32-term rational expansion accurate to $\sim 10^{-14}$), `erfcx(x)`, `erfc(x)`, `erf(x)`
+- **Lineshape functions**:
+  - `gaussian(dx, fwhm)` &amp; `lorentzian(dx, fwhm)`
+  - `voigt_profile(dx, sigma, gamma)` &amp; `voigt_fwhm(sigma, gamma)` — Exact Voigt via `faddeeva`
+  - `gl_profile(dx, fwhm, m)` — CasaXPS Gaussian–Lorentzian product $\text{GL}(m)$
+  - `sgl_profile(dx, fwhm, m)` — CasaXPS Gaussian–Lorentzian sum $\text{SGL}(m)$
+  - `doniach_sunjic_raw(dx, gamma, alpha)` &amp; `doniach_sunjic_voigt(dx, fwhm_g, gamma, alpha)` — Gaussian-convolved metallic asymmetric Doniach–Šunjić profile
+  - `asymmetric_gl_profile(dx, fwhm, m, alpha)`
+  - Unified evaluator: `eval_lineshape(shape, dx, area, fwhm, mixing, asymmetry)` for `Lineshape::{SGL, GL, Voigt, DoniachSunjic, AsymmetricGL}`.
+
+## Spin-Orbit Doublet Fitting (`fit_xps`)
+
+Build singlets via `PeakSpec::singlet(...)` or physically constrained spin-orbit doublets via `add_spin_orbit_doublet(...)` (using quantum-mechanical degeneracy constants `DOUBLET_RATIO_P = 0.5`, `DOUBLET_RATIO_D = 2/3`, `DOUBLET_RATIO_F = 0.75`, plus optional `fwhm_ratio` for Coster–Kronig broadening of the $2p_{1/2}$ partner):
+
+```moonbit
+let peaks : Array[@xps.PeakSpec] = []
+@xps.add_spin_orbit_doublet(
+  peaks,
+  "Ti^{4+} 2p_{3/2}",
+  "Ti^{4+} 2p_{1/2}",
+  458.5,            // initial 2p3/2 BE (eV)
+  11000.0,          // initial 2p3/2 area
+  1.25,             // initial FWHM (eV)
+  5.72,             // spin-orbit splitting ΔE (eV)
+  @xps.DOUBLET_RATIO_P,
+  shape=@xps.Voigt,
+  mixing=0.35,
+  fwhm_ratio=1.35,  // Coster-Kronig broadening of 2p1/2
+)
+
+let res = @xps.fit_xps(
+  spectrum,
+  peaks,
+  options=@xps.XpsFitOptions::default(
+    background=@xps.Shirley,
+    endpoint_avg=3,
+    smart_shirley=true,
+  ),
+)
+// res.peaks, res.background, res.y_calc, res.y_envelope, res.rmse, res.r_squared, res.parameter_esds
+```
+
+Each `PeakSpec` parameter (`center`, `area`, `fwhm`, `mixing`, `asymmetry`) is controlled by a `ParamBound` (`ParamBound::free`, `ParamBound::fixed`, `ParamBound::bounded`) and optional `DoubletLink`. Synthetic spectra can be generated with `simulate_xps(be, peaks, baseline?, source?)`.
+
+## Scofield RSF Atomic-Percent Quantification
+
+`quantify_atomic_percent` converts fitted peak areas into surface atomic concentrations using built-in **Scofield (1976)** relative sensitivity factors (`lookup_orbital(name) -> OrbitalRef`), analyzer transmission, and inelastic mean free path (IMFP) kinetic-energy scaling ($E_k^{\text{imfp\_exponent}}$):
+
+```moonbit
+let q = @xps.quantify_atomic_percent(
+  [
+    @xps.QuantificationInput::new("Ti", "Ti 2p", ti_area),
+    @xps.QuantificationInput::new("O", "O 1s", o_area),
+  ],
+  source=@xps.AlKa,
+  work_function=4.5,
+  imfp_exponent=0.6,
+)
+// Each QuantificationResult provides: label, orbital, rsf, normalized_intensity, atomic_percent
+```
+
+## Experimental Parsers: XY & VAMAS ISO 14976
+
+- `parse_xps_xy(text, source?) -> XpsSpectrum` — Parses 2-column XY / CSV / TSV exports with automatic header skipping and BE ordering normalization.
+- `parse_vamas(text) -> Array[VamasBlock]` — Parses multi-region **VAMAS ISO 14976 (`.vms`)** files, extracting `block_id`, `sample_id`, `species`, `transition`, and `spectrum` with automatic Kinetic-to-Binding Energy conversion.
+
+<Aside type="tip">
+  Plot any fitted XPS region with descending binding energy (high BE on the left), shaded components, Shirley/Tougaard baseline, and residual strip using `@plot.plot_xps_svg(spectrum, fit_result)`.
+</Aside>

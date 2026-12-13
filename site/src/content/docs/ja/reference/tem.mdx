@@ -1,0 +1,103 @@
+---
+title: tem — 電子回折（SAED）・ステレオ投影
+description: ks250206/moonMatlib/tem パッケージの完全リファレンス。相対論的電子波長、Mott-Bethe 電子散乱因子、任意晶帯軸の制限視野電子回折（SAED）シミュレーション、全 7 晶系対応ステレオ投影・面間角・Wulff ネット。
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+`ks250206/moonMatlib/tem` は、透過型電子顕微鏡（TEM）解析の中核となる**制限視野電子回折（SAED）**の運動学的シミュレーションと、全 7 晶系に対応した**ステレオ投影（極点図・Wulff ネット）**を提供するパッケージです。
+
+## 対応ターゲット・対応 OS
+
+| ターゲット | 対応 | 動作環境・備考 |
+| :--- | :---: | :--- |
+| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
+| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム |
+| **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
+| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
+
+## 1. 相対論的電子波長と Mott-Bethe 電子散乱因子
+
+加速電圧 $V$ [$\text{kV}$]（80–300 kV 等）の高速電子に対し、相対論的補正を含むド・ブロイ波長 $\lambda_e$ $[\text{\AA}]$ を厳密計算します（`electron_wavelength_angstrom(voltage_kv)`）。
+
+$$
+\lambda_e(V) = \frac{h}{\sqrt{2 m_0 e V \left(1 + \frac{e V}{2 m_0 c^2}\right)}}
+$$
+
+原子の電子散乱因子 $f_e(s)$ は、`xrd` の Waasmaier-Kirfel X 線散乱因子 $f_X(s)$ から **Mott-Bethe 公式**（`electron_form_factor(element, s)`）により算出されます（$s \to 0$ での解析的極限処理を含みます）。
+
+$$
+f_e(s) = \frac{m_0 e^2}{8\pi^2 \varepsilon_0 h^2} \frac{Z - f_X(s)}{s^2}
+$$
+
+## 2. 任意晶帯軸 SAED シミュレーション（`simulate_saed`）
+
+実格子の任意の晶帯軸 $\mathbf{B} = [u\, v\, w]$ に対して直交検出器座標系（`detector_x`, `detector_y`, `beam_dir`）を構築し、エワルド球（半径 $K = 1/\lambda_e$）との交差による励起誤差（excitation error）$s_g$ と薄膜形状因子（レルロッド $\operatorname{sinc}^2(\pi t s_g)$）を考慮した SAED パターンを計算します。
+
+- **空間群消滅則の厳密反映**: 非対称単位を展開して複素電子構造因子 $|F_e(hkl)|^2$ を計算するため、禁制反射は正確に消滅します。
+- **ZOLZ / HOLZ 対応**: `max_laue_zone` を $0$ にすれば零次ラウエ帯（ZOLZ）のみ、$1$ 以上にすれば高次ラウエ帯（FOLZ / HOLZ）のスポットも含めて計算できます。
+- **面内回転基準**: `x_ref_hkl` を指定すると、特定の反射 $(hkl)$ が検出器の $+x$ 軸方向を向くように方位を揃えられます。
+
+### `SaedConfig` の主なフィールド
+
+| フィールド | 意味 |
+| :--- | :--- |
+| `voltage_kv` | 加速電圧 [$\text{kV}$]（例: `200.0`） |
+| `g_max` | 最大逆格子ベクトル長 $g = 1/d_{hkl}$ $[\text{\AA}^{-1}]$ |
+| `max_excitation_error` | 許容する最大励起誤差 $\lvert s_g \rvert$ $[\text{\AA}^{-1}]$ |
+| `foil_thickness_angstrom` | 試料薄膜厚さ $t$ $[\text{\AA}]$（レルロッド変調に使用） |
+| `max_laue_zone` | 最大ラウエ帯次数 $N = \lvert hu + kv + lw \rvert$ |
+| `x_ref_hkl` | 検出器 $+x$ 軸に整列させる基準反射 `Option[(Int32, Int32, Int32)]` |
+| `min_rel_intensity` | 出力する最小相対強度しきい値 |
+
+```moonbit
+let si = @crystal.CrystalStructure::new(
+  "Si",
+  @crystal.Lattice::cubic(5.431),
+  @crystal.SpaceGroup::from_number(227),
+  [@crystal.Site::single("Si1", "Si", @crystal.Vec3::new(0.125, 0.125, 0.125))],
+)
+let saed = @tem.simulate_saed(
+  si,
+  (1, 1, 0),
+  config=@tem.SaedConfig::default(
+    voltage_kv=200.0,
+    g_max=0.95,
+    foil_thickness_angstrom=150.0,
+    x_ref_hkl=Some((0, 0, 2)),
+  ),
+)
+println("λ_e = \{saed.wavelength_angstrom} Å, spots = \{saed.spots.length()}")
+```
+
+## 3. ステレオ投影・面間角・Wulff ネット
+
+三斜晶を含む **全 7 晶系** に対して、結晶面法線（`PoleKind::PlaneNormal`, $(hkl)$）および結晶方向（`PoleKind::Direction`, $[uvw]$）の厳密な角度計算とステレオ投影（等角投影）を行います。
+
+- `reciprocal_vector_cart(lattice, h, k, l)` — 逆格子ベクトル $\mathbf{g}_{hkl}$ の直交座標表現
+- `interplanar_angle_deg(lattice, h1, k1, l1, h2, k2, l2)` — 面 $(h_1 k_1 l_1)$ と $(h_2 k_2 l_2)$ の面間角 [度]
+- `interdirectional_angle_deg(lattice, u1, v1, w1, u2, v2, w2)` — 方向 $[u_1 v_1 w_1]$ と $[u_2 v_2 w_2]$ のなす角 [度]
+- `stereographic_projection(lattice, center_idx, center_kind?, pole_kind?, max_index?, north_ref?)` — 上半球極点の投影座標 $(x, y) \in D^2$ と極角 `polar_angle_deg` を含む `Stereogram` を生成
+- `wulff_net_curves(step_deg?, samples?)` — 任意角度刻みの大円（子午線）・小円（緯線）曲線座標列を生成
+
+```moonbit
+// 正方晶アナターゼ [001] 中心ステレオ投影と面間角計算
+let lat = @crystal.Lattice::tetragonal(3.7845, 9.5143)
+let angle = @tem.interplanar_angle_deg(lat, 1, 0, 1, 0, 0, 1) // ~68.3 deg
+let stereo = @tem.stereographic_projection(
+  lat,
+  (0, 0, 1),
+  center_kind=@tem.Direction,
+  pole_kind=@tem.PlaneNormal,
+  max_index=2,
+)
+```
+
+<figure class="figure-card">
+  <img src="/moonMatlib/figures/crystal_tem_pdf.svg" alt="Si [110] SAED（パネル b）とアナターゼ [001] ステレオ投影（パネル c）" />
+  <figcaption>パネル b: Si [110] 制限視野電子回折（SAED）のダークフィールド描画（指数ラベル・逆空間スケールバー付き）。パネル c: アナターゼ [001] ステレオ投影と Wulff ネット。</figcaption>
+</figure>
+
+<Aside type="note" title="運動学的近似の適用範囲">
+  `simulate_saed` は運動学的回折近似に基づきます。厚い試料で見られる多重回折（ダブルディフラクション、例：Si `[110]` での 002 禁制スポット出現）は、運動学的構造因子では厳密に 0 として扱われます。
+</Aside>

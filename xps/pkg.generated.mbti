@@ -1,0 +1,256 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "ks250206/moonMatlib/xps"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const DOUBLET_RATIO_D : Double = 0.6666666666666666
+
+pub const DOUBLET_RATIO_F : Double = 0.75
+
+pub const DOUBLET_RATIO_P : Double = 0.5
+
+pub fn add_spin_orbit_doublet(Array[PeakSpec], String, String, Double, Double, Double, Double, Double, shape? : Lineshape, mixing? : Double, asymmetry? : Double, fwhm_ratio? : Double, center_window? : Double, fwhm_min? : Double, fwhm_max? : Double, refine_mixing? : Bool, refine_asymmetry? : Bool) -> Unit
+
+pub fn asymmetric_gl_profile(Double, Double, Double, Double) -> Double
+
+pub fn binding_energy_grid(Double, Double, Double) -> Array[Double] raise XpsError
+
+pub fn doniach_sunjic_raw(Double, Double, Double) -> Double
+
+pub fn doniach_sunjic_voigt(Double, Double, Double, Double) -> Double
+
+pub fn erf(Double) -> Double
+
+pub fn erfc(Double) -> Double
+
+pub fn erfcx(Double) -> Double
+
+pub fn eval_lineshape(Lineshape, Double, Double, Double, Double, Double, Double) -> Double
+
+pub fn faddeeva(Double, Double) -> (Double, Double)
+
+pub fn fit_xps(XpsSpectrum, Array[PeakSpec], options? : XpsFitOptions) -> XpsFitResult raise XpsError
+
+pub fn gaussian(Double, Double) -> Double
+
+pub fn gl_profile(Double, Double, Double) -> Double
+
+pub fn linear_background(XpsSpectrum, endpoint_avg? : Int32) -> BackgroundResult
+
+pub fn lookup_orbital(String) -> OrbitalRef raise XpsError
+
+pub fn lorentzian(Double, Double) -> Double
+
+pub fn parse_vamas(String) -> Array[VamasBlock] raise XpsError
+
+pub fn parse_xps_xy(String, source? : XpsSource) -> XpsSpectrum raise XpsError
+
+pub fn quantify_atomic_percent(Array[QuantificationInput], source? : XpsSource, work_function? : Double, imfp_exponent? : Double) -> Array[QuantificationResult] raise XpsError
+
+pub fn sgl_profile(Double, Double, Double) -> Double
+
+pub fn shirley_background(XpsSpectrum, max_iterations? : Int32, tolerance? : Double, endpoint_avg? : Int32, smart? : Bool) -> BackgroundResult raise XpsError
+
+pub fn simulate_xps(Array[Double], Array[PeakSpec], baseline? : Array[Double]?, source? : XpsSource) -> XpsSpectrum raise XpsError
+
+pub fn tougaard_background(XpsSpectrum, params? : TougaardParams, endpoint_avg? : Int32) -> BackgroundResult raise XpsError
+
+pub fn voigt_fwhm(Double, Double) -> Double
+
+pub fn voigt_profile(Double, Double, Double) -> Double
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror XpsError {
+  InvalidSpectrum(String)
+  InvalidBackground(String)
+  InvalidPeak(String)
+  FitFailed(String)
+  UnknownOrbital(String)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum BackgroundKind {
+  None
+  Linear
+  Shirley
+  Tougaard
+}
+
+#derive(@debug.Debug)
+pub struct BackgroundResult {
+  kind : BackgroundKind
+  baseline : Array[Double]
+  corrected : Array[Double]
+  iterations : Int32
+  converged : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub struct DoubletLink {
+  parent_index : Int32
+  delta_be : Double
+  area_ratio : Double
+  fwhm_ratio : Double
+  share_mixing : Bool
+  share_asymmetry : Bool
+}
+
+#derive(@debug.Debug)
+pub struct FittedPeak {
+  name : String
+  shape : Lineshape
+  center_be : Double
+  area : Double
+  fwhm : Double
+  mixing : Double
+  asymmetry : Double
+  integrated_area : Double
+  curve : Array[Double]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Lineshape {
+  SGL
+  GL
+  Voigt
+  DoniachSunjic
+  AsymmetricGL
+}
+
+#derive(Eq, @debug.Debug)
+pub struct OrbitalRef {
+  element : String
+  orbital : String
+  binding_energy_ev : Double
+  rsf_scofield : Double
+  spin_orbit_split_ev : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub struct ParamBound {
+  initial : Double
+  lower : Double?
+  upper : Double?
+  fixed : Bool
+}
+pub fn ParamBound::bounded(Double, Double, Double, fixed? : Bool) -> Self
+pub fn ParamBound::fixed(Double) -> Self
+pub fn ParamBound::free(Double) -> Self
+
+#derive(Eq, @debug.Debug)
+pub struct PeakSpec {
+  name : String
+  shape : Lineshape
+  center : ParamBound
+  area : ParamBound
+  fwhm : ParamBound
+  mixing : ParamBound
+  asymmetry : ParamBound
+  link : DoubletLink?
+}
+pub fn PeakSpec::singlet(String, Double, Double, Double, shape? : Lineshape, mixing? : Double, asymmetry? : Double, center_window? : Double, fwhm_min? : Double, fwhm_max? : Double, refine_mixing? : Bool, refine_asymmetry? : Bool) -> Self
+
+#derive(@debug.Debug)
+pub struct QuantificationInput {
+  label : String
+  orbital : String
+  area : Double
+  rsf_override : Double?
+  binding_energy_ev : Double?
+  transmission : Double
+}
+pub fn QuantificationInput::new(String, String, Double, rsf_override? : Double?, binding_energy_ev? : Double?, transmission? : Double) -> Self
+
+#derive(@debug.Debug)
+pub struct QuantificationResult {
+  label : String
+  orbital : String
+  rsf : Double
+  normalized_intensity : Double
+  atomic_percent : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub struct TougaardParams {
+  b : Double
+  c : Double
+  d : Double
+  auto_scale_b : Bool
+}
+pub fn TougaardParams::polymer(auto_scale_b? : Bool) -> Self
+pub fn TougaardParams::universal(b? : Double, c? : Double, d? : Double, auto_scale_b? : Bool) -> Self
+
+#derive(@debug.Debug)
+pub struct VamasBlock {
+  block_id : String
+  sample_id : String
+  species : String
+  transition : String
+  spectrum : XpsSpectrum
+}
+
+#derive(@debug.Debug)
+pub struct XpsFitOptions {
+  background : BackgroundKind
+  tougaard_params : TougaardParams
+  endpoint_avg : Int32
+  smart_shirley : Bool
+  max_iterations : Int32
+  max_evaluations : Int32
+  gradient_tolerance : Double
+  step_tolerance : Double
+  cost_tolerance : Double
+  difference_step : Double
+  weights : Array[Double]?
+}
+pub fn XpsFitOptions::default(background? : BackgroundKind, tougaard_params? : TougaardParams, endpoint_avg? : Int32, smart_shirley? : Bool, max_iterations? : Int32, max_evaluations? : Int32, gradient_tolerance? : Double, step_tolerance? : Double, cost_tolerance? : Double, difference_step? : Double, weights? : Array[Double]?) -> Self
+
+#derive(@debug.Debug)
+pub struct XpsFitResult {
+  peaks : Array[FittedPeak]
+  background : BackgroundResult
+  y_calc : Array[Double]
+  y_envelope : Array[Double]
+  residuals : Array[Double]
+  rmse : Double
+  r_squared : Double
+  reduced_chi_sq : Double
+  parameter_names : Array[String]
+  parameter_values : Array[Double]
+  parameter_esds : Array[Double]?
+  iterations : Int32
+  converged : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum XpsSource {
+  AlKa
+  MgKa
+  AgLa
+  CrKa
+  Custom(Double)
+}
+pub fn XpsSource::photon_energy_ev(Self) -> Double
+
+#derive(@debug.Debug)
+pub struct XpsSpectrum {
+  binding_energy : Array[Double]
+  intensity : Array[Double]
+  source : XpsSource
+}
+pub fn XpsSpectrum::calibrate_c1s(Self, Double, reference_be? : Double) -> Self
+pub fn XpsSpectrum::kinetic_energy(Self, work_function? : Double) -> Array[Double]
+pub fn XpsSpectrum::length(Self) -> Int32
+pub fn XpsSpectrum::new(Array[Double], Array[Double], source? : XpsSource) -> Self raise XpsError
+pub fn XpsSpectrum::shift_energy(Self, Double) -> Self
+pub fn XpsSpectrum::slice(Self, Double, Double) -> Self raise XpsError
+pub fn XpsSpectrum::smooth_savgol(Self, window? : Int32, degree? : Int32, derivative? : Int32) -> Self raise XpsError
+
+// Type aliases
+
+// Traits

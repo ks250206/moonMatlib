@@ -1,0 +1,115 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "ks250206/moonMatlib/afm"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn align_rows_median(AfmImage) -> AfmImage
+
+pub fn align_rows_poly(AfmImage, order? : Int32) -> AfmImage raise AfmError
+
+pub fn detect_grains(AfmImage, threshold_nm? : Double?, min_pixels? : Int32) -> AfmGrainStats raise AfmError
+
+pub fn extract_line_profile(AfmImage, Double, Double, Double, Double, samples? : Int32, strip_width_px? : Int32) -> LineProfile raise AfmError
+
+pub fn from_ascii_grid(String) -> AfmImage raise AfmError
+
+pub fn height_height_correlation(AfmImage, max_lag_px? : Int32) -> HhcfResult raise AfmError
+
+pub fn level_plane(AfmImage) -> AfmImage raise AfmError
+
+pub fn level_polynomial(AfmImage, order? : Int32) -> AfmImage raise AfmError
+
+pub fn measure_step_height(LineProfile, split_fraction? : Double) -> StepHeightResult raise AfmError
+
+pub fn remove_scars(AfmImage, threshold_sigma? : Double) -> AfmImage raise AfmError
+
+pub fn surface_roughness(AfmImage) -> SurfaceRoughness
+
+pub fn to_ascii_grid(AfmImage) -> String
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror AfmError {
+  InvalidImage(String)
+  InvalidFormat(String)
+  InvalidParameter(String)
+}
+
+// Types and methods
+#derive(@debug.Debug)
+pub struct AfmGrain {
+  id : Int32
+  pixel_count : Int32
+  area_nm2 : Double
+  equiv_diameter_nm : Double
+  max_height_nm : Double
+  mean_height_nm : Double
+  centroid_x_nm : Double
+  centroid_y_nm : Double
+}
+
+#derive(@debug.Debug)
+pub struct AfmGrainStats {
+  threshold_nm : Double
+  grains : Array[AfmGrain]
+  count : Int32
+  coverage_pct : Double
+  mean_diameter_nm : Double
+  mean_height_nm : Double
+}
+
+#derive(@debug.Debug)
+pub struct AfmImage {
+  nx : Int32
+  ny : Int32
+  width_nm : Double
+  height_nm : Double
+  z_nm : Array[Double]
+}
+pub fn AfmImage::dx_nm(Self) -> Double
+pub fn AfmImage::dy_nm(Self) -> Double
+pub fn AfmImage::from_ascii_grid(String) -> Self raise AfmError
+pub fn AfmImage::get(Self, Int32, Int32) -> Double raise AfmError
+pub fn AfmImage::new(Int32, Int32, Double, Double, Array[Double]) -> Self raise AfmError
+pub fn AfmImage::to_ascii_grid(Self) -> String
+
+#derive(@debug.Debug)
+pub struct HhcfResult {
+  r_nm : Array[Double]
+  h_r : Array[Double]
+  sigma_nm : Double
+  xi_nm : Double
+  alpha : Double
+}
+
+#derive(@debug.Debug)
+pub struct LineProfile {
+  distance_nm : Array[Double]
+  height_nm : Array[Double]
+}
+
+#derive(@debug.Debug)
+pub struct StepHeightResult {
+  step_height_nm : Double
+  lower_terrace_nm : Double
+  upper_terrace_nm : Double
+}
+
+#derive(@debug.Debug)
+pub struct SurfaceRoughness {
+  mean_nm : Double
+  sa_nm : Double
+  sq_nm : Double
+  sz_nm : Double
+  sp_nm : Double
+  sv_nm : Double
+  skewness : Double
+  kurtosis : Double
+}
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,177 @@
+---
+title: xrd — Rietveld, Le Bail, RSM, PDF & Microstructure
+description: Complete API reference for ks250206/moonMatlib/xrd covering Waasmaier-Kirfel form factors, powder diffraction simulation, single- and multi-phase Rietveld (with anisotropic ADPs and Hill-Howard quantification), Le Bail decomposition, Scherrer & Williamson-Hall, 2D RSM, X-ray PDF G(r), and XY/XRDML parsers.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**Package:** `ks250206/moonMatlib/xrd`
+
+### Target & OS Support
+
+| Target | Status | Notes |
+| --- | --- | --- |
+| `wasm-gc` | ✅ Supported | Browser / Node / Wasmtime |
+| `wasm` (linear) | ✅ Supported | Pure MoonBit |
+| `js` | ✅ Supported | Browser / Node.js / Deno / Bun |
+| `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — pure MoonBit, zero external C FFI |
+
+The `xrd` package implements a complete powder and epitaxial X-ray diffraction suite built directly on `crystal` and `yyyt0807/curvefit`: kinematical pattern simulation, space-group-constrained single-phase and multi-phase **Rietveld refinement** (including symmetry-constrained anisotropic $U_{ij}$ ADPs), **Le Bail** whole-pattern fitting, **Scherrer &amp; Williamson–Hall** microstructure analysis, **2D Reciprocal Space Mapping (RSM)** with epitaxial relaxation analysis, **X-ray Pair Distribution Function (PDF) $G(r)$**, and experimental **XY / XRDML** parsers.
+
+## Scattering Factors & Kinematical Diffraction
+
+Atomic X-ray form factors use the **Waasmaier &amp; Kirfel (1995)** 5-Gaussian parametrization across 210 neutral elements and ions:
+
+$$
+f_0(s) = \sum_{i=1}^{5} a_i \exp(-b_i s^2) + c, \qquad s = \frac{\sin\theta}{\lambda}
+$$
+
+- `lookup_form_factor(species) -> FormFactorCoeffs raise XrdError` and `coeffs.eval(s)`
+- Complex structure factor with isotropic $B_{\text{iso}}$, anisotropic $U_{ij}$ (`AnisoU`), and anomalous dispersion $(f', f'')$:
+  - `structure_factor(struct, h, k, l, anomalous?) -> (Double, Double)`
+- Reflection generation &amp; evaluation:
+  - `generate_reflection_indices(lat, sg, max_s) -> Array[ReflectionIndex]` (Laue-unique reflections with exact multiplicity and systematic absences removed)
+  - `generate_reflections(struct, config) -> Array[Reflection]`
+  - `evaluate_reflections(struct, indices, wavelength, tt_min, tt_max, monochromator_2theta?, preferred_orientation?, anomalous?, min_f_sq?)`
+  - `lorentz_polarization(two_theta_deg, monochromator_2theta?)`
+- `Radiation` enum: `CuKa1`, `CuKa2`, `CuKa` ($K\alpha_1 + K\alpha_2$ doublet), `MoKa1`, `MoKa`, `CoKa1`, `FeKa1`, `Custom(lambda)`, `Doublet(lambda1, lambda2, ratio)`.
+- `PreferredOrientation::new(h, k, l, r)` — March–Dollase preferred-orientation correction.
+
+## Peak Profiles, Backgrounds & Pattern Simulation
+
+`ProfileParams` supports both **pseudo-Voigt** (`ProfileParams::pseudo_voigt`) and **Thompson–Cox–Hastings (`ProfileParams::tch`)** profiles with Caglioti angular broadening:
+
+$$
+H_G^2(2\theta) = U \tan^2\theta + V \tan\theta + W
+$$
+
+- Low-level normalized profiles: `gaussian_profile(dx, fwhm)`, `lorentzian_profile(dx, fwhm)`, `pseudo_voigt_profile(dx, fwhm, eta)`, `tch_fwhm_eta(hg, hl)`
+- Backgrounds: `BackgroundParams::chebyshev(coeffs)`, `BackgroundParams::constant(c)`, and non-parametric SNIP estimation via `estimate_background_snip(two_theta, intensity, half_window?, decreasing?, count_transform?)` (powered by `Qjoy127/moonspectralprep`)
+- Simulation:
+  - `two_theta_grid(start, end, step) -> Array[Double]`
+  - `simulate_pattern(struct, grid, config, profile, background?, scale?, zero_shift?) -> PowderPattern`
+  - `simulate_multiphase(phases, grid, config, background?, zero_shift?) -> (Array[Double], Array[Array[Double]])`
+
+## Single-Phase & Multi-Phase Rietveld Refinement
+
+Rietveld refinement uses bounded weighted Levenberg–Marquardt optimization (`yyyt0807/curvefit`) while automatically respecting crystal-system lattice constraints, Wyckoff special-position constraints (`site_position_constraint`), and Wyckoff anisotropic ADP constraints (`site_adp_constraint`).
+
+### Single-Phase Rietveld (`refine_rietveld`)
+
+Toggle any subset of refinable parameters with `RefinementFlags::basic(...)`, including symmetry-constrained anisotropic displacement parameters (`refine_aniso_u=true`):
+
+```moonbit
+let flags = @xrd.RefinementFlags::basic(
+  refine_scale=true,
+  refine_zero_shift=true,
+  refine_background=true,
+  refine_lattice=true,
+  refine_profile_w=true,
+  refine_profile_eta=true,
+  refine_positions=true,
+  refine_b_iso=false,
+  refine_aniso_u=true,
+)
+let res = @xrd.refine_rietveld(
+  structure,
+  two_theta,
+  y_obs,
+  cfg,
+  init_profile,
+  init_bg,
+  initial_scale=0.1,
+  initial_zero_shift=0.0,
+  flags=flags,
+  options=@xrd.RietveldOptions::default(max_iterations=80),
+)
+// Standard agreement indices:
+// res.metrics.r_p, res.metrics.r_wp, res.metrics.r_exp, res.metrics.gof, res.metrics.chi_sq
+```
+
+### Multi-Phase Rietveld & Hill–Howard Quantification
+
+`refine_multiphase_rietveld` refines multiple `PhaseSpec` entries simultaneously and computes **Hill–Howard (1987)** quantitative weight and volume fractions:
+
+$$
+W_p = \frac{S_p (Z M V)_p}{\sum_j S_j (Z M V)_j}
+$$
+
+- `PhaseSpec::new(name, structure, profile, initial_scale?, refine_scale?, refine_lattice?, refine_profile_w?, refine_profile_eta?, refine_positions?, refine_b_iso?)`
+- `refine_multiphase_rietveld(phases, two_theta, y_obs, config, background, initial_zero_shift?, refine_zero_shift?, refine_background?, options?) -> MultiPhaseRietveldResult`
+- Standalone helpers: `hill_howard_quantification(structures, scales) -> (wt_pct, vol_pct)` and `scales_from_weight_fractions(structures, wt_pct, total_intensity_scale?)`
+
+Each `RefinedPhase` reports `scale`, `weight_percent`, `volume_percent`, refined `structure`, per-phase `bragg_intensity`, and `reflections`.
+
+## Le Bail Whole-Pattern Fitting
+
+When atomic coordinates are unknown or structureless intensity extraction is needed, `refine_lebail` alternates classic **Le Bail (1988)** iterative intensity partitioning with nonlinear least-squares optimization of lattice, zero shift, background, and profile parameters:
+
+```moonbit
+let lb = @xrd.refine_lebail(
+  init_lattice,
+  space_group,
+  two_theta,
+  y_obs,
+  cfg,
+  init_profile,
+  init_bg,
+  refine_lattice=true,
+  refine_zero_shift=true,
+  refine_background=true,
+  refine_profile_w=true,
+  outer_cycles=4,
+  lebail_iters=15,
+)
+// lb.reflections contains extracted_intensity and extracted_f_sq per (h, k, l)
+```
+
+## Microstructure: Scherrer & Williamson–Hall
+
+Extract coherent domain size $D$ and lattice microstrain $\varepsilon$ from peak widths with Gaussian, Lorentzian, or Voigt-approximate instrumental broadening subtraction (`BroadeningSubtraction::Gaussian`, `Lorentzian`, `VoigtApprox`):
+
+$$
+\beta_{\text{sample}} \cos\theta = \frac{K\lambda}{D} + 4\varepsilon \sin\theta
+$$
+
+- `correct_instrumental_fwhm(fwhm_obs, fwhm_inst, mode?) -> Double`
+- `scherrer_size_nm(two_theta_deg, fwhm_obs_deg, wavelength, fwhm_inst_deg?, k_shape?, subtraction?) -> Double`
+- `williamson_hall_analysis(peaks, wavelength, k_shape?, subtraction?) -> WilliamsonHallResult` (using `PeakWidthInput::new(two_theta_deg, fwhm_obs_deg, fwhm_inst_deg?, hkl_label?)`)
+- `microstructure_from_profile(profile, wavelength, u_inst?, w_inst?, ref_two_theta_deg?, k_shape?) -> ProfileMicrostructure` (direct extraction from refined TCH-pV parameters)
+
+## 2D Reciprocal Space Mapping (RSM) & Epitaxial Strain
+
+Analyze asymmetric epitaxial thin-film reflections (e.g., $\text{BaTiO}_3 / \text{SrTiO}_3$ $(103)$) in $(Q_x, Q_z)$ space:
+
+- Coordinate conversions: `omega_2theta_to_q(omega_deg, two_theta_deg, wavelength)` and `q_to_omega_2theta(qx, qz, wavelength)`
+- Grid &amp; rebinning: `rsm_q_grid(q_min, q_max, n)`, `rsm_from_scans(omega, two_theta, intensity, wavelength, qx_min, qx_max, nx, qz_min, qz_max, nz) -> RsmMap`
+- Synthetic epitaxial RSM: `EpitaxialPeakSpec::from_lattice(name, a, c, h, k, l, intensity, fwhm_qx?, fwhm_qz?, mosaic_tilt_deg?, eta?)` and `simulate_epitaxial_rsm(qx, qz, peaks, wavelength?, ctr_intensity?, background?)`
+- Centroid &amp; relaxation analysis:
+  - `analyze_rsm_peak(rsm, qx_min, qx_max, qz_min, qz_max, h, k, l) -> RsmPeakAnalysis`
+  - `epitaxial_relaxation(film_peak, sub_peak, a_bulk_film, c_bulk_film) -> EpitaxialStrainResult` — computes `a_film`, `c_film`, in-plane/out-of-plane strains `eps_xx` and `eps_zz`, `relaxation_pct`, `mismatch`, and exact `pseudomorphic_line` / `relaxed_line` overlays for plotting
+
+## X-ray Pair Distribution Function (PDF) $G(r)$
+
+`simulate_pdf` computes total-scattering reduced PDFs $G(r)$ directly from any `CrystalStructure` with thermal broadening, correlated-motion sharpening ($\delta_1, \delta_2$), instrument damping ($Q_{\text{damp}}$), and finite-$Q_{\max}$ sinc termination ripples:
+
+```moonbit
+let pdf = @xrd.simulate_pdf(
+  rutile,
+  config=@xrd.PdfConfig::default(
+    r_min=1.2,
+    r_max=10.0,
+    r_step=0.02,
+    q_max=26.0,
+    q_damp=0.035,
+  ),
+)
+// pdf.r, pdf.g_of_r, pdf.rdf_of_r, pdf.rho0
+```
+
+## Experimental Data Parsers
+
+- `parse_xrd_xy(text) -> ObservedPattern` — Parses 2-column `(2theta, I)` or 3-column `(2theta, I, sigma)` delimited XY, XYE, CSV, or TSV files, skipping comment/header lines automatically.
+- `parse_xrdml(xml_text) -> ObservedPattern` — Parses Malvern PANalytical `.xrdml` XML files including scan start/end positions, radiation wavelength, and intensity arrays.
+
+<Aside type="tip">
+  Visualize single-phase Rietveld, multi-phase Rietveld, 2D RSM heatmaps, PDF $G(r)$, and Williamson–Hall plots directly via `ks250206/moonMatlib/plot`.
+</Aside>
