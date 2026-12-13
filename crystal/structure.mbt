@@ -260,8 +260,9 @@ fn is_orthorhombic_like(lat : Lattice) -> Bool {
 
 ///|
 /// Finds all periodic neighbor sites within `radius` (Angstrom) of expanded site `site_index`,
-/// sorted by ascending distance. Uses `Quietcatalpa/kdtree` periodic acceleration for orthogonal
-/// cells when `radius < min(a, b, c) / 2`, and exact reciprocal-bounded periodic image search in general.
+/// sorted by ascending distance. Uses `Quietcatalpa/kdtree` periodic acceleration in lattice-aligned
+/// coordinates for orthogonal cells when `radius < min(a, b, c) / 2`, and exact reciprocal-bounded
+/// periodic image search in general.
 pub fn CrystalStructure::neighbors(
   self : CrystalStructure,
   site_index : Int32,
@@ -291,12 +292,17 @@ pub fn CrystalStructure::neighbors(
   } else {
     lat.c
   }
-  // Fast periodic k-d tree path for orthogonal lattices within single-image half-box radius
-  if is_orthorhombic_like(lat) && radius < 0.5 * min_edge {
+  // Fast periodic k-d tree path for orthogonal lattices within single-image half-box radius.
+  // Coordinates are projected onto the orthonormal lattice axes `(wrap(u)*a, wrap(v)*b, wrap(w)*c)`
+  // so rotated/reflected orthogonal bases (e.g. from Lattice::from_vectors or POSCAR) remain exact.
+  if is_orthorhombic_like(lat) && radius + 1.0e-7 < 0.5 * min_edge {
     let rows : Array[Array[Double]] = []
     for s in sites {
-      let c = lat.frac_to_cart(s.frac)
-      rows.push([c.x, c.y, c.z])
+      rows.push([
+        wrap_unit_scalar(s.frac.x) * lat.a,
+        wrap_unit_scalar(s.frac.y) * lat.b,
+        wrap_unit_scalar(s.frac.z) * lat.c,
+      ])
     }
     let pts = @kdtree.Points::from_rows(rows) catch {
       _ => raise InvalidStructure("failed to build periodic k-d tree points")
@@ -305,8 +311,14 @@ pub fn CrystalStructure::neighbors(
     let tree = @kdtree.KdTree::new(pts, boxsize=box) catch {
       _ => raise InvalidStructure("failed to build periodic k-d tree")
     }
-    let oc = lat.frac_to_cart(origin_frac)
-    let idxs = tree.within_radius([oc.x, oc.y, oc.z], radius) catch {
+    let idxs = tree.within_radius(
+      [
+        wrap_unit_scalar(origin_frac.x) * lat.a,
+        wrap_unit_scalar(origin_frac.y) * lat.b,
+        wrap_unit_scalar(origin_frac.z) * lat.c,
+      ],
+      radius + 1.0e-7,
+    ) catch {
       _ => raise InvalidStructure("periodic k-d tree radius query failed")
     }
     for idx32 in idxs {

@@ -1066,3 +1066,54 @@ test "crystal chemistry: coordination polyhedra, distortion metrics, and Bond Va
   let bvs_na = nacl.bond_valence_sum(0, cutoff=3.2)
   assert_true(approx(bvs_na.bvs, 1.0, 0.15))
 }
+
+///|
+test "rotated orthogonal cell periodic neighbors and skewed unreduced minimum_image" {
+  // 1. Rotated orthogonal cell from Lattice::from_vectors (not aligned with Cartesian axes)
+  let rot_lat = @crystal.Lattice::from_vectors(
+    @crystal.Vec3::new(6.0, 8.0, 0.0),
+    @crystal.Vec3::new(-8.0, 6.0, 0.0),
+    @crystal.Vec3::new(0.0, 0.0, 10.0),
+  )
+  let rot_s = @crystal.CrystalStructure::new(
+    "RotatedOrtho",
+    rot_lat,
+    @crystal.SpaceGroup::from_hall_number(1),
+    [
+      @crystal.Site::single("O1", "O", @crystal.Vec3::new(0.05, 0.0, 0.0)),
+      @crystal.Site::single("O2", "O", @crystal.Vec3::new(0.95, 0.0, 0.0)),
+    ],
+  )
+  let nbrs = rot_s.neighbors(0, 1.1)
+  assert_eq(nbrs.length(), 1)
+  assert_eq(nbrs[0].site_index, 1)
+  assert_true(approx(nbrs[0].distance, 1.0, 1.0e-9))
+
+  // 2. Strongly skewed unreduced triclinic cell requiring image shift outside [-1, 1]
+  let skew_lat = @crystal.Lattice::from_vectors(
+    @crystal.Vec3::new(1.0, 0.0, 0.0),
+    @crystal.Vec3::new(10.0, 0.1, 0.0),
+    @crystal.Vec3::new(0.0, 0.0, 1.0),
+  )
+  let (df, dist) = skew_lat.minimum_image(
+    @crystal.Vec3::zero(),
+    @crystal.Vec3::new(0.0, 0.49, 0.0),
+  )
+  // Exact nearest image is shift (-5, 0, 0) -> cart (-0.1, 0.049, 0.0), dist = sqrt(0.012401)
+  let expected_dist = (0.1 * 0.1 + 0.049 * 0.049).sqrt()
+  assert_true(approx(df.x, -5.0, 1.0e-9))
+  assert_true(approx(df.y, 0.49, 1.0e-9))
+  assert_true(approx(dist, expected_dist, 1.0e-9))
+
+  // 3. Adversarial reversed skew cell where first basis vector is long and nearly parallel to second
+  let rev_skew = @crystal.Lattice::from_vectors(
+    @crystal.Vec3::new(100.0, 0.0, 0.0),
+    @crystal.Vec3::new(100.0, 0.01, 0.0),
+    @crystal.Vec3::new(0.0, 0.0, 1.0),
+  )
+  let d_rev = rev_skew.periodic_distance(
+    @crystal.Vec3::zero(),
+    @crystal.Vec3::new(0.49, -0.49, 0.0),
+  )
+  assert_true(approx(d_rev, 0.0049, 1.0e-9))
+}

@@ -357,38 +357,211 @@ pub fn Lattice::frac_norm_sq(self : Lattice, df : Vec3) -> Double {
 }
 
 ///|
+/// Unimodular pairwise Lagrange/Gauss basis reduction on a 3x3 metric tensor `G`.
+/// Returns `(u, u_inv, g_red)` where `M_red = u * M`, `u * u_inv = I`, and
+/// `g_red = u * G * u^T`.
+fn reduce_metric_basis(
+  g_in : FixedArray[Double],
+) -> (FixedArray[Int32], FixedArray[Int32], FixedArray[Double]) {
+  let u : FixedArray[Int32] = [1, 0, 0, 0, 1, 0, 0, 0, 1]
+  let u_inv : FixedArray[Int32] = [1, 0, 0, 0, 1, 0, 0, 0, 1]
+  let g : FixedArray[Double] = [
+    g_in[0],
+    g_in[1],
+    g_in[2],
+    g_in[3],
+    g_in[4],
+    g_in[5],
+    g_in[6],
+    g_in[7],
+    g_in[8],
+  ]
+  let swap_rows = fn(i : Int32, j : Int32) -> Unit {
+    for k = 0; k < 3; k = k + 1 {
+      let tu = u[i * 3 + k]
+      u[i * 3 + k] = u[j * 3 + k]
+      u[j * 3 + k] = tu
+      // Swapping rows i,j of U corresponds to swapping columns i,j of U^{-1}
+      let ti = u_inv[k * 3 + i]
+      u_inv[k * 3 + i] = u_inv[k * 3 + j]
+      u_inv[k * 3 + j] = ti
+      let tg = g[i * 3 + k]
+      g[i * 3 + k] = g[j * 3 + k]
+      g[j * 3 + k] = tg
+    }
+    for k = 0; k < 3; k = k + 1 {
+      let tg = g[k * 3 + i]
+      g[k * 3 + i] = g[k * 3 + j]
+      g[k * 3 + j] = tg
+    }
+  }
+  // Row_j <- Row_j - q * Row_i on U  ==>  Col_i <- Col_i + q * Col_j on U^{-1}
+  // and G <- E * G * E^T.
+  let reduce_pair = fn(i : Int32, j : Int32) -> Bool {
+    let gii = g[i * 3 + i]
+    if gii <= 1.0e-30 {
+      return false
+    }
+    let q = (g[j * 3 + i] / gii).round().to_int()
+    if q == 0 {
+      return false
+    }
+    let qd = q.to_double()
+    for k = 0; k < 3; k = k + 1 {
+      u[j * 3 + k] = u[j * 3 + k] - q * u[i * 3 + k]
+      u_inv[k * 3 + i] = u_inv[k * 3 + i] + q * u_inv[k * 3 + j]
+    }
+    // Update row j: G[j, k] -= q * G[i, k]
+    for k = 0; k < 3; k = k + 1 {
+      g[j * 3 + k] = g[j * 3 + k] - qd * g[i * 3 + k]
+    }
+    // Update col j: G[k, j] -= q * G[k, i]
+    for k = 0; k < 3; k = k + 1 {
+      g[k * 3 + j] = g[k * 3 + j] - qd * g[k * 3 + i]
+    }
+    true
+  }
+  for _iter = 0; _iter < 64; _iter = _iter + 1 {
+    if g[0] > g[4] {
+      swap_rows(0, 1)
+    }
+    if g[4] > g[8] {
+      swap_rows(1, 2)
+    }
+    if g[0] > g[4] {
+      swap_rows(0, 1)
+    }
+    let mut changed = false
+    if reduce_pair(0, 1) {
+      changed = true
+    }
+    if reduce_pair(0, 2) {
+      changed = true
+    }
+    if reduce_pair(1, 2) {
+      changed = true
+    }
+    if !changed {
+      break
+    }
+  }
+  (u, u_inv, g)
+}
+
+///|
 /// Returns the minimum-image periodic displacement `(df_min, distance)` from `f1` to `f2`,
-/// exact even for general triclinic cells by searching integer lattice translations.
+/// exact for arbitrary (including unreduced / strongly skewed) triclinic cells via unimodular
+/// metric reduction followed by exact 3D Cholesky sphere decoding.
 pub fn Lattice::minimum_image(
   self : Lattice,
   f1 : Vec3,
   f2 : Vec3,
 ) -> (Vec3, Double) {
-  let base = Vec3::new(
-    wrap_half_scalar(f2.x - f1.x),
-    wrap_half_scalar(f2.y - f1.y),
-    wrap_half_scalar(f2.z - f1.z),
-  )
-  let mut best_df = base
-  let mut best_d2 = self.frac_norm_sq(base)
-  for ix = -1; ix <= 1; ix = ix + 1 {
-    let dx = base.x + ix.to_double()
-    for iy = -1; iy <= 1; iy = iy + 1 {
-      let dy = base.y + iy.to_double()
-      for iz = -1; iz <= 1; iz = iz + 1 {
-        if ix == 0 && iy == 0 && iz == 0 {
-          continue
-        }
-        let cand = Vec3::new(dx, dy, base.z + iz.to_double())
-        let d2 = self.frac_norm_sq(cand)
-        if d2 < best_d2 {
-          best_d2 = d2
-          best_df = cand
-        }
+  let raw = Vec3::new(f2.x - f1.x, f2.y - f1.y, f2.z - f1.z)
+  let (u, u_inv, g) = reduce_metric_basis(self.metric)
+  // Transform fractional displacement into reduced basis: f' = (U^{-1})^T * raw
+  let fp0 = u_inv[0].to_double() * raw.x +
+    u_inv[3].to_double() * raw.y +
+    u_inv[6].to_double() * raw.z
+  let fp1 = u_inv[1].to_double() * raw.x +
+    u_inv[4].to_double() * raw.y +
+    u_inv[7].to_double() * raw.z
+  let fp2 = u_inv[2].to_double() * raw.x +
+    u_inv[5].to_double() * raw.y +
+    u_inv[8].to_double() * raw.z
+  let w0 = -fp0.round().to_int()
+  let w1 = -fp1.round().to_int()
+  let w2 = -fp2.round().to_int()
+  let b0 = fp0 + w0.to_double()
+  let b1 = fp1 + w1.to_double()
+  let b2 = fp2 + w2.to_double()
+
+  // Upper-triangular Cholesky factor R of reduced metric G = R^T R
+  let r00 = (if g[0] > 1.0e-30 { g[0] } else { 1.0e-30 }).sqrt()
+  let r01 = g[1] / r00
+  let r02 = g[2] / r00
+  let s11 = g[4] - r01 * r01
+  let r11 = (if s11 > 1.0e-30 { s11 } else { 1.0e-30 }).sqrt()
+  let r12 = (g[5] - r01 * r02) / r11
+  let s22 = g[8] - r02 * r02 - r12 * r12
+  let r22 = (if s22 > 1.0e-30 { s22 } else { 1.0e-30 }).sqrt()
+
+  let eval_red_sq = fn(v0 : Double, v1 : Double, v2 : Double) -> Double {
+    let t0 = r00 * v0 + r01 * v1 + r02 * v2
+    let t1 = r11 * v1 + r12 * v2
+    let t2 = r22 * v2
+    t0 * t0 + t1 * t1 + t2 * t2
+  }
+
+  // Tight initial upper bound via Babai nearest-plane rounding on R
+  let init_n2 = -b2.round().to_int()
+  let init_v2 = b2 + init_n2.to_double()
+  let init_n1 = -(b1 + r12 * init_v2 / r11).round().to_int()
+  let init_v1 = b1 + init_n1.to_double()
+  let init_n0 = -(b0 + (r01 * init_v1 + r02 * init_v2) / r00).round().to_int()
+  let init_v0 = b0 + init_n0.to_double()
+
+  let mut best_n0 = init_n0
+  let mut best_n1 = init_n1
+  let mut best_n2 = init_n2
+  let mut best_d2 = eval_red_sq(init_v0, init_v1, init_v2)
+
+  let base_d2 = eval_red_sq(b0, b1, b2)
+  if base_d2 < best_d2 {
+    best_d2 = base_d2
+    best_n0 = 0
+    best_n1 = 0
+    best_n2 = 0
+  }
+
+  // Exact 3D Cholesky sphere decoding over all integer translations (n0, n1, n2)
+  let r_outer = best_d2.sqrt() + 1.0e-12
+  let n2_min = (-b2 - r_outer / r22).ceil().to_int()
+  let n2_max = (-b2 + r_outer / r22).floor().to_int()
+  for n2 = n2_min; n2 <= n2_max; n2 = n2 + 1 {
+    let v2 = b2 + n2.to_double()
+    let t2 = r22 * v2
+    let rem1 = best_d2 - t2 * t2
+    if rem1 < -1.0e-12 {
+      continue
+    }
+    let rad1 = (if rem1 > 0.0 { rem1 } else { 0.0 }).sqrt() + 1.0e-12
+    let center1 = -b1 - r12 * v2 / r11
+    let n1_min = (center1 - rad1 / r11).ceil().to_int()
+    let n1_max = (center1 + rad1 / r11).floor().to_int()
+    for n1 = n1_min; n1 <= n1_max; n1 = n1 + 1 {
+      let v1 = b1 + n1.to_double()
+      let t1 = r11 * v1 + r12 * v2
+      let rem0 = rem1 - t1 * t1
+      if rem0 < -1.0e-12 {
+        continue
+      }
+      let center0 = -b0 - (r01 * v1 + r02 * v2) / r00
+      let n0 = center0.round().to_int()
+      let v0 = b0 + n0.to_double()
+      let d2 = eval_red_sq(v0, v1, v2)
+      if d2 < best_d2 {
+        best_d2 = d2
+        best_n0 = n0
+        best_n1 = n1
+        best_n2 = n2
       }
     }
   }
-  (best_df, best_d2.sqrt())
+
+  // Map exact integer translation back to original basis: n_orig = U^T * (w + n_best)
+  let s0 = w0 + best_n0
+  let s1 = w1 + best_n1
+  let s2 = w2 + best_n2
+  let orig_nx = u[0] * s0 + u[3] * s1 + u[6] * s2
+  let orig_ny = u[1] * s0 + u[4] * s1 + u[7] * s2
+  let orig_nz = u[2] * s0 + u[5] * s1 + u[8] * s2
+  let best_df = Vec3::new(
+    raw.x + orig_nx.to_double(),
+    raw.y + orig_ny.to_double(),
+    raw.z + orig_nz.to_double(),
+  )
+  (best_df, self.frac_norm_sq(best_df).sqrt())
 }
 
 ///|
