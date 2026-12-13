@@ -1,0 +1,108 @@
+---
+title: tem — Electron Diffraction (SAED) & Stereographic Projection
+description: Complete API reference for ks250206/moonMatlib/tem covering relativistic electron wavelength, Mott-Bethe atomic scattering factors, zone-axis SAED simulation with Ewald excitation errors and thin-foil relrods, 7-crystal-system stereographic projections, and Wulff net curves.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**Package:** `ks250206/moonMatlib/tem`
+
+### Target & OS Support
+
+| Target | Status | Notes |
+| --- | --- | --- |
+| `wasm-gc` | ✅ Supported | Browser / Node / Wasmtime |
+| `wasm` (linear) | ✅ Supported | Pure MoonBit |
+| `js` | ✅ Supported | Browser / Node.js / Deno / Bun |
+| `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — pure MoonBit, zero external C FFI |
+
+The `tem` package simulates kinematical **Selected-Area Electron Diffraction (SAED)** patterns and **stereographic projections** across all seven crystal systems, coupling exact space-group symmetry from `crystal` with relativistic electron optics and Mott–Bethe electron scattering factors derived from `xrd`.
+
+## Relativistic Electron Optics & Mott–Bethe Scattering
+
+At accelerating voltage $V$ (in kV, e.g., $80\text{–}300\;\text{kV}$), the relativistic de Broglie wavelength is:
+
+$$
+\lambda_e(V) = \frac{h}{\sqrt{2 m_e e V \left(1 + \frac{e V}{2 m_e c^2}\right)}}
+$$
+
+and the Mott–Bethe formula converts Waasmaier–Kirfel X-ray scattering factors $f_X(s)$ into elastic electron scattering factors $f_e(s)$:
+
+$$
+f_e(s) = \frac{m_e e^2}{8 \pi^2 \varepsilon_0 h^2} \cdot \frac{Z - f_X(s)}{s^2}, \qquad s = \frac{\sin\theta}{\lambda}
+$$
+
+- `electron_wavelength_angstrom(voltage_kv) -> Double raise TemError` (e.g., $\approx 0.02508\;\text{\AA}$ at $200\;\text{kV}$)
+- `electron_form_factor(element, s) -> Double raise TemError`
+- `reciprocal_vector_cart(lattice, h, k, l) -> @crystal.Vec3`
+
+## Zone-Axis SAED Simulation (`simulate_saed`)
+
+`simulate_saed(structure, zone_axis, config?) -> SaedPattern` simulates a transmission electron diffraction pattern along any direct-lattice zone axis $[u\,v\,w]$:
+
+1. Projects reciprocal lattice vectors $\mathbf{g}_{hkl}$ onto an orthonormal detector frame (`detector_x`, `detector_y`, `beam_dir`), optionally aligning `detector_x` with a chosen reference reflection `x_ref_hkl`.
+2. Applies exact space-group systematic absences and evaluates complex electron structure factors $F_e(hkl)$ with Mott–Bethe scattering factors and Debye–Waller damping.
+3. Computes the exact Ewald-sphere excitation error $s_g$ (including ZOLZ $N = hu + kv + lw = 0$ and higher-order Laue zones up to `max_laue_zone`) and weights kinematical spot intensity by the thin-foil shape-transform relrod:
+
+$$
+I(\mathbf{g}) \propto |F_e(\mathbf{g})|^2 \, \operatorname{sinc}^2(\pi t s_g)
+$$
+
+where $t$ is `foil_thickness_angstrom`.
+
+```moonbit
+let si = @crystal.CrystalStructure::new(
+  "Si",
+  @crystal.Lattice::cubic(5.431),
+  @crystal.SpaceGroup::from_number(227),
+  [
+    @crystal.Site::single("Si1", "Si", @crystal.Vec3::new(0.125, 0.125, 0.125), b_iso=0.45),
+  ],
+)
+
+let saed = @tem.simulate_saed(
+  si,
+  (1, 1, 0),
+  config=@tem.SaedConfig::default(
+    voltage_kv=200.0,
+    g_max=0.95,
+    max_excitation_error=0.02,
+    foil_thickness_angstrom=80.0,
+    max_laue_zone=0,
+    x_ref_hkl=Some((0, 0, 2)),
+    min_rel_intensity=1.0e-3,
+  ),
+)
+// Each spot in saed.spots provides:
+// h, k, l, laue_zone, gx, gy, g_norm, d_spacing, excitation_error, f_sq, rel_intensity
+```
+
+<Aside type="note">
+  In `SaedPattern`, `gx`, `gy`, and `g_norm` are expressed in crystallographic reciprocal units $g = 1/d_{hkl}$ ($\text{\AA}^{-1}$).
+</Aside>
+
+## Stereographic Projection, Angles & Wulff Net
+
+Project arbitrary plane normals $(hkl)$ (`PoleKind::PlaneNormal`) or lattice directions $[uvw]$ (`PoleKind::Direction`) onto the unit stereographic disk for any triclinic through cubic `Lattice`:
+
+- `stereographic_projection(lattice, center_indices, center_kind?, pole_kind?, max_index?, north_ref?) -> Stereogram`
+  - Returns `center_label`, `center_kind`, and `poles : Array[StereogramPole]` (each with `h`, `k`, `l`, `kind`, `label`, projected `(x, y)` inside the unit disk, and `polar_angle_deg`).
+- Exact crystallographic angles (valid for non-orthogonal triclinic, monoclinic, hexagonal, and rhombohedral cells):
+  - `interplanar_angle_deg(lattice, h1, k1, l1, h2, k2, l2) -> Double`
+  - `interdirectional_angle_deg(lattice, u1, v1, w1, u2, v2, w2) -> Double`
+- `wulff_net_curves(step_deg?, samples?) -> Array[Array[(Double, Double)]]` — Generates meridians and parallels inside the unit circle for rendering a Wulff stereographic net.
+
+```moonbit
+let anatase_lat = @crystal.Lattice::tetragonal(3.7845, 9.5143)
+let stereo = @tem.stereographic_projection(
+  anatase_lat,
+  (0, 0, 1),
+  center_kind=@tem.PlaneNormal,
+  pole_kind=@tem.PlaneNormal,
+  max_index=2,
+)
+let angle_001_101 = @tem.interplanar_angle_deg(anatase_lat, 0, 0, 1, 1, 0, 1)
+let net = @tem.wulff_net_curves(step_deg=15.0, samples=72)
+```
+
+Render both `SaedPattern` and `Stereogram` to publication SVG/PDF/PNG via `@plot.render_saed_svg` and `@plot.render_stereogram_svg`.

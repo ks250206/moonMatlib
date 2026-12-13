@@ -1,0 +1,112 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "ks250206/moonMatlib/raman"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn despike_whitaker_hayes(RamanSpectrum, z_threshold? : Double, half_window? : Int32) -> RamanSpectrum raise RamanError
+
+pub fn estimate_baseline_asls(RamanSpectrum, lam? : Double, p? : Double, max_iterations? : Int32, tolerance? : Double) -> Array[Double] raise RamanError
+
+pub fn estimate_baseline_snip(RamanSpectrum, half_window? : Int32, decreasing? : Bool, count_transform? : Bool) -> Array[Double] raise RamanError
+
+pub fn eval_raman_peak(RamanPeakSpec, Double) -> Double
+
+pub fn fit_raman(RamanSpectrum, Array[RamanPeakSpec], subtract_baseline? : Bool) -> RamanFitResult raise RamanError
+
+pub fn graphene_defect_analysis(Double, Double, laser_nm? : Double) -> GrapheneDefectMetrics raise RamanError
+
+pub fn shift_grid(Double, Double, Double) -> Array[Double] raise RamanError
+
+pub fn silicon_biaxial_stress_mpa(Double, ref_shift_cm1? : Double) -> Double
+
+pub fn simulate_raman(Array[Double], Array[RamanPeakSpec], laser_nm? : Double) -> RamanSpectrum raise RamanError
+
+pub fn smooth_savgol(RamanSpectrum, window_length? : Int32, poly_order? : Int32) -> RamanSpectrum raise RamanError
+
+pub fn stokes_antistokes_temperature_k(Double, Double, Double, laser_nm? : Double) -> Double raise RamanError
+
+pub fn subtract_baseline_asls(RamanSpectrum, lam? : Double, p? : Double) -> RamanSpectrum raise RamanError
+
+pub fn subtract_baseline_snip(RamanSpectrum, half_window? : Int32) -> RamanSpectrum raise RamanError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror RamanError {
+  InvalidSpectrum(String)
+  InvalidRange(String)
+  FitFailed(String)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct GrapheneDefectMetrics {
+  id_ig_ratio : Double
+  crystallite_size_la_nm : Double
+  l_d_nm : Double
+  defect_density_cm2 : Double
+}
+
+#derive(@debug.Debug)
+pub(all) struct RamanFitResult {
+  converged : Bool
+  peaks : Array[RamanPeakSpec]
+  peak_esds : Array[RamanPeakEsd]
+  peak_areas : Array[Double]
+  y_calc : Array[Double]
+  components : Array[Array[Double]]
+  residuals : Array[Double]
+  r_squared : Double
+  reduced_chi_sq : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RamanPeakEsd {
+  center : Double
+  amplitude : Double
+  fwhm : Double
+  eta : Double
+  inv_q : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RamanPeakShape {
+  Lorentzian
+  Gaussian
+  PseudoVoigt
+  BwfFano
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RamanPeakSpec {
+  name : String
+  shape : RamanPeakShape
+  center : Double
+  amplitude : Double
+  fwhm : Double
+  eta : Double
+  inv_q : Double
+  refine_shape : Bool
+}
+pub fn RamanPeakSpec::analytic_area(Self) -> Double
+pub fn RamanPeakSpec::bwf_fano(String, Double, Double, Double, inv_q? : Double, refine_inv_q? : Bool) -> Self
+pub fn RamanPeakSpec::gaussian(String, Double, Double, Double) -> Self
+pub fn RamanPeakSpec::lorentzian(String, Double, Double, Double) -> Self
+pub fn RamanPeakSpec::pseudo_voigt(String, Double, Double, Double, eta? : Double, refine_eta? : Bool) -> Self
+
+#derive(@debug.Debug)
+pub(all) struct RamanSpectrum {
+  shift_cm1 : Array[Double]
+  intensity : Array[Double]
+  laser_nm : Double
+}
+pub fn RamanSpectrum::crop(Self, Double, Double) -> Self raise RamanError
+pub fn RamanSpectrum::from_wavelength_nm(Array[Double], Array[Double], Double) -> Self raise RamanError
+pub fn RamanSpectrum::length(Self) -> Int32
+pub fn RamanSpectrum::new(Array[Double], Array[Double], laser_nm? : Double) -> Self raise RamanError
+
+// Type aliases
+
+// Traits

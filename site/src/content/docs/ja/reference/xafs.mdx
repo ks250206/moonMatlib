@@ -1,0 +1,97 @@
+---
+title: xafs — Athena / Artemis 風 XAFS 解析
+description: ks250206/moonMatlib/xafs パッケージの完全リファレンス。Athena 風 XAFS 正規化・E0 検出・XANES 線形結合フィッティング（LCF）、AUTOBK 風 EXAFS 抽出・窓付きフーリエ変換、Artemis 風 k 空間・R 空間マルチシェルフィッティング。
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+`ks250206/moonMatlib/xafs` は、放射光 X 線吸収微細構造（XAFS: XANES / EXAFS）解析におけるデファクト標準ワークフロー（Demeter スイートの **Athena** および **Artemis** 相当）を Pure MoonBit で実装したパッケージです。
+
+## 対応ターゲット・対応 OS
+
+| ターゲット | 対応 | 動作環境・備考 |
+| :--- | :---: | :--- |
+| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
+| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム |
+| **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
+| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
+
+## 1. XAFS スペクトル構築・吸収端 $E_0$ 検出・正規化（Athena 風）
+
+透過法・蛍光法の生データから吸収係数 $\mu(E)$ を構築します。
+
+- `XafsSpectrum::new(energy, mu)` — 吸収係数 $\mu(E)$ から直接構築
+- `XafsSpectrum::from_transmission(energy, i0, it)` — 透過法 $\mu(E) = \ln(I_0 / I_t)$
+- `XafsSpectrum::from_fluorescence(energy, i0, ifl)` — 蛍光法 $\mu(E) = I_f / I_0$
+
+### 吸収端 $E_0$ 自動検出と前処理正規化
+
+- `find_e0(spec)` — 一次微分 $d\mu/dE$ の最大値から吸収端エネルギー $E_0$ [$\text{eV}$] を自動決定。
+- `normalize_xafs(spec, e0?, pre_range?, norm_range?, norm_order?)` — 吸収端前の線形回帰（`pre_edge`）と吸収端後の多項式回帰（`post_edge`）からエッジジャンプ $\Delta\mu_0(E_0)$（`edge_step`）を求め、正規化スペクトル `norm` および平坦化スペクトル `flat` を含む `NormalizedXafs` を返します。
+
+## 2. XANES 線形結合フィッティング（LCF）
+
+未知試料の正規化 XANES スペクトルを複数の標準物質（価数・局所環境リファレンス `XanesStandard`）の線形結合でフィッティングし、各化学種の存在比を定量します。
+
+$$
+\mu_{\text{calc}}(E) = \sum_{m=1}^{M} w_m\, \mu_m(E - \Delta E), \qquad w_m \ge 0, \quad \sum_m w_m = 1
+$$
+
+- `fit_xanes_lcf(energy, y_obs, standards, e_min?, e_max?, constrain_sum_one?, fit_energy_shift?)` → `XanesLcfResult`（各標準の重み `weights`、標準不確かさ `weight_esds`、エネルギーシフト `energy_shift_ev`、$R$ 因子 `r_factor`、$\chi^2_\nu$ を返却）。
+
+## 3. AUTOBK 風 EXAFS 抽出と窓付きフーリエ変換
+
+光電子波数 $k$ への変換には定数 `E_TO_K2_CONST = 0.2624682917`（$2m_e/\hbar^2$ $[\text{\AA}^{-2}\text{eV}^{-1}]$）を用います。
+
+$$
+k = \sqrt{\frac{2 m_e}{\hbar^2}(E - E_0)}, \qquad \chi(k) = \frac{\mu(E) - \mu_0(E)}{\Delta\mu_0(E_0)}
+$$
+
+- **AUTOBK 風スプライン背景抽出（`extract_exafs`）**: カットオフ距離 `rbkg` $[\text{\AA}]$ 以下の低周波成分のみを除去する 3 次スプライン $\mu_0(E)$ を最適化し、`ExafsData`（`k`, `chi`, `weighted_chi(k_weight)`）を抽出します。
+- **窓付きフーリエ変換（`forward_ft_exafs`）**: `FtWindow`（`Hanning`, `Sine`, `KaiserBessel`, `Tukey`）と $k^n$ 重み付け（通常 $n = 2$ または $3$）を適用して $k \to R$ 変換を実行し、実部 `chir_re`・虚部 `chir_im`・動径構造関数振幅 $|\chi(R)|$（`chir_mag`）を含む `ExafsFtResult` を返します。
+
+## 4. Artemis 風 $k$ 空間・$R$ 空間マルチシェル EXAFS フィッティング
+
+標準的な EXAFS 方程式（3 次キュムラント $C_3$ による非調和補正対応）を用いて複数配位殻（`ExafsShell`）の配位数 $N_j$・原子間距離 $R_j$・デバイ・ワラー因子 $\sigma_j^2$・エネルギー原点シフト $\Delta E_0$ を同時精密化します。
+
+$$
+\chi(k) = \sum_j \frac{N_j S_0^2\, F_j(k)}{k R_j^2} \exp\!\left(-2 k^2 \sigma_j^2 - \frac{2 R_j}{\lambda(k)}\right) \sin\!\left(2 k R_j + \phi_j(k) - \frac{4}{3} C_{3,j} k^3\right)
+$$
+
+内蔵の後方散乱振幅・位相近似に加えて、`feff_table` に FEFF 計算から得た $(k, F(k), \phi(k), \lambda(k))$ テーブルを直接与えることも可能です。
+
+- `simulate_exafs_k(k_grid, shells)` — マルチシェル $\chi(k)$ の順計算
+- `fit_exafs_kspace(k, chi_obs, shells, k_min?, k_max?, k_weight?, flags?, share_delta_e0?)` — $k$ 空間非線形最小二乗フィッティング
+- `fit_exafs_rspace(k, chi_obs, shells, k_min?, k_max?, r_min?, r_max?, k_weight?, window?, flags?, share_delta_e0?)` — 窓付きフーリエ変換後の複素 $R$ 空間（実部＋虚部）フィッティング
+
+```moonbit
+// Fe K 端 EXAFS の 2 シェル（Fe-O + Fe-Fe）精密化
+let k_grid = Array::makei(241, fn(i) { i.to_double() * 0.05 })
+let init_shells = [
+  @xafs.ExafsShell::new("Fe-O", "O", 5.4, 2.03, sigma2=0.007, s02=0.85),
+  @xafs.ExafsShell::new("Fe-Fe", "Fe", 3.5, 2.90, sigma2=0.009, s02=0.85),
+]
+let fit = @xafs.fit_exafs_rspace(
+  k_grid,
+  chi_obs,
+  init_shells,
+  k_min=2.5,
+  k_max=11.5,
+  r_min=1.0,
+  r_max=3.4,
+  k_weight=2.0,
+  window=@xafs.Hanning,
+  flags=@xafs.ExafsFitFlags::default(
+    refine_coord_number=true,
+    refine_distance_r=true,
+    refine_sigma2=true,
+    refine_delta_e0=true,
+  ),
+  share_delta_e0=true,
+)
+println("R-factor = \{fit.r_factor}, Fe-O R = \{fit.shells[0].distance_r} Å")
+```
+
+<Aside type="note" title="位相シフトによる R 空間ピーク位置">
+  動径構造関数 $|\chi(R)|$ のピーク位置は、後方散乱位相シフト $\phi_j(k)$ の寄与により真の原子間距離 $R_j$ よりも約 $0.3\text{–}0.5\ \text{\AA}$ 短距離側に現れます。`fit_exafs_rspace` は位相関数込みでフィッティングするため、`fit.shells[j].distance_r` には位相補正済みの真の原子間距離が得られます。
+</Aside>

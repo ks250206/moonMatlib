@@ -1,0 +1,136 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "ks250206/moonMatlib/eis"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn compute_drt(EisSpectrum, lambda_reg? : Double, num_tau? : Int32) -> DrtResult raise EisError
+
+pub fn eval_impedance(CircuitElement, Double) -> Complex raise EisError
+
+pub fn fit_dual_rc(EisSpectrum, DualRcParams, refine_warburg? : Bool, modulus_weight? : Bool) -> EisFitResult[DualRcParams] raise EisError
+
+pub fn fit_randles(EisSpectrum, RandlesParams, refine_warburg? : Bool, modulus_weight? : Bool) -> EisFitResult[RandlesParams] raise EisError
+
+pub fn kramers_kronig_check(EisSpectrum, num_rc? : Int32, validity_threshold_pct? : Double) -> KramersKronigResult raise EisError
+
+pub fn log_freq_grid(Double, Double, Int32) -> Array[Double] raise EisError
+
+pub fn simulate_circuit(CircuitElement, Array[Double]) -> EisSpectrum raise EisError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror EisError {
+  InvalidSpectrum(String)
+  InvalidCircuit(String)
+  FitFailed(String)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum CircuitElement {
+  Resistor(Double)
+  Capacitor(Double)
+  Inductor(Double)
+  Cpe(Double, Double)
+  WarburgSemiInf(Double)
+  WarburgFiniteShort(Double, Double)
+  WarburgFiniteOpen(Double, Double)
+  Series(Array[CircuitElement])
+  Parallel(Array[CircuitElement])
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Complex {
+  re : Double
+  im : Double
+}
+pub fn Complex::abs(Self) -> Double
+pub fn Complex::add(Self, Self) -> Self
+pub fn Complex::conj(Self) -> Self
+pub fn Complex::div(Self, Self) -> Self
+pub fn Complex::from_imag(Double) -> Self
+pub fn Complex::from_real(Double) -> Self
+pub fn Complex::inv(Self) -> Self
+pub fn Complex::mul(Self, Self) -> Self
+pub fn Complex::new(Double, Double) -> Self
+pub fn Complex::one() -> Self
+pub fn Complex::phase_deg(Self) -> Double
+pub fn Complex::pow_real(Self, Double) -> Self
+pub fn Complex::sub(Self, Self) -> Self
+pub fn Complex::zero() -> Self
+
+#derive(@debug.Debug)
+pub(all) struct DrtResult {
+  tau_s : Array[Double]
+  freq_hz : Array[Double]
+  gamma : Array[Double]
+  r_inf : Double
+  z_calc : EisSpectrum
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DualRcParams {
+  r_s : Double
+  r1 : Double
+  q1 : Double
+  a1 : Double
+  r2 : Double
+  q2 : Double
+  a2 : Double
+  sigma_w : Double
+}
+pub fn DualRcParams::to_circuit(Self) -> CircuitElement
+
+#derive(@debug.Debug)
+pub(all) struct EisFitResult[P] {
+  converged : Bool
+  params : P
+  esds : Array[Double]
+  z_calc : EisSpectrum
+  chi_sq : Double
+  r_factor : Double
+  residuals_re : Array[Double]
+  residuals_im : Array[Double]
+}
+
+#derive(@debug.Debug)
+pub(all) struct EisSpectrum {
+  freq_hz : Array[Double]
+  z_re : Array[Double]
+  z_im : Array[Double]
+}
+pub fn EisSpectrum::length(Self) -> Int32
+pub fn EisSpectrum::neg_z_im(Self) -> Array[Double]
+pub fn EisSpectrum::new(Array[Double], Array[Double], Array[Double]) -> Self raise EisError
+pub fn EisSpectrum::phase_deg(Self) -> Array[Double]
+pub fn EisSpectrum::z_mag(Self) -> Array[Double]
+
+#derive(@debug.Debug)
+pub(all) struct KramersKronigResult {
+  tau_s : Array[Double]
+  r_inf : Double
+  r_elements : Array[Double]
+  z_calc : EisSpectrum
+  rel_residual_re : Array[Double]
+  rel_residual_im : Array[Double]
+  mean_abs_residual_pct : Double
+  max_abs_residual_pct : Double
+  is_valid : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RandlesParams {
+  r_s : Double
+  r_ct : Double
+  q_dl : Double
+  alpha_dl : Double
+  sigma_w : Double
+}
+pub fn RandlesParams::to_circuit(Self) -> CircuitElement
+
+// Type aliases
+
+// Traits

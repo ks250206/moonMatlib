@@ -1,0 +1,51 @@
+name: CI (MoonBit & Docs)
+
+on:
+  push:
+    branches: ['main']
+  pull_request:
+    branches: ['main']
+
+jobs:
+  moonbit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install MoonBit toolchain
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: Check all targets (--deny-warn)
+        run: |
+          moon update
+          moon check --target wasm-gc --deny-warn
+          moon check --target js --deny-warn
+          moon check --target native --deny-warn
+
+      - name: Run unit tests (wasm-gc, js, native)
+        run: |
+          moon test --target wasm-gc
+          moon test --target js
+          moon test --target native
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: site/package-lock.json
+
+      - name: Install & build Starlight MDX docs
+        working-directory: site
+        run: |
+          npm ci
+          npm run build

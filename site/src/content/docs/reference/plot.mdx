@@ -1,0 +1,144 @@
+---
+title: plot — Nature / ACS Figures & Multi-Format Export
+description: Complete API reference for ks250206/moonMatlib/plot covering Nature/ACS journal presets, NPG/Okabe-Ito palettes, VESTA-style 3D crystal rendering with polyhedra & ORTEP ellipsoids, domain plotters for all 10 characterization packages, multi-panel figure composition, and pure-MoonBit SVG/PDF/EPS/PNG/TIFF/JPEG/BMP export.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**Package:** `ks250206/moonMatlib/plot`
+
+### Target & OS Support
+
+| Target | Status | Notes |
+| --- | --- | --- |
+| `wasm-gc` | ✅ Supported | All in-memory SVG / PDF / EPS / PNG / TIFF / JPEG / BMP encoding &amp; rasterization |
+| `wasm` (linear) | ❌ Not supported | Depends on `riantr/moonbit_image` (`+native+js+wasm-gc`); use `wasm-gc` |
+| `js` | ✅ Supported | Browser &amp; Node.js in-memory `String`/`Bytes` API |
+| `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — zero external C FFI (CLI file writing in `examples/pub_figure` uses `moonbitlang/x/fs` on Native/Node) |
+
+The `plot` package produces **journal-ready scientific figures** directly from `moonMatlib` analysis results with zero external plotting or rendering dependencies. Every figure starts as exact vector SVG (`mm` → `pt`, `MM_TO_PT = 2.834645669291339`) and can be exported in pure MoonBit to **SVG**, **PDF 1.4**, **EPS 3.0**, and antialiased high-DPI **PNG / TIFF / JPEG / BMP**.
+
+## Live-Generated Showcase Figures
+
+All figures below are generated verbatim by `examples/pub_figure` using `compose_figure_svg`:
+
+<figure class="figure-card">
+  <img src="/moonMatlib/figures/rietveld_xps.svg" alt="P25 TiO2 Multi-phase Rietveld and Ti 2p XPS deconvolution" />
+  <figcaption><strong>NatureDouble (183 mm) 2-panel figure:</strong> <code>MultiPhaseRietveld</code> + <code>XpsFit</code> composed via <code>compose_figure_svg</code>.</figcaption>
+</figure>
+
+<figure class="figure-card">
+  <img src="/moonMatlib/figures/crystal_tem_pdf.svg" alt="VESTA-style Anatase crystal, Si SAED, Stereogram, and Rutile PDF" />
+  <figcaption><strong>4-panel structure &amp; diffraction grid:</strong> <code>CrystalPanel</code> + <code>SaedPanel</code> + <code>StereogramPanel</code> + <code>PdfPanel</code>.</figcaption>
+</figure>
+
+<figure class="figure-card">
+  <img src="/moonMatlib/figures/characterization_suite.svg" alt="Six-panel EXAFS, XRR, RSM, AFM, EIS, and Raman suite" />
+  <figcaption><strong>6-panel characterization suite:</strong> <code>ExafsRPanel</code> + <code>XrrPanel</code> (with SLD inset) + <code>RsmPanel</code> (with strain overlay) + <code>AfmPanel</code> + <code>EisNyquistPanel</code> + <code>RamanPanel</code>.</figcaption>
+</figure>
+
+## Journal Presets, Palettes & Scientific Markup
+
+### `JournalPreset` & `PlotStyle`
+
+`PlotStyle::from_preset(preset, palette?)` enforces exact publisher widths, font sizes, stroke weights, 4-sided closed frames with inward ticks, and panel-label formatting (`a, b, c` for Nature; `(a), (b), (c)` for ACS):
+
+| Preset | Physical Width | Target Venue |
+| --- | --- | --- |
+| `NatureSingle` | $89.0\;\text{mm}$ | Nature single-column figure |
+| `NatureDouble` | $183.0\;\text{mm}$ | Nature double-column figure |
+| `AcsSingle` | $84.7\;\text{mm}$ ($3.33\;\text{in}$) | ACS single-column figure |
+| `AcsDouble` | $177.8\;\text{mm}$ ($7.00\;\text{in}$) | ACS double-column figure |
+| `Presentation` | Wide slide ratio | Talks &amp; posters |
+| `Custom(w_mm, h_mm)` | User-specified mm | Arbitrary multi-panel grids |
+
+### Palettes, Colormaps & Rich Scientific Text
+
+- **Colorblind-safe palettes**: `Palette::nature()` (NPG palette) and `Palette::acs()` (Okabe–Ito / ACS palette), with `palette.series_color(i)`.
+- **Scientific colormaps**: `ColorMap::{Viridis, Inferno, GwyddionGold, Grayscale}` evaluated with `sample_colormap_hex(cmap, t)`.
+- **Inline `<tspan>` scientific markup** (`render_sci_text`): write `"TiO_{2} (*{I}4_{1}/*{amd}), *{Q}_{max} = 26 Å^{-1}"` in titles, axis labels, and legends to automatically render subscripts (`_{...}`), superscripts (`^{...}`), and italics (`*{...}`).
+- **Low-level SVG axis utilities**: `compute_nice_ticks` (Heckbert nice numbers), `AxisMap`, `draw_frame_and_ticks`, `build_polyline_path`, `build_band_path`, `draw_open_circles`, `choose_y_multiplier`, `svg_begin`, `fmt_fixed`, `fmt_tick`, `xml_escape`.
+
+## VESTA-Style 3D→2D Crystal Renderer (`render_crystal_structure_svg`)
+
+Render any `@crystal.CrystalStructure` with painter's-algorithm depth sorting, specular shaded spheres, bond cylinders, translucent 3D convex-hull coordination polyhedra, **ORTEP 50%-probability thermal ellipsoids** (when `AnisoU` is present), crystallographic `(a, b, c)` orientation triad, and customizable unit-cell / supercell wireframes:
+
+- **Camera control**: spherical angles (`azimuth_deg`, `elevation_deg`) or exact crystallographic viewing directions `view_along=Some((u, v, w))` with optional `up_along=Some((u2, v2, w2))`
+- **Supercell &amp; arbitrary cropping**: `repeat=(nx, ny, nz)` or arbitrary `bounds=Some(FractionalBounds::new(x_min, x_max, y_min, y_max, z_min, z_max))` (or `FractionalBounds::uniform(min, max)`)
+- **Wireframe modes (`UnitCellBox`)**: `SingleUnitCell`, `SupercellBox`, `Both`, `Hidden`
+- **Polyhedra (`PolyhedronSpec::new(center_el, ligand_el, max_bond_length, color?, opacity?)`)**: automatically computes 3D convex hulls around each coordination polyhedron with depth-sorted shaded faces and crisp edges.
+
+```moonbit
+let crystal_svg = @plot.render_crystal_structure_svg(
+  anatase,
+  config=@plot.CrystalPlotConfig::default(
+    preset=@plot.NatureSingle,
+    title="Anatase TiO_{2} (*{I}4_{1}/*{amd})",
+    view_along=Some((1, 0, 0)),
+    repeat=(2, 2, 1),
+    unit_cell_box=@plot.SingleUnitCell,
+    polyhedra=[@plot.PolyhedronSpec::new("Ti", "O", 2.2)],
+    show_ellipsoids=true,
+    show_axes_triad=true,
+    show_legend=true,
+  ),
+)
+```
+
+## Complete Domain Plotter Catalog
+
+Every characterization package has a dedicated single-panel SVG plotter and a corresponding `FigurePanel` enum variant for multi-panel layout:
+
+| Domain | Standalone Renderer | `FigurePanel` Variant | Key Features |
+| --- | --- | --- | --- |
+| **XRD Rietveld (1-phase)** | `plot_rietveld_svg` | `SingleRietveld` | $Y_{\text{obs}}$, $Y_{\text{calc}}$, Bragg ticks, difference panel, $R_{wp}/\text{GOF}$ stats, $(hkl)$ labels |
+| **XRD Rietveld (N-phase)** | `plot_multiphase_rietveld_svg` | `MultiPhaseRietveld` | Shaded per-phase profiles, multi-row Bragg ticks, wt.% legend |
+| **XRD Stack** | `plot_xrd_stack_svg` | — | Vertically offset multi-pattern waterfall comparison (`XrdStackSeries`) |
+| **XRD 2D RSM** | `render_rsm_svg` | `RsmPanel` | Log/linear $(Q_x, Q_z)$ heatmap + `EpitaxialStrainResult` pseudomorphic/relaxed lines |
+| **X-ray PDF $G(r)$** | `render_pdf_svg` | `PdfPanel` | Reduced PDF with `PdfBondMarker` callouts and $Q_{\max}$ badge |
+| **Williamson–Hall** | `render_williamson_hall_svg` | `WilliamsonHallPanel` | $\beta\cos\theta$ vs $4\sin\theta$ linear regression with $D$, $\varepsilon$, $R^2$ box |
+| **Crystal 3D** | `render_crystal_structure_svg` | `CrystalPanel` | VESTA-style polyhedra, bonds, ORTEP ellipsoids, supercells, triad |
+| **TEM SAED** | `render_saed_svg` | `SaedPanel` | Dark/bright-field diffraction pattern, indexed spots, reciprocal scale bar |
+| **TEM Stereogram** | `render_stereogram_svg` | `StereogramPanel` | Unit disk, Wulff net, indexed poles |
+| **XPS** | `plot_xps_svg` | `XpsFit` | Inverted BE axis, Shirley/Tougaard baseline, shaded peaks, area-% table, residuals |
+| **XAFS** | `render_xafs_norm_svg`, `render_exafs_k_svg`, `render_exafs_r_svg` | `XafsNormPanel`, `ExafsKPanel`, `ExafsRPanel` | Normalized $\mu(E)$, $k^n\chi(k)$ + FT window, $\lvert\tilde{\chi}(R)\rvert$ + optional $\operatorname{Re}\tilde{\chi}(R)$ |
+| **XRR / NRR** | `render_xrr_svg` | `XrrPanel` | Log $R(q_z)$ or Porod $R q_z^4$ + optional embedded `SldProfile` depth inset |
+| **AFM** | `render_afm_svg` | `AfmPanel` | False-color height map, colorbar, scale bar, $S_a/S_q$ badge |
+| **SEM** | `render_sem_svg`, `render_sem_histogram_svg` | `SemPanel`, `SemHistogramPanel` | Micrograph with scale bar &amp; detected particle outlines; size histogram + log-normal curve |
+| **EIS** | `render_eis_nyquist_svg`, `render_eis_drt_svg` | `EisNyquistPanel`, `EisDrtPanel` | Equal-aspect Nyquist ($-Z''$ vs $Z'$) and DRT $\gamma(\tau)$ spectrum |
+| **Raman** | `render_raman_svg` | `RamanPanel` | Observed/fit envelope, shaded deconvolved bands, peak callouts |
+
+## Multi-Panel Composition (`compose_figure_svg`)
+
+Combine any heterogeneous sequence of `FigurePanel` entries into an automatically labeled (`a, b, c, ...` or `(a), (b), (c), ...`) publication grid:
+
+```moonbit
+let fig_svg = @plot.compose_figure_svg(
+  [
+    @plot.MultiPhaseRietveld(grid, obs_y, mp_res, @plot.XrdPlotConfig::default(title="P25 TiO_{2}")),
+    @plot.XpsFit(spec_ti, fit_ti, @plot.XpsPlotConfig::default(title="Ti 2p")),
+  ],
+  cols=2,
+  preset=@plot.NatureDouble,
+  gap_mm=3.5,
+)
+```
+
+## Pure-MoonBit Multi-Format Export
+
+Every SVG string produced by `plot` can be converted directly into vector or raster formats in memory — with **zero** external CLI dependencies (`rsvg-convert`, `Inkscape`, `Ghostscript`, or `Cairo` are not required):
+
+| Function | Output | Notes |
+| --- | --- | --- |
+| `export_pdf(svg) -> Bytes raise ExportError` | **PDF 1.4** | True vector graphics, Helvetica/Symbol metrics, direct manuscript submission |
+| `export_eps(svg) -> String raise ExportError` | **EPS 3.0** | Encapsulated PostScript with exact `%%BoundingBox` |
+| `export_png(svg, dpi?) -> Bytes raise ExportError` | **PNG** | Antialiased rasterization at arbitrary DPI (e.g., `dpi=300` or `600`) |
+| `export_tiff(svg, dpi?) -> Bytes raise ExportError` | **TIFF** | High-DPI lossless TIFF required by Nature / ACS / Science |
+| `export_jpeg(svg, dpi?) -> Bytes raise ExportError` | **JPEG** | Compact raster output |
+| `export_bmp(svg, dpi?) -> Bytes raise ExportError` | **BMP** | Uncompressed bitmap |
+| `export_image(svg, format : ExportFormat, dpi?) -> Bytes` | Unified dispatcher | Dispatches over `Svg`, `Pdf`, `Eps`, `Png`, `Tiff`, `Jpeg`, `Bmp` |
+| `rasterize_svg(svg, dpi?) -> @moonbit_image.Image` | In-memory RGBA image | Direct pixel access for custom post-processing |
+
+<Aside type="tip">
+  Because `export_pdf`, `export_eps`, and `export_png` return `Bytes` / `String` purely in memory, you can trigger direct browser downloads of publication-quality PDFs and 300 DPI PNGs from a Wasm-GC or JS web app without any backend server.
+</Aside>

@@ -1,0 +1,89 @@
+---
+title: xrr — Parratt XRR / NRR 反射率解析
+description: ks250206/moonMatlib/xrr パッケージの完全リファレンス。Parratt (1954) 再帰法と Névot-Croce 界面粗さ、XRR 光学定数と NIST 中性子散乱長・SLD 算出、深さ方向 SLD プロファイル、fit_reflectivity による多層膜フィッティング。
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+`ks250206/moonMatlib/xrr` は、薄膜・多層膜の **X 線反射率法（XRR）** および **中性子反射率法（NRR）** を統一された散乱長密度（SLD）定式化でシミュレーション・フィッティングするパッケージです。
+
+## 対応ターゲット・対応 OS
+
+| ターゲット | 対応 | 動作環境・備考 |
+| :--- | :---: | :--- |
+| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
+| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム |
+| **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
+| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
+
+## 1. Parratt (1954) 厳密再帰法と Névot-Croce 界面粗さ
+
+散乱ベクトル $q_z = \frac{4\pi}{\lambda}\sin\theta$ に対し、各層 $j$（散乱長密度 $\rho_j = \rho'_j - i\rho''_j$、膜厚 $d_j$、界面粗さ $\sigma_j$）内部での垂直波数成分 $k_{z,j}$ を用いて、基板から表面（環境媒質）へ向かって複素反射振幅 $R_j$ を厳密に再帰計算します。
+
+$$
+k_{z,j} = \sqrt{k_{z,0}^2 - 4\pi(\rho_j - \rho_0)}, \qquad r_{j,j+1} = \frac{k_{z,j} - k_{z,j+1}}{k_{z,j} + k_{z,j+1}} \exp\!\left(-2 k_{z,j} k_{z,j+1} \sigma_{j+1}^2\right)
+$$
+
+$$
+R_j = \frac{r_{j,j+1} + R_{j+1} e^{2 i k_{z,j+1} d_{j+1}}}{1 + r_{j,j+1} R_{j+1} e^{2 i k_{z,j+1} d_{j+1}}}, \qquad \mathcal{R}(q_z) = S\,|R_0|^2 + B
+$$
+
+ガウス型の波数分解能ぼかし（$\Delta q_z / q_z$：`dq_over_q`）にも対応しており、高 $q_z$ 域での Kiessig フリンジ減衰を忠実に再現できます。
+
+## 2. 層モデル（`Layer`）・光学定数・NIST 中性子散乱長
+
+本パッケージでは、XRR・NRR 共通の SLD 単位 **$10^{-6}\ \text{\AA}^{-2}$** を採用しています。
+
+| コンストラクタ / 関数 | 説明 |
+| :--- | :--- |
+| `Layer::vacuum(name?)` | 真空 / 空気の環境媒質（SLD = 0） |
+| `Layer::new(name, thickness_angstrom, sld_real, sld_imag?, roughness_angstrom?)` | SLD 指定による薄膜層の構築（膜厚・粗さは $\text{\AA}$） |
+| `Layer::substrate(name, sld_real, sld_imag?, roughness_angstrom?)` | 半無限基板層の構築 |
+| `Layer::from_optical_constants(name, thickness, delta, beta, wavelength, roughness_angstrom?)` | X 線複素屈折率 $n = 1 - \delta + i\beta$ から SLD（$\rho' = 2\pi\delta/\lambda^2$, $\rho'' = 2\pi\beta/\lambda^2$）へ自動変換 |
+| `Layer::from_structure(name, thickness, crystal_struct, probe, roughness_angstrom?)` | `@crystal.CrystalStructure` から XRR（`ReflectivityProbe::XRay(lambda)` / `cu_ka1()`）または NRR（`ReflectivityProbe::Neutron`）の SLD を自動計算 |
+| `xray_sld_from_structure(struct, wavelength)` | 結晶構造と波長から X 線 SLD $(\rho', \rho'')$ を算出 |
+| `neutron_sld_from_structure(struct)` / `lookup_neutron_scattering_length_fm(symbol)` | NIST 準拠の干渉性中性子散乱長 $b_c$ [$\text{fm}$] テーブルを用いた中性子 SLD の算出（同位体・重水素 `"D"` 等も参照可能） |
+| `critical_qz(sld_real, ambient_sld_real?)` / `critical_angle_deg(sld_real, wavelength, ambient_sld_real?)` | 全反射臨界波数 $q_c = \sqrt{16\pi\Delta\rho}$ と臨界角 $\theta_c$ の算出 |
+| `two_theta_to_qz(two_theta_deg, wavelength)` / `qz_to_two_theta(qz, wavelength)` / `qz_grid(q_min, q_max, n)` | $2\theta \Leftrightarrow q_z$ 変換とグリッド生成 |
+
+## 3. シミュレーション・SLD 深さプロファイル・多層膜フィッティング
+
+- `reflectivity_point(qz, ambient, layers, substrate, scale?, background?, dq_over_q?)` — 単一 $q_z$ 点の反射率計算
+- `simulate_reflectivity(qz_array, ambient, layers, substrate, ...)` — 反射率曲線の計算
+- `compute_sld_profile(ambient, layers, substrate, z_step?, z_padding?)` — 界面粗さ $\sigma_j$ を誤差関数 $\operatorname{erf}$ で平滑化した深さ方向 SLD プロファイル（`SldProfile`）を生成
+- `fit_reflectivity(...)` — 膜厚・SLD・各界面粗さ・基板粗さ・スケール・バックグラウンドを選択的に精密化。反射率は数桁にわたり減衰するため、デフォルトでは対数残差 $\log_{10} R_{\text{obs}} - \log_{10} R_{\text{calc}}$（`log_fit=true`）でフィッティングし、各パラメータの ESD（`parameter_esds`）と RMS 対数残差（`rms_log_residual`）を返します。
+
+### 使用例：$\text{TiO}_2 / \text{Si}$ 薄膜 XRR フィッティングと SLD プロファイル
+
+```moonbit
+let qz = @xrr.qz_grid(0.012, 0.36, 150)
+let amb = @xrr.Layer::vacuum()
+let true_film = @xrr.Layer::new(
+  "TiO2", 120.0, 32.0, sld_imag=0.5, roughness_angstrom=4.0,
+)
+let sub = @xrr.Layer::substrate(
+  "Si", 20.1, sld_imag=0.45, roughness_angstrom=3.0,
+)
+let r_obs = @xrr.simulate_reflectivity(
+  qz, amb, [true_film], sub, background=1.0e-7,
+)
+
+// 初期値から膜厚・SLD・粗さを精密化
+let init_film = @xrr.Layer::new(
+  "TiO2", 115.0, 30.5, sld_imag=0.5, roughness_angstrom=5.5,
+)
+let fit = @xrr.fit_reflectivity(
+  qz, r_obs, amb, [init_film], sub,
+  background=1.0e-7,
+  refine_thickness=true,
+  refine_sld=true,
+  refine_roughness=true,
+  log_fit=true,
+)
+let sld = @xrr.compute_sld_profile(amb, fit.layers, fit.substrate)
+println("Refined thickness = \{fit.layers[0].thickness_angstrom} Å, RMS log residual = \{fit.rms_log_residual}")
+```
+
+<Aside type="tip" title="Porod プロットと SLD 挿入図">
+  `@plot.render_xrr_svg(fit, config=@plot.XrrPlotConfig::default(porod_q4=false, sld_inset=Some(sld)))` を使うと、反射率曲線（通常対数表示または $R q_z^4$ Porod 表示）の右上に SLD 深さプロファイルを自動挿入した論文図を生成できます。
+</Aside>

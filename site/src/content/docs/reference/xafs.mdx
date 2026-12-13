@@ -1,0 +1,109 @@
+---
+title: xafs — Athena / Artemis Style XANES & EXAFS
+description: Complete API reference for ks250206/moonMatlib/xafs covering Athena-style normalization, XANES Linear Combination Fitting, AUTOBK EXAFS extraction, windowed k-to-R Fourier transforms, and Artemis-style multi-shell k-space and R-space EXAFS fitting.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**Package:** `ks250206/moonMatlib/xafs`
+
+### Target & OS Support
+
+| Target | Status | Notes |
+| --- | --- | --- |
+| `wasm-gc` | ✅ Supported | Browser / Node / Wasmtime |
+| `wasm` (linear) | ✅ Supported | Pure MoonBit |
+| `js` | ✅ Supported | Browser / Node.js / Deno / Bun |
+| `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — pure MoonBit, zero external C FFI |
+
+The `xafs` package implements a complete **Athena / Artemis** style X-ray Absorption Fine Structure (XAFS) pipeline in pure MoonBit: transmission and fluorescence $\mu(E)$ construction, automatic $E_0$ edge finding, pre-/post-edge normalization, **XANES Linear Combination Fitting (LCF)**, **AUTOBK-style** spline background removal, windowed $k \to R$ **Fourier transforms**, and multi-shell EXAFS nonlinear fitting in both **$k$-space** and **$R$-space**.
+
+## Spectrum Input & Athena-Style Normalization
+
+Construct a `XafsSpectrum` from raw photon energies (eV) and absorption $\mu(E)$, transmission intensities $\mu = \ln(I_0 / I_t)$, or fluorescence counts $\mu = I_f / I_0$:
+
+- `XafsSpectrum::new(energy, mu)`
+- `XafsSpectrum::from_transmission(energy, i0, it)`
+- `XafsSpectrum::from_fluorescence(energy, ifluor, i0)`
+- `find_e0(spec) -> Double` — Locates the absorption edge $E_0$ at the maximum of $d\mu/dE$
+- `normalize_xafs(spec, e0?, pre_range?, norm_range?, norm_order?) -> NormalizedXafs`
+  - Fits a linear pre-edge line over `pre_range` (relative to $E_0$) and a polynomial of degree `norm_order` over `norm_range`, determines the edge step $\Delta\mu_0(E_0)$, and computes both `norm` ($\mu_{\text{norm}}$) and flattened `flat` spectra.
+
+## XANES Linear Combination Fitting (`fit_xanes_lcf`)
+
+Decompose an unknown normalized XANES spectrum into reference standards (`XanesStandard::new(name, energy, norm_mu)`), optionally constraining weights to sum to $1$ and fitting a small energy calibration shift:
+
+$$
+\mu_{\text{calc}}(E) = \sum_{j=1}^{M} w_j \, \mu_j(E + \Delta E), \qquad w_j \ge 0, \quad \sum_j w_j = 1
+$$
+
+```moonbit
+let lcf = @xafs.fit_xanes_lcf(
+  norm_spec.energy,
+  norm_spec.norm,
+  [
+    @xafs.XanesStandard::new("FeO", fe2_e, fe2_mu),
+    @xafs.XanesStandard::new("Fe2O3", fe3_e, fe3_mu),
+  ],
+  e_min=7100.0,
+  e_max=7160.0,
+  constrain_sum_one=true,
+  fit_energy_shift=true,
+)
+// lcf.standard_names, lcf.weights, lcf.weight_esds, lcf.energy_shift_ev, lcf.r_factor
+```
+
+## AUTOBK-Style EXAFS Extraction & Fourier Transform
+
+Photoelectron wavevector $k$ is computed from $E - E_0$ using `E_TO_K2_CONST = 0.2624682917`:
+
+$$
+k = \sqrt{\frac{2 m_e}{\hbar^2}(E - E_0)}, \qquad \chi(k) = \frac{\mu(k) - \mu_0(k)}{\Delta\mu_0(E_0)}
+$$
+
+- `extract_exafs(norm, rbkg?, k_step?, k_weight_bkg?) -> ExafsData` — Performs an AUTOBK-style cubic-spline background subtraction $\mu_0(k)$ constrained so that low-$R$ spectral weight below `rbkg` ($\text{\AA}$) is removed without distorting first-shell oscillations. Call `exafs.weighted_chi(k_weight)` for $k^n \chi(k)$.
+- `forward_ft_exafs(k, chi, k_min?, k_max?, dk?, k_weight?, window?, r_max?, r_step?) -> ExafsFtResult` — Computes the complex Fourier transform $\tilde{\chi}(R)$ (`chir_re`, `chir_im`, `chir_mag`) using any `FtWindow` (`Hanning`, `Sine`, `KaiserBessel`, `Tukey`). Window values can also be evaluated directly with `eval_ft_window`.
+
+## Artemis-Style Multi-Shell EXAFS Fitting
+
+Each coordination shell is modeled by `ExafsShell::new(label, scatterer, coord_number, distance_r, sigma2?, s02?, delta_e0?, c3?, feff_table?)` following the standard EXAFS equation (with optional 3rd cumulant $C_3$ for anharmonic disorder and optional custom FEFF amplitude/phase tables):
+
+$$
+\chi(k) = \sum_{j} \frac{S_0^2 N_j}{k R_j^2} |f_j(k)| \exp\!\left(-2 k^2 \sigma_j^2\right) \exp\!\left(-\frac{2 R_j}{\lambda(k)}\right) \sin\!\left(2 k R_j - \frac{4}{3} C_{3,j} k^3 + \phi_j(k)\right)
+$$
+
+- `simulate_exafs_k(k, shells) -> Array[Double]`
+- `fit_exafs_kspace(k, chi_obs, shells, k_min?, k_max?, k_weight?, flags?, share_delta_e0?) -> ExafsFitResult`
+- `fit_exafs_rspace(k, chi_obs, shells, k_min?, k_max?, r_min?, r_max?, k_weight?, window?, flags?, share_delta_e0?) -> ExafsFitResult`
+
+```moonbit
+let init_shells = [
+  @xafs.ExafsShell::new("Fe-O", "O", 5.4, 2.03, sigma2=0.007, s02=0.85),
+  @xafs.ExafsShell::new("Fe-Fe", "Fe", 3.5, 2.90, sigma2=0.009, s02=0.85),
+]
+let flags = @xafs.ExafsFitFlags::default(
+  refine_coord_number=true,
+  refine_distance_r=true,
+  refine_sigma2=true,
+  refine_delta_e0=true,
+  refine_c3=false,
+)
+let fit_r = @xafs.fit_exafs_rspace(
+  k_grid,
+  chi_obs,
+  init_shells,
+  k_min=2.5,
+  k_max=11.5,
+  r_min=1.0,
+  r_max=3.4,
+  k_weight=2.0,
+  window=@xafs.Hanning,
+  flags=flags,
+  share_delta_e0=true,
+)
+// fit_r.shells, fit_r.r_factor, fit_r.reduced_chi_sq, fit_r.ft_obs, fit_r.ft_calc, fit_r.parameter_esds
+```
+
+<Aside type="tip">
+  Visualize $\mu(E)$ normalization, $k^n \chi(k)$ with FT window, and $|\tilde{\chi}(R)|$ (with optional real part) via `@plot.render_xafs_norm_svg`, `@plot.render_exafs_k_svg`, and `@plot.render_exafs_r_svg`.
+</Aside>

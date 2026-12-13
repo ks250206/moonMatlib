@@ -1,0 +1,94 @@
+---
+title: raman — Raman & FTIR Vibrational Spectroscopy
+description: Complete API reference for ks250206/moonMatlib/raman covering Whitaker-Hayes cosmic-ray despiking, AsLS & SNIP baselines, Savitzky-Golay smoothing, Lorentzian/Gaussian/PseudoVoigt/BWF-Fano fitting, Stokes/anti-Stokes thermometry, graphene Cançado defect metrics, and Si stress gauge.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**Package:** `ks250206/moonMatlib/raman`
+
+### Target & OS Support
+
+| Target | Status | Notes |
+| --- | --- | --- |
+| `wasm-gc` | ✅ Supported | Browser / Node / Wasmtime |
+| `wasm` (linear) | ✅ Supported | Pure MoonBit |
+| `js` | ✅ Supported | Browser / Node.js / Deno / Bun |
+| `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — pure MoonBit, zero external C FFI |
+
+The `raman` package provides end-to-end vibrational spectroscopy preprocessing, multi-peak deconvolution (including metallic/Fano asymmetric lineshapes), and quantitative materials physics calculators for **Stokes/anti-Stokes thermometry**, **graphene defect analysis**, and **Silicon biaxial stress**.
+
+## Spectrum Construction & Preprocessing
+
+Create a `RamanSpectrum` directly in Raman shift ($\text{cm}^{-1}$) or convert from measured scattered wavelengths (nm) given the excitation laser wavelength (`laser_nm`, default $532\;\text{nm}$):
+
+- `RamanSpectrum::new(shift_cm1, intensity, laser_nm?) -> RamanSpectrum raise RamanError`
+- `RamanSpectrum::from_wavelength_nm(wavelength_nm, intensity, laser_nm)` — Computes $\Delta\tilde{\nu} = 10^7 (\lambda_{\text{laser}}^{-1} - \lambda^{-1})$
+- `spec.crop(min_cm1, max_cm1)` / `spec.length()` / `shift_grid(start, end, step)`
+
+### Artifact Removal, Baseline Subtraction & Smoothing
+
+| Function | Algorithm | Purpose |
+| --- | --- | --- |
+| `despike_whitaker_hayes(spec, z_threshold?, half_window?)` | Whitaker–Hayes (2018) modified Z-score on $\nabla I$ | Removes sharp cosmic-ray spikes without distorting genuine Raman bands |
+| `estimate_baseline_asls(spec, lam?, p?, max_iterations?, tolerance?)` / `subtract_baseline_asls(spec, lam?, p?)` | Asymmetric Least Squares (Eilers &amp; Boelens) | Removes smooth fluorescence backgrounds |
+| `estimate_baseline_snip(spec, half_window?, decreasing?, count_transform?)` / `subtract_baseline_snip(spec, half_window?)` | SNIP clipping (`Qjoy127/moonspectralprep`) | Parameter-lean iterative baseline estimation |
+| `smooth_savgol(spec, window_length?, poly_order?)` | Savitzky–Golay polynomial filter | Noise suppression preserving peak positions and widths |
+
+## Lineshapes & Multi-Peak Deconvolution (`fit_raman`)
+
+Four peak lineshapes are supported via `RamanPeakShape` and `RamanPeakSpec` constructors:
+
+- `RamanPeakSpec::lorentzian(name, center, amplitude, fwhm)`
+- `RamanPeakSpec::gaussian(name, center, amplitude, fwhm)`
+- `RamanPeakSpec::pseudo_voigt(name, center, amplitude, fwhm, eta?, refine_eta?)`
+- `RamanPeakSpec::bwf_fano(name, center, amplitude, fwhm, inv_q?, refine_inv_q?)` — **Breit–Wigner–Fano (BWF)** asymmetric lineshape for metallic carbon nanotubes, heavily doped Si, and plasmon–phonon coupling:
+
+$$
+I_{\text{BWF}}(\omega) = A \frac{\left(1 + \frac{2(\omega - \omega_0)}{\Gamma \, q}\right)^2}{1 + \left(\frac{2(\omega - \omega_0)}{\Gamma}\right)^2}
+$$
+
+parameterized by `inv_q` $= 1/q$ so the symmetric Lorentzian limit ($1/q \to 0$) is smooth and numerically well-conditioned.
+
+```moonbit
+let clean = raw_spec
+  |> @raman.despike_whitaker_hayes(z_threshold=6.0)
+  |> @raman.subtract_baseline_asls(lam=1.0e5, p=0.01)
+
+let init_peaks = [
+  @raman.RamanPeakSpec::lorentzian("D", 1348.0, 800.0, 48.0),
+  @raman.RamanPeakSpec::lorentzian("G", 1584.0, 1450.0, 28.0),
+  @raman.RamanPeakSpec::lorentzian("D'", 1618.0, 240.0, 22.0),
+]
+
+let fit = @raman.fit_raman(clean, init_peaks, subtract_baseline=false)
+// fit.peaks, fit.peak_esds, fit.peak_areas, fit.y_calc, fit.components, fit.r_squared
+```
+
+Synthetic spectra and single-peak evaluations are available via `simulate_raman(shift_grid, peaks, laser_nm?)`, `eval_raman_peak(peak, x)`, and `peak.analytic_area()`.
+
+## Materials Physics Calculators
+
+### Stokes / Anti-Stokes Raman Thermometry
+
+`stokes_antistokes_temperature_k(i_stokes, i_antistokes, shift_cm1, laser_nm?) -> Double` solves for local sample temperature $T$ (K) from the Bose–Einstein intensity ratio including the $\omega^4$ scattering prefactor:
+
+$$
+\frac{I_{\text{S}}}{I_{\text{AS}}} = \left(\frac{\tilde{\nu}_0 - \Delta\tilde{\nu}}{\tilde{\nu}_0 + \Delta\tilde{\nu}}\right)^4 \exp\!\left(\frac{h c \Delta\tilde{\nu}}{k_B T}\right)
+$$
+
+### Graphene Defect Metrology (Cançado et al.)
+
+`graphene_defect_analysis(i_d, i_g, laser_nm?) -> GrapheneDefectMetrics` computes the intensity ratio $I_D / I_G$, in-plane crystallite size $L_a$ (nm), average inter-defect distance $L_D$ (nm), and point-defect density $n_D$ ($\text{cm}^{-2}$) scaled for the excitation wavelength $\lambda_L$:
+
+$$
+L_a\;(\text{nm}) = \left(2.4 \times 10^{-10}\right) \lambda_L^4 \left(\frac{I_D}{I_G}\right)^{-1}
+$$
+
+### Silicon Biaxial Stress Gauge
+
+`silicon_biaxial_stress_mpa(measured_shift_cm1, ref_shift_cm1?) -> Double` converts the optical phonon shift of Si(001) relative to stress-free silicon (`ref_shift_cm1 = 520.5` $\text{cm}^{-1}$) into in-plane biaxial stress (MPa), where compressive stress shifts the peak upward and tensile stress shifts it downward.
+
+<Aside type="tip">
+  Plot the observed spectrum, total fitted envelope, shaded individual vibrational modes, and peak labels directly with `@plot.render_raman_svg(spec, fit)`.
+</Aside>

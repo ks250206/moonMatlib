@@ -1,0 +1,129 @@
+---
+title: plot — Nature / ACS 論文品質プロット
+description: ks250206/moonMatlib/plot パッケージの完全リファレンス。Nature/ACS 物理寸法プリセット、カラーブラインド配慮パレット、VESTA 風 3D→2D 結晶レンダラー、全解析プロッタ、マルチパネル合成 compose_figure_svg、Pure MoonBit SVG/PDF/EPS/PNG/TIFF/JPEG/BMP 出力。
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+`ks250206/moonMatlib/plot` は、全 10 解析パッケージの結果を直接 **Nature / ACS 論文投稿水準の組版** にレンダリングし、外部ツール（Matplotlib / Inkscape / Ghostscript / Cairo）を一切使わずに **SVG / PDF 1.4 / EPS 3.0 / PNG / TIFF / JPEG / BMP** へ書き出す Pure MoonBit 可視化エンジンです。
+
+## 対応ターゲット・対応 OS
+
+| ターゲット | 対応 | 動作環境・備考 |
+| :--- | :---: | :--- |
+| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（全フォーマットをメモリ上 `String` / `Bytes` で生成） |
+| **`wasm`（linear）** | ❌ | 非対応（`riantr/moonbit_image` 依存のため `wasm-gc` を使用） |
+| **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun（メモリ上 API 動作） |
+| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64)（外部 C FFI 不要。`examples/pub_figure` のファイル保存のみ `moonbitlang/x/fs` を使用） |
+
+## 1. ジャーナルプリセット・カラーパレット・科学記法
+
+`JournalPreset` は投稿規定の厳密な物理寸法（`mm` → `pt`, `MM_TO_PT = 2.834645669291339`）とフォントサイズ・線幅・内向き主/副目盛りを自動設定します。
+
+| `JournalPreset` | 物理幅 | 用途 |
+| :--- | :--- | :--- |
+| `NatureSingle` | $89\ \text{mm}$ | Nature 系 1 カラム図（パネルラベル `a, b, c`） |
+| `NatureDouble` | $183\ \text{mm}$ | Nature 系 2 カラム全幅図 |
+| `AcsSingle` | $84.7\ \text{mm}$ | ACS 系 1 カラム図（パネルラベル `(a), (b), (c)`） |
+| `AcsDouble` | $177.8\ \text{mm}$ | ACS 系 2 カラム全幅図 |
+| `Presentation` | ワイド比率 | スライド・ポスター向け大きめフォント設定 |
+| `Custom(w_mm, h_mm)` | 任意（mm） | 任意サイズ指定 |
+
+- **カラーブラインド配慮パレット**: `Palette::nature()`（NPG パレット）、`Palette::acs()`（Okabe-Ito 準拠）。
+- **カラーマップ（`ColorMap`）**: `Viridis`, `Inferno`, `GwyddionGold`, `Grayscale`（`sample_colormap_hex`）。
+- **科学記法マークアップ（`render_sci_text`）**: タイトルや軸ラベル中で `_{sub}`（下付き）、`^{sup}`（上付き）、`*{italic}`（斜体）を自動展開します（例：`"Anatase TiO_{2} (*{I}4_{1}/*{amd})"`）。
+
+## 2. VESTA 風 3D→2D 結晶構造レンダラー（`render_crystal_structure_svg`）
+
+`CrystalPlotConfig` により、VESTA に匹敵する結晶構造の出版図をベクタ SVG で生成します。
+
+- **表示範囲制御**: `repeat=(nx, ny, nz)` によるスーパーセル展開、または `bounds=Some(FractionalBounds::new(...))` / `FractionalBounds::uniform(-0.1, 1.1)` による任意分率座標ボックス切り出し。
+- **単位胞枠線（`UnitCellBox`）**: `SingleUnitCell` / `SupercellBox` / `Both` / `Hidden`。
+- **結晶方位カメラ**: 方位角・仰角（`azimuth_deg`, `elevation_deg`）に加えて、任意の晶帯軸・結晶方向から眺める `view_along=Some((u, v, w))` および上方向指定 `up_along`。
+- **配位多面体と ORTEP 楕円体**: 3D 凸包による半透明配位多面体（`PolyhedronSpec::new(center_el, ligand_el, max_bond, color?, opacity?)`）、鏡面ハイライト付き原子球、異方性温度因子 `AnisoU` からの 50% 確率 ORTEP 熱振動楕円体（`show_ellipsoids=true`）、結晶軸トライアド `(a, b, c)` と凡例。
+
+```moonbit
+let crystal_svg = @plot.render_crystal_structure_svg(
+  anatase,
+  config=@plot.CrystalPlotConfig::default(
+    preset=@plot.NatureSingle,
+    title="Anatase TiO_{2} (*{I}4_{1}/*{amd})",
+    repeat=(2, 2, 1),
+    unit_cell_box=@plot.SingleUnitCell,
+    azimuth_deg=24.0,
+    elevation_deg=14.0,
+    polyhedra=[@plot.PolyhedronSpec::new("Ti", "O", 2.2)],
+    show_axes_triad=true,
+    show_legend=true,
+  ),
+)
+```
+
+## 3. 全解析モジュールの専用プロッタとマルチパネル合成
+
+単体 SVG 出力関数と、それらをグリッド配置＋自動パネルラベル（`a, b, c, ...` または `(a), (b), ...`）で統合する `compose_figure_svg(panels, cols?, preset?, palette?, gap_mm?)` を備えています。
+
+| 分野 | 単体 SVG 関数 | `FigurePanel` バリアント |
+| :--- | :--- | :--- |
+| XRD 単相 / 多相リートベルト | `plot_rietveld_svg` / `plot_multiphase_rietveld_svg` | `SingleRietveld` / `MultiPhaseRietveld` |
+| XRD スタック比較 | `plot_xrd_stack_svg` | — |
+| XRD 2D RSM / PDF / W-H | `render_rsm_svg` / `render_pdf_svg` / `render_williamson_hall_svg` | `RsmPanel` / `PdfPanel` / `WilliamsonHallPanel` |
+| 結晶 3D 構造 | `render_crystal_structure_svg` | `CrystalPanel` |
+| TEM SAED / ステレオ投影 | `render_saed_svg` / `render_stereogram_svg` | `SaedPanel` / `StereogramPanel` |
+| XPS 波形分離 | `plot_xps_svg` | `XpsFit` |
+| XAFS 正規化 / EXAFS $k, R$ | `render_xafs_norm_svg` / `render_exafs_k_svg` / `render_exafs_r_svg` | `XafsNormPanel` / `ExafsKPanel` / `ExafsRPanel` |
+| XRR / NRR + SLD 挿入図 | `render_xrr_svg` | `XrrPanel` |
+| AFM トポグラフィー | `render_afm_svg` | `AfmPanel` |
+| SEM 像 / 粒径ヒストグラム | `render_sem_svg` / `render_sem_histogram_svg` | `SemPanel` / `SemHistogramPanel` |
+| EIS ナイキスト / DRT | `render_eis_nyquist_svg` / `render_eis_drt_svg` | `EisNyquistPanel` / `EisDrtPanel` |
+| ラマン波形分離 | `render_raman_svg` | `RamanPanel` |
+
+## 4. Pure MoonBit マルチフォーマット出力（ベクタ＆高 DPI ラスター）
+
+生成した SVG 文字列を、外部コマンドを一切起動せず Pure MoonBit で各フォーマットへ変換できます。
+
+| API | 出力形式 | 戻り値型 | 備考 |
+| :--- | :--- | :--- | :--- |
+| SVG そのまま | SVG 1.1 | `String` | ブラウザ・Illustrator で直接編集可能 |
+| `export_pdf(svg)` | **PDF 1.4**（ベクタ） | `Bytes` | 論文投稿用ネイティブベクタ PDF |
+| `export_eps(svg)` | **EPS 3.0**（ベクタ） | `String` | LaTeX / 出版社向け Encapsulated PostScript |
+| `export_png(svg, dpi?)` | **PNG**（アンチエイリアス） | `Bytes` | デフォルト高 DPI（例: `dpi=300`） |
+| `export_tiff(svg, dpi?)` | **TIFF** | `Bytes` | 多くのジャーナルが要求する高解像度 TIFF |
+| `export_jpeg(svg, dpi?)` / `export_bmp(svg, dpi?)` | **JPEG / BMP** | `Bytes` | スライド・プレビュー用途 |
+| `export_image(svg, format, dpi?)` | 統一ディスパッチ | `Bytes` | `ExportFormat`: `Svg`, `Pdf`, `Eps`, `Png`, `Tiff`, `Jpeg`, `Bmp` |
+| `rasterize_svg(svg, dpi?)` | `@moonbit_image.Image` | `Image` | さらなる画像合成用 |
+
+```moonbit
+// マルチパネル合成 → ベクタ PDF / EPS および 300 DPI PNG / TIFF を一括生成
+let fig_svg = @plot.compose_figure_svg(
+  [
+    @plot.MultiPhaseRietveld(grid, obs_y, mp_res, xrd_cfg),
+    @plot.XpsFit(spec_ti, fit_ti, xps_cfg),
+  ],
+  cols=2,
+  preset=@plot.NatureDouble,
+)
+let pdf_bytes = @plot.export_pdf(fig_svg)
+let eps_text = @plot.export_eps(fig_svg)
+let png_bytes = @plot.export_png(fig_svg, dpi=300)
+let tiff_bytes = @plot.export_tiff(fig_svg, dpi=300)
+```
+
+## 生成図ショーケース
+
+以下はすべて本パッケージの `compose_figure_svg` により Pure MoonBit で直接生成された 3 種類のマルチパネル論文図です。
+
+<figure class="figure-card">
+  <img src="/moonMatlib/figures/rietveld_xps.svg" alt="Nature Double Column 2 パネル図: P25 TiO2 リートベルト精密化と Ti 2p XPS" />
+  <figcaption>図 1: <code>NatureDouble</code>（183 mm）2 パネル構成 — <code>MultiPhaseRietveld</code> と <code>XpsFit</code>。</figcaption>
+</figure>
+
+<figure class="figure-card">
+  <img src="/moonMatlib/figures/crystal_tem_pdf.svg" alt="4 パネル図: アナターゼ結晶 3D・Si [110] SAED・ステレオ投影・ルチル X線 PDF" />
+  <figcaption>図 2: 2×2 マルチパネル構成 — <code>CrystalPanel</code>・<code>SaedPanel</code>・<code>StereogramPanel</code>・<code>PdfPanel</code>。</figcaption>
+</figure>
+
+<figure class="figure-card">
+  <img src="/moonMatlib/figures/characterization_suite.svg" alt="6 パネル材料評価スイート: EXAFS・XRR/SLD・RSM・AFM・EIS・Raman" />
+  <figcaption>図 3: 3×2 マルチパネル構成 — <code>ExafsRPanel</code>・<code>XrrPanel</code>（SLD 挿入図付き）・<code>RsmPanel</code>（緩和線付き）・<code>AfmPanel</code>・<code>EisNyquistPanel</code>・<code>RamanPanel</code>。</figcaption>
+</figure>

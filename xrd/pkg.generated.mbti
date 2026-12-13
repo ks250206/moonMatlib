@@ -1,0 +1,465 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "ks250206/moonMatlib/xrd"
+
+import {
+  "ks250206/moonMatlib/crystal",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn analyze_rsm_peak(RsmMap, Double, Double, Double, Double, Int32, Int32, Int32) -> RsmPeakAnalysis raise XrdError
+
+pub fn compute_rietveld_metrics(Array[Double], Array[Double], Array[Double], Int32) -> RietveldMetrics
+
+pub fn correct_instrumental_fwhm(Double, Double, mode? : BroadeningSubtraction) -> Double
+
+pub fn epitaxial_relaxation(RsmPeakAnalysis, RsmPeakAnalysis, Double, Double) -> EpitaxialStrainResult raise XrdError
+
+pub fn estimate_background_snip(Array[Double], Array[Double], half_window? : Int32, decreasing? : Bool, count_transform? : Bool) -> Array[Double] raise XrdError
+
+pub fn evaluate_reflections(@crystal.CrystalStructure, Array[ReflectionIndex], Double, Double, Double, monochromator_2theta? : Double?, preferred_orientation? : PreferredOrientation?, anomalous? : Map[String, AnomalousDispersion], min_f_sq? : Double) -> Array[Reflection] raise XrdError
+
+pub fn gaussian_profile(Double, Double) -> Double
+
+pub fn generate_reflection_indices(@crystal.Lattice, @crystal.SpaceGroup, Double) -> Array[ReflectionIndex] raise XrdError
+
+pub fn generate_reflections(@crystal.CrystalStructure, DiffractionConfig) -> Array[Reflection] raise XrdError
+
+pub fn hill_howard_quantification(Array[@crystal.CrystalStructure], Array[Double]) -> (Array[Double], Array[Double])
+
+pub fn lookup_form_factor(@crystal.Species) -> FormFactorCoeffs raise XrdError
+
+pub fn lorentz_polarization(Double, monochromator_2theta? : Double?) -> Double
+
+pub fn lorentzian_profile(Double, Double) -> Double
+
+pub fn microstructure_from_profile(ProfileParams, Double, u_inst? : Double, w_inst? : Double, ref_two_theta_deg? : Double, k_shape? : Double) -> ProfileMicrostructure raise XrdError
+
+pub fn omega_2theta_to_q(Double, Double, Double) -> (Double, Double) raise XrdError
+
+pub fn parse_xrd_xy(String) -> ObservedPattern raise XrdError
+
+pub fn parse_xrdml(String) -> ObservedPattern raise XrdError
+
+pub fn pseudo_voigt_profile(Double, Double, Double) -> Double
+
+pub fn q_to_omega_2theta(Double, Double, Double) -> (Double, Double) raise XrdError
+
+pub fn refine_lebail(@crystal.Lattice, @crystal.SpaceGroup, Array[Double], Array[Double], DiffractionConfig, ProfileParams, BackgroundParams, initial_zero_shift? : Double, refine_lattice? : Bool, refine_zero_shift? : Bool, refine_background? : Bool, refine_profile_u? : Bool, refine_profile_v? : Bool, refine_profile_w? : Bool, refine_profile_eta? : Bool, refine_profile_asymmetry? : Bool, outer_cycles? : Int32, lebail_iters? : Int32, options? : RietveldOptions) -> LeBailResult raise XrdError
+
+pub fn refine_multiphase_rietveld(Array[PhaseSpec], Array[Double], Array[Double], DiffractionConfig, BackgroundParams, initial_zero_shift? : Double, refine_zero_shift? : Bool, refine_background? : Bool, options? : RietveldOptions) -> MultiPhaseRietveldResult raise XrdError
+
+pub fn refine_rietveld(@crystal.CrystalStructure, Array[Double], Array[Double], DiffractionConfig, ProfileParams, BackgroundParams, initial_scale? : Double, initial_zero_shift? : Double, flags? : RefinementFlags, options? : RietveldOptions) -> RietveldResult raise XrdError
+
+pub fn rsm_from_scans(Array[Double], Array[Double], Array[Double], Double, Double, Double, Int32, Double, Double, Int32) -> RsmMap raise XrdError
+
+pub fn rsm_q_grid(Double, Double, Int32) -> Array[Double] raise XrdError
+
+pub fn scales_from_weight_fractions(Array[@crystal.CrystalStructure], Array[Double], total_intensity_scale? : Double) -> Array[Double] raise XrdError
+
+pub fn scherrer_size_nm(Double, Double, Double, fwhm_inst_deg? : Double, k_shape? : Double, subtraction? : BroadeningSubtraction) -> Double raise XrdError
+
+pub fn simulate_epitaxial_rsm(Array[Double], Array[Double], Array[EpitaxialPeakSpec], wavelength? : Double, ctr_intensity? : Double, background? : Double) -> RsmMap raise XrdError
+
+pub fn simulate_multiphase(Array[PhaseSpec], Array[Double], DiffractionConfig, background? : BackgroundParams, zero_shift? : Double) -> (Array[Double], Array[Array[Double]]) raise XrdError
+
+pub fn simulate_pattern(@crystal.CrystalStructure, Array[Double], DiffractionConfig, ProfileParams, background? : BackgroundParams, scale? : Double, zero_shift? : Double) -> PowderPattern raise XrdError
+
+pub fn simulate_pdf(@crystal.CrystalStructure, config? : PdfConfig) -> PdfPattern raise XrdError
+
+pub fn structure_factor(@crystal.CrystalStructure, Int32, Int32, Int32, anomalous? : Map[String, AnomalousDispersion]) -> (Double, Double) raise XrdError
+
+pub fn tch_fwhm_eta(Double, Double) -> (Double, Double)
+
+pub fn two_theta_grid(Double, Double, Double) -> Array[Double] raise XrdError
+
+pub fn williamson_hall_analysis(Array[PeakWidthInput], Double, k_shape? : Double, subtraction? : BroadeningSubtraction) -> WilliamsonHallResult raise XrdError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror XrdError {
+  UnknownScatterer(String)
+  InvalidRadiation(String)
+  InvalidRange(String)
+  InvalidProfile(String)
+  RefinementFailed(String)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub struct AnomalousDispersion {
+  f_prime : Double
+  f_double_prime : Double
+}
+pub fn AnomalousDispersion::zero() -> Self
+
+#derive(@debug.Debug)
+pub struct BackgroundParams {
+  coeffs : Array[Double]
+}
+pub fn BackgroundParams::chebyshev(Array[Double]) -> Self
+pub fn BackgroundParams::constant(Double) -> Self
+pub fn BackgroundParams::eval(Self, Double, Double, Double) -> Double
+
+#derive(Eq, @debug.Debug)
+pub(all) enum BroadeningSubtraction {
+  Gaussian
+  Lorentzian
+  VoigtApprox
+}
+
+#derive(@debug.Debug)
+pub struct DiffractionConfig {
+  radiation : Radiation
+  two_theta_min : Double
+  two_theta_max : Double
+  monochromator_2theta : Double?
+  preferred_orientation : PreferredOrientation?
+  anomalous : Map[String, AnomalousDispersion]
+  min_f_sq : Double
+}
+pub fn DiffractionConfig::default(radiation? : Radiation, two_theta_min? : Double, two_theta_max? : Double, monochromator_2theta? : Double?, preferred_orientation? : PreferredOrientation?, min_f_sq? : Double) -> Self
+
+#derive(@debug.Debug)
+pub struct EpitaxialPeakSpec {
+  name : String
+  qx_center : Double
+  qz_center : Double
+  intensity : Double
+  fwhm_qx : Double
+  fwhm_qz : Double
+  mosaic_tilt_deg : Double
+  eta : Double
+}
+pub fn EpitaxialPeakSpec::from_lattice(String, Double, Double, Int32, Int32, Int32, Double, fwhm_qx? : Double, fwhm_qz? : Double, mosaic_tilt_deg? : Double, eta? : Double) -> Self raise XrdError
+pub fn EpitaxialPeakSpec::new(String, Double, Double, Double, fwhm_qx? : Double, fwhm_qz? : Double, mosaic_tilt_deg? : Double, eta? : Double) -> Self raise XrdError
+
+#derive(@debug.Debug)
+pub struct EpitaxialStrainResult {
+  a_film : Double
+  c_film : Double
+  a_sub : Double
+  c_sub : Double
+  eps_xx : Double
+  eps_zz : Double
+  relaxation_pct : Double
+  mismatch : Double
+  pseudomorphic_line : ((Double, Double), (Double, Double))
+  relaxed_line : ((Double, Double), (Double, Double))
+}
+
+#derive(Eq, @debug.Debug)
+pub struct FormFactorCoeffs {
+  label : String
+  a : FixedArray[Double]
+  b : FixedArray[Double]
+  c : Double
+}
+pub fn FormFactorCoeffs::eval(Self, Double) -> Double
+
+#derive(@debug.Debug)
+pub struct LeBailReflection {
+  h : Int32
+  k : Int32
+  l : Int32
+  d_spacing : Double
+  two_theta : Double
+  multiplicity : Int32
+  lp_factor : Double
+  extracted_intensity : Double
+  extracted_f_sq : Double
+}
+
+#derive(@debug.Debug)
+pub struct LeBailResult {
+  converged : Bool
+  lattice : @crystal.Lattice
+  space_group : @crystal.SpaceGroup
+  zero_shift : Double
+  profile : ProfileParams
+  background : BackgroundParams
+  two_theta : Array[Double]
+  y_obs : Array[Double]
+  y_calc : Array[Double]
+  y_bg : Array[Double]
+  y_diff : Array[Double]
+  reflections : Array[LeBailReflection]
+  metrics : RietveldMetrics
+  parameter_names : Array[String]
+  parameter_values : Array[Double]
+  parameter_esds : Array[Double]?
+}
+
+#derive(@debug.Debug)
+pub struct MultiPhaseRietveldResult {
+  phases : Array[RefinedPhase]
+  background : BackgroundParams
+  zero_shift : Double
+  two_theta : Array[Double]
+  y_calc : Array[Double]
+  y_background : Array[Double]
+  residuals : Array[Double]
+  metrics : RietveldMetrics
+  parameter_names : Array[String]
+  parameter_values : Array[Double]
+  parameter_esds : Array[Double]?
+  iterations : Int32
+  converged : Bool
+}
+
+#derive(@debug.Debug)
+pub struct ObservedPattern {
+  two_theta : Array[Double]
+  intensity : Array[Double]
+  sigma : Array[Double]?
+  radiation : Radiation?
+}
+
+#derive(@debug.Debug)
+pub struct PdfConfig {
+  r_min : Double
+  r_max : Double
+  r_step : Double
+  q_max : Double
+  q_damp : Double
+  delta1 : Double
+  delta2 : Double
+}
+pub fn PdfConfig::default(r_min? : Double, r_max? : Double, r_step? : Double, q_max? : Double, q_damp? : Double, delta1? : Double, delta2? : Double) -> Self
+
+#derive(@debug.Debug)
+pub struct PdfPattern {
+  r : Array[Double]
+  g_of_r : Array[Double]
+  rdf_of_r : Array[Double]
+  rho0 : Double
+}
+
+#derive(@debug.Debug)
+pub struct PeakWidthInput {
+  two_theta_deg : Double
+  fwhm_obs_deg : Double
+  fwhm_inst_deg : Double
+  hkl_label : String
+}
+pub fn PeakWidthInput::new(Double, Double, fwhm_inst_deg? : Double, hkl_label? : String) -> Self
+
+#derive(@debug.Debug)
+pub struct PhaseSpec {
+  name : String
+  structure : @crystal.CrystalStructure
+  profile : ProfileParams
+  initial_scale : Double
+  refine_scale : Bool
+  refine_lattice : Bool
+  refine_profile_w : Bool
+  refine_profile_eta : Bool
+  refine_positions : Bool
+  refine_b_iso : Bool
+}
+pub fn PhaseSpec::new(String, @crystal.CrystalStructure, ProfileParams, initial_scale? : Double, refine_scale? : Bool, refine_lattice? : Bool, refine_profile_w? : Bool, refine_profile_eta? : Bool, refine_positions? : Bool, refine_b_iso? : Bool) -> Self
+
+#derive(@debug.Debug)
+pub struct PowderPattern {
+  two_theta : Array[Double]
+  intensity : Array[Double]
+  background : Array[Double]
+  reflections : Array[Reflection]
+}
+
+#derive(Eq, @debug.Debug)
+pub struct PreferredOrientation {
+  h : Int32
+  k : Int32
+  l : Int32
+  r : Double
+}
+pub fn PreferredOrientation::new(Int32, Int32, Int32, Double) -> Self
+
+#derive(@debug.Debug)
+pub struct ProfileMicrostructure {
+  gaussian_strain_pct : Double
+  apparent_size_nm : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ProfileModel {
+  PseudoVoigt
+  ThompsonCoxHastings
+}
+
+#derive(@debug.Debug)
+pub struct ProfileParams {
+  model : ProfileModel
+  u : Double
+  v : Double
+  w : Double
+  eta0 : Double
+  eta1 : Double
+  asymmetry : Double
+  cutoff_fwhm : Double
+}
+pub fn ProfileParams::eval_at(Self, Double, Double) -> Double
+pub fn ProfileParams::fwhm_and_eta(Self, Double) -> (Double, Double)
+pub fn ProfileParams::pseudo_voigt(u? : Double, v? : Double, w? : Double, eta0? : Double, eta1? : Double, asymmetry? : Double, cutoff_fwhm? : Double) -> Self
+pub fn ProfileParams::tch(u? : Double, v? : Double, w? : Double, x? : Double, y? : Double, asymmetry? : Double, cutoff_fwhm? : Double) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Radiation {
+  CuKa1
+  CuKa2
+  CuKa
+  MoKa1
+  MoKa
+  CoKa1
+  FeKa1
+  Custom(Double)
+  Doublet(Double, Double, Double)
+}
+pub fn Radiation::components(Self) -> Array[(Double, Double)] raise XrdError
+pub fn Radiation::wavelength_angstrom(Self) -> Double
+
+#derive(@debug.Debug)
+pub struct RefinedPhase {
+  name : String
+  structure : @crystal.CrystalStructure
+  profile : ProfileParams
+  scale : Double
+  weight_percent : Double
+  volume_percent : Double
+  bragg_intensity : Array[Double]
+  reflections : Array[Reflection]
+}
+
+#derive(Eq, @debug.Debug)
+pub struct RefinementFlags {
+  refine_scale : Bool
+  refine_zero_shift : Bool
+  refine_background : Bool
+  refine_lattice : Bool
+  refine_profile_u : Bool
+  refine_profile_v : Bool
+  refine_profile_w : Bool
+  refine_profile_eta : Bool
+  refine_profile_asymmetry : Bool
+  refine_positions : Bool
+  refine_b_iso : Bool
+  refine_aniso_u : Bool
+  refine_occupancies : Bool
+}
+pub fn RefinementFlags::basic(refine_scale? : Bool, refine_zero_shift? : Bool, refine_background? : Bool, refine_lattice? : Bool, refine_profile_u? : Bool, refine_profile_v? : Bool, refine_profile_w? : Bool, refine_profile_eta? : Bool, refine_profile_asymmetry? : Bool, refine_positions? : Bool, refine_b_iso? : Bool, refine_aniso_u? : Bool, refine_occupancies? : Bool) -> Self
+
+#derive(@debug.Debug)
+pub struct Reflection {
+  h : Int32
+  k : Int32
+  l : Int32
+  d_spacing : Double
+  two_theta : Double
+  sin_theta_over_lambda : Double
+  multiplicity : Int32
+  f_re : Double
+  f_im : Double
+  f_sq : Double
+  lp_factor : Double
+  pref_orient : Double
+  intensity : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub struct ReflectionIndex {
+  h : Int32
+  k : Int32
+  l : Int32
+  multiplicity : Int32
+}
+
+#derive(@debug.Debug)
+pub struct RietveldMetrics {
+  r_p : Double
+  r_wp : Double
+  r_exp : Double
+  gof : Double
+  chi_sq : Double
+  free_parameters : Int32
+  observations : Int32
+}
+
+#derive(@debug.Debug)
+pub struct RietveldOptions {
+  max_iterations : Int32
+  max_evaluations : Int32
+  gradient_tolerance : Double
+  step_tolerance : Double
+  cost_tolerance : Double
+  difference_step : Double
+  weights : Array[Double]?
+}
+pub fn RietveldOptions::default(max_iterations? : Int32, max_evaluations? : Int32, gradient_tolerance? : Double, step_tolerance? : Double, cost_tolerance? : Double, difference_step? : Double, weights? : Array[Double]?) -> Self
+
+#derive(@debug.Debug)
+pub struct RietveldResult {
+  structure : @crystal.CrystalStructure
+  profile : ProfileParams
+  background : BackgroundParams
+  scale : Double
+  zero_shift : Double
+  pattern : PowderPattern
+  residuals : Array[Double]
+  metrics : RietveldMetrics
+  parameter_names : Array[String]
+  parameter_values : Array[Double]
+  parameter_esds : Array[Double]?
+  iterations : Int32
+  converged : Bool
+}
+
+#derive(@debug.Debug)
+pub struct RsmMap {
+  qx : Array[Double]
+  qz : Array[Double]
+  intensity : Array[Double]
+  wavelength : Double
+}
+pub fn RsmMap::at(Self, Int32, Int32) -> Double
+pub fn RsmMap::nx(Self) -> Int32
+pub fn RsmMap::nz(Self) -> Int32
+
+#derive(@debug.Debug)
+pub struct RsmPeakAnalysis {
+  qx_centroid : Double
+  qz_centroid : Double
+  peak_intensity : Double
+  fwhm_qx : Double
+  fwhm_qz : Double
+  h : Int32
+  k : Int32
+  l : Int32
+  a_inplane : Double
+  c_outplane : Double
+}
+
+#derive(@debug.Debug)
+pub struct WilliamsonHallPoint {
+  x_4sin_theta : Double
+  y_beta_cos_theta : Double
+  two_theta_deg : Double
+  beta_sample_deg : Double
+  hkl_label : String
+}
+
+#derive(@debug.Debug)
+pub struct WilliamsonHallResult {
+  crystallite_size_nm : Double
+  microstrain : Double
+  microstrain_pct : Double
+  intercept : Double
+  slope : Double
+  r_squared : Double
+  points : Array[WilliamsonHallPoint]
+  fit_y : Array[Double]
+}
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,206 @@
+---
+title: 概要・インストール
+description: moonMatlib の導入方法、moon.mod / moon.pkg の設定、Native / Wasm-GC / JS ターゲット、最初の結晶・XRD・プロット出力コードと examples/pub_figure の実行手順。
+---
+
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+
+`moonMatlib` は、結晶構造・回折・分光・電気化学・顕微鏡画像解析・論文図作成までを一貫して扱う **Pure MoonBit** 材料科学ライブラリです。外部 C ライブラリや Python ランタイムへの必須依存を持たないため、ローカル CLI（Native）からブラウザ内解析ツール（Wasm-GC / JS）まで同一コードでビルドできます。
+
+## インストールとモジュール設定
+
+### 1. `moon.mod` への追加
+
+プロジェクトの `moon.mod` に `ks250206/moonMatlib` を追加するか、`moon add` コマンドを使用します。
+
+```bash
+moon add ks250206/moonMatlib
+```
+
+`moon.mod` の記述例：
+
+```moonbit
+name = "your-org/your-materials-app"
+version = "0.1.0"
+preferred_target = "wasm-gc"
+
+import {
+  "ks250206/moonMatlib@0.1.0",
+}
+```
+
+### 2. `moon.pkg` で使用するパッケージをインポート
+
+`moonMatlib` は用途別に 11 個のサブパッケージへ分割されています。必要なパッケージのみを `moon.pkg` に記載します。
+
+```moonbit
+import {
+  "ks250206/moonMatlib/crystal",
+  "ks250206/moonMatlib/xrd",
+  "ks250206/moonMatlib/plot",
+}
+
+supported_targets = "+native+js+wasm-gc"
+pkgtype(kind: "executable")
+```
+
+## 対応ターゲット・対応 OS マトリクス
+
+`moonMatlib` は外部 C FFI を一切使用しない Pure MoonBit 実装のため、クロスプラットフォームに動作します。各パッケージのターゲットおよび対応 OS は以下の通りです。
+
+| パッケージ | `wasm-gc` | `wasm`（linear） | `js` | `native`（対応 OS） | 備考 |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **`crystal`** | ✅ | ✅ | ✅ | ✅ Linux / macOS / Windows | ブラウザ / Node / Wasmtime / Deno / Bun 全対応 |
+| **`xrd`** | ✅ | ✅ | ✅ | ✅ Linux / macOS / Windows | Pure MoonBit（C FFI 不要） |
+| **`xrr`** | ✅ | ✅ | ✅ | ✅ Linux / macOS / Windows | Pure MoonBit（C FFI 不要） |
+| **`tem`** | ✅ | ✅ | ✅ | ✅ Linux / macOS / Windows | Pure MoonBit（C FFI 不要） |
+| **`xps`** | ✅ | ✅ | ✅ | ✅ Linux / macOS / Windows | Pure MoonBit（C FFI 不要） |
+| **`xafs`** | ✅ | ✅ | ✅ | ✅ Linux / macOS / Windows | Pure MoonBit（C FFI 不要） |
+| **`raman`** | ✅ | ✅ | ✅ | ✅ Linux / macOS / Windows | Pure MoonBit（C FFI 不要） |
+| **`eis`** | ✅ | ✅ | ✅ | ✅ Linux / macOS / Windows | Pure MoonBit（C FFI 不要） |
+| **`afm`** | ✅ | ✅ | ✅ | ✅ Linux / macOS / Windows | Pure MoonBit（C FFI 不要） |
+| **`sem`** | ✅ | ❌ | ✅ | ✅ Linux / macOS / Windows | `riantr/moonbit_image` 依存（`wasm-gc` 推奨） |
+| **`plot`** | ✅ | ❌ | ✅ | ✅ Linux / macOS / Windows | 全フォーマットをメモリ上 `String`/`Bytes` で完結 |
+
+- **`native` 対応 OS / アーキテクチャ**: **Linux** (x86\_64 / arm64)、**macOS** (Apple Silicon / Intel)、**Windows** (x86\_64)
+- **`wasm-gc` 実行環境**: ブラウザ（Chrome / Firefox / Safari）、Node.js、Wasmtime
+- **`js` 実行環境**: ブラウザ、Node.js、Deno、Bun
+- **`sem` / `plot` の `wasm`（linear）非対応について**: `riantr/moonbit_image` を利用するため `supported_targets = "+native+js+wasm-gc"` となっています。WebAssembly 向けには **`wasm-gc`** を指定してください。なお、`examples/pub_figure` のファイル書き出し処理のみ `moonbitlang/x/fs` を使用しています。
+
+### ビルド・テストコマンド
+
+<Tabs>
+  <TabItem label="Wasm-GC（推奨・ブラウザ向け）">
+    ```bash
+    moon check --target wasm-gc --deny-warn
+    moon test --target wasm-gc
+    moon build --target wasm-gc
+    ```
+  </TabItem>
+  <TabItem label="JavaScript（Node.js / Web）">
+    ```bash
+    moon check --target js --deny-warn
+    moon test --target js
+    moon build --target js
+    ```
+  </TabItem>
+  <TabItem label="Native（高速 CLI・バッチ解析）">
+    ```bash
+    moon check --target native --deny-warn
+    moon test --target native
+    moon build --target native
+    ```
+  </TabItem>
+</Tabs>
+
+<Aside type="note" title="ターゲット選定の目安">
+  ファイルシステム入出力を伴う大量バッチ精密化や高 DPI 画像エクスポートには **Native**、Web アプリやブラウザ内プレビューには **Wasm-GC** または **JS** が適しています。すべての計算エンジンと SVG / PDF / EPS / PNG バイト列生成は全ターゲットで同一に動作します。
+</Aside>
+
+## クイックスタート：結晶構造 → XRD 精密化 → 論文品質 SVG 出力
+
+次の例では、ルチル型 $\text{TiO}_2$（空間群 $P4_2/mnm$, No. 136）を構築し、粉末 XRD パターンのシミュレーション、リートベルト精密化、そして Nature 1 カラム幅の SVG 図生成までを一気に行います。
+
+```moonbit
+fn main {
+  try {
+    // 1. 空間群と格子から結晶構造を定義
+    let sg = @crystal.SpaceGroup::from_hm("P 4_2/m n m")
+    let rutile = @crystal.CrystalStructure::new(
+      "Rutile TiO2",
+      @crystal.Lattice::tetragonal(4.5937, 2.9587),
+      sg,
+      [
+        @crystal.Site::single("Ti1", "Ti4+", @crystal.Vec3::zero(), b_iso=0.5),
+        @crystal.Site::single(
+          "O1",
+          "O2-",
+          @crystal.Vec3::new(0.3048, 0.3048, 0.0),
+          b_iso=0.7,
+        ),
+      ],
+    )
+
+    // 2. Wyckoff 位置や理論密度を確認
+    println("Wyckoff: \{rutile.wyckoff_labels()}")
+    println("Density: \{rutile.density_g_cm3()} g/cm^3")
+
+    // 3. Cu Kα 粉末 XRD パターンをシミュレーション
+    let two_theta = @xrd.two_theta_grid(20.0, 80.0, 0.05)
+    let cfg = @xrd.DiffractionConfig::default(
+      radiation=@xrd.CuKa,
+      two_theta_min=18.0,
+      two_theta_max=82.0,
+    )
+    let prof = @xrd.ProfileParams::pseudo_voigt(
+      u=0.01,
+      v=0.0,
+      w=0.05,
+      eta0=0.45,
+    )
+    let bg = @xrd.BackgroundParams::chebyshev([150.0, -30.0, 10.0])
+    let sim = @xrd.simulate_pattern(rutile, two_theta, cfg, prof, background=bg)
+
+    // 4. 格子定数・背景・ゼロ点シフトを空間群拘束付きでリートベルト精密化
+    let init_struct = @crystal.CrystalStructure::new(
+      "Rutile init",
+      @crystal.Lattice::tetragonal(4.61, 2.94),
+      sg,
+      rutile.asymmetric_sites,
+    )
+    let res = @xrd.refine_rietveld(
+      init_struct,
+      two_theta,
+      sim.intensity,
+      cfg,
+      prof,
+      @xrd.BackgroundParams::chebyshev([120.0, 0.0, 0.0]),
+      flags=@xrd.RefinementFlags::basic(
+        refine_scale=true,
+        refine_zero_shift=true,
+        refine_background=true,
+        refine_lattice=true,
+      ),
+    )
+    println("Rwp = \{res.metrics.r_wp} %, GOF = \{res.metrics.gof}")
+
+    // 5. Nature 1 カラム品質の SVG 図を生成
+    let svg = @plot.plot_rietveld_svg(
+      two_theta,
+      sim.intensity,
+      res,
+      config=@plot.XrdPlotConfig::default(
+        preset=@plot.NatureSingle,
+        title="Rutile TiO_{2} (Cu K\u03b1)",
+        show_hkl_labels=true,
+      ),
+    )
+    println("Generated SVG bytes: \{svg.length()}")
+  } catch {
+    e => println("Error: \{e}")
+  }
+}
+```
+
+## サンプルプログラム `examples/pub_figure` の実行
+
+リポジトリ同梱の `examples/pub_figure` は、多相 P25 $\text{TiO}_2$ リートベルト精密化・$\text{Ti } 2p$ XPS 分離・アナターゼ結晶 3D 描画・Si `[110]` SAED・ステレオ投影・ルチル PDF・EXAFS・XRR/SLD・RSM・AFM・EIS・ラマン分光をまとめて実行し、複数フォーマットで書き出す総合デモです。
+
+```bash
+# 標準出力へ 2 パネル SVG（Rietveld + XPS）を出力
+moon run examples/pub_figure --target native > figure.svg
+
+# プレフィックスを指定して全フォーマット＋全 3 種類のマルチパネル図を書き出し
+# 出力: figure.{svg,pdf,eps,png,tiff,jpg}
+#       figure_crystal_tem.{svg,pdf,png}
+#       figure_suite.{svg,pdf,png}
+moon run examples/pub_figure --target native -- figure
+```
+
+出力される図は、トップページに掲載されている 3 枚の論文品質図と同一のパイプラインで生成されています。
+
+## 次のステップ
+
+- 設計思想や依存関係・座標規約を理解する → [アーキテクチャ設計](/moonMatlib/ja/guides/architecture/)
+- 結晶学モジュールから詳しく学ぶ → [`crystal` リファレンス](/moonMatlib/ja/reference/crystal/)
+- 論文品質のマルチパネル図と出力形式を見る → [`plot` リファレンス](/moonMatlib/ja/reference/plot/)

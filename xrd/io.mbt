@@ -1,0 +1,316 @@
+///|
+/// Experimental powder XRD file parsers:
+/// - Delimited XY / XYE / CSV / TSV text formats (auto-skipping headers & comments)
+/// - Malvern PANalytical XRDML (`.xrdml`) XML format
+
+///|
+/// Parsed experimental powder XRD scan data.
+#derive(Debug)
+pub struct ObservedPattern {
+  two_theta : Array[Double]
+  intensity : Array[Double]
+  /// Optional per-point standard deviations (e.g. from 3-column `.xye` files).
+  sigma : Array[Double]?
+  radiation : Radiation?
+}
+
+///|
+fn split_lines(text : String) -> Array[String] {
+  let out : Array[String] = []
+  let cur = StringBuilder()
+  for ch in text {
+    if ch == '\n' {
+      out.push(cur.to_string())
+      cur.reset()
+    } else if ch != '\r' {
+      cur.write_char(ch)
+    }
+  }
+  if !cur.is_empty() {
+    out.push(cur.to_string())
+  }
+  out
+}
+
+///|
+fn split_delimited_fields(line : String) -> Array[String] {
+  let out : Array[String] = []
+  let cur = StringBuilder()
+  for ch in line {
+    if ch == ' ' || ch == '\t' || ch == ',' || ch == ';' {
+      if !cur.is_empty() {
+        out.push(cur.to_string())
+        cur.reset()
+      }
+    } else {
+      cur.write_char(ch)
+    }
+  }
+  if !cur.is_empty() {
+    out.push(cur.to_string())
+  }
+  out
+}
+
+///|
+fn try_parse_double(s : String) -> Double? {
+  let v = @string.parse_double(s) catch { _ => return None }
+  if v.is_nan() || v.is_inf() {
+    None
+  } else {
+    Some(v)
+  }
+}
+
+///|
+/// Parses 2-column (`2theta, intensity`) or 3-column (`2theta, intensity, sigma`)
+/// XY / XYE / CSV / TSV powder XRD data, skipping comments and text header lines.
+pub fn parse_xrd_xy(text : String) -> ObservedPattern raise XrdError {
+  let lines = split_lines(text)
+  let tt : Array[Double] = []
+  let iy : Array[Double] = []
+  let sig : Array[Double] = []
+  let mut has_sigma = true
+  for line in lines {
+    let fields = split_delimited_fields(line)
+    if fields.length() < 2 {
+      continue
+    }
+    let f0 = fields[0]
+    if f0.has_prefix("#") ||
+      f0.has_prefix("!") ||
+      f0.has_prefix(";") ||
+      f0.has_prefix("//") {
+      continue
+    }
+    match (try_parse_double(fields[0]), try_parse_double(fields[1])) {
+      (Some(x), Some(y)) => {
+        tt.push(x)
+        iy.push(y)
+        if fields.length() >= 3 {
+          match try_parse_double(fields[2]) {
+            Some(s) => sig.push(s)
+            None => has_sigma = false
+          }
+        } else {
+          has_sigma = false
+        }
+      }
+      _ => continue
+    }
+  }
+  if tt.length() < 2 {
+    raise InvalidRange("XY/CSV XRD input contains fewer than 2 numeric rows")
+  }
+  let sigma = if has_sigma && sig.length() == tt.length() {
+    Some(sig)
+  } else {
+    None
+  }
+  { two_theta: tt, intensity: iy, sigma, radiation: None, }
+}
+
+///|
+fn find_substring(haystack : String, needle : String, start : Int32) -> Int32 {
+  let h = haystack.to_array()
+  let n = needle.to_array()
+  let hlen = h.length()
+  let nlen = n.length()
+  if nlen == 0 || start + nlen > hlen {
+    return -1
+  }
+  for i = start; i <= hlen - nlen; i = i + 1 {
+    let mut ok = true
+    for j = 0; j < nlen; j = j + 1 {
+      if h[i + j] != n[j] {
+        ok = false
+        break
+      }
+    }
+    if ok {
+      return i
+    }
+  }
+  -1
+}
+
+///|
+fn slice_chars(s : String, start : Int32, end_idx : Int32) -> String {
+  let chars = s.to_array()
+  let buf = StringBuilder()
+  let hi = if end_idx < chars.length() { end_idx } else { chars.length() }
+  for i = start; i < hi; i = i + 1 {
+    buf.write_char(chars[i])
+  }
+  buf.to_string()
+}
+
+///|
+/// Extracts the inner text of the first XML element matching `<tag ...>...</tag>`.
+fn extract_xml_tag_content(
+  xml : String,
+  tag : String,
+  from~ : Int32 = 0,
+) -> (String, Int32)? {
+  let open_prefix = "<\{tag}"
+  let pos = find_substring(xml, open_prefix, from)
+  if pos < 0 {
+    return None
+  }
+  let chars = xml.to_array()
+  let after_name = pos + open_prefix.to_array().length()
+  if after_name < chars.length() {
+    let ch = chars[after_name]
+    if ch != '>' &&
+      ch != ' ' &&
+      ch != '\t' &&
+      ch != '\n' &&
+      ch != '\r' &&
+      ch != '/' {
+      return extract_xml_tag_content(xml, tag, from=after_name)
+    }
+  }
+  let gt = find_substring(xml, ">", after_name)
+  if gt < 0 {
+    return None
+  }
+  let close_tag = "</\{tag}>"
+  let close_pos = find_substring(xml, close_tag, gt + 1)
+  if close_pos < 0 {
+    return None
+  }
+  Some(
+    (
+      slice_chars(xml, gt + 1, close_pos),
+      close_pos + close_tag.to_array().length(),
+    ),
+  )
+}
+
+///|
+fn parse_xml_double_tag(xml : String, tag : String) -> Double? {
+  match extract_xml_tag_content(xml, tag) {
+    Some((inner, _)) => {
+      let fields = split_delimited_fields(inner)
+      if fields.is_empty() {
+        None
+      } else {
+        try_parse_double(fields[0])
+      }
+    }
+    None => None
+  }
+}
+
+///|
+fn parse_xml_number_list(inner : String) -> Array[Double] raise XrdError {
+  let fields = split_delimited_fields(inner)
+  let out : Array[Double] = []
+  for f in fields {
+    match try_parse_double(f) {
+      Some(v) => out.push(v)
+      None => raise InvalidRange("invalid numeric entry '\{f}' in XRDML list")
+    }
+  }
+  out
+}
+
+///|
+/// Parses a Malvern PANalytical `.xrdml` XML powder diffraction file.
+/// Supports `<usedWavelength>`, `<positions axis="2Theta">` (`startPosition`/`endPosition` or `listPositions`),
+/// `<intensities>` or `<counts>`, and returns the first scan's `ObservedPattern`.
+pub fn parse_xrdml(xml : String) -> ObservedPattern raise XrdError {
+  // Optional wavelength extraction
+  let radiation : Radiation? = match
+    (parse_xml_double_tag(xml, "kAlpha1"), parse_xml_double_tag(xml, "kAlpha2")) {
+    (Some(l1), Some(l2)) => {
+      let ratio = parse_xml_double_tag(xml, "ratioKAlpha2KAlpha1").unwrap_or(
+        0.5,
+      )
+      if ratio > 0.0 {
+        Some(Doublet(l1, l2, ratio))
+      } else {
+        Some(Custom(l1))
+      }
+    }
+    (Some(l1), None) => Some(Custom(l1))
+    _ => None
+  }
+  let dp_block = match extract_xml_tag_content(xml, "dataPoints") {
+    Some((inner, _)) => inner
+    None => raise InvalidRange("XRDML file missing <dataPoints> element")
+  }
+  // Extract intensities or counts
+  let intensities = match extract_xml_tag_content(dp_block, "intensities") {
+    Some((inner, _)) => parse_xml_number_list(inner)
+    None =>
+      match extract_xml_tag_content(dp_block, "counts") {
+        Some((inner, _)) => parse_xml_number_list(inner)
+        None =>
+          raise InvalidRange(
+            "XRDML <dataPoints> missing <intensities> or <counts>",
+          )
+      }
+  }
+  let n = intensities.length()
+  if n < 2 {
+    raise InvalidRange("XRDML contains fewer than 2 intensity points")
+  }
+  // Find <positions axis="2Theta"> block (or first <positions>)
+  let pos_block = {
+    let mut found : String? = None
+    let mut cursor = 0
+    while true {
+      let idx = find_substring(dp_block, "<positions", cursor)
+      if idx < 0 {
+        break
+      }
+      let gt = find_substring(dp_block, ">", idx)
+      let close = find_substring(dp_block, "</positions>", gt + 1)
+      if gt < 0 || close < 0 {
+        break
+      }
+      let header = slice_chars(dp_block, idx, gt + 1)
+      let body = slice_chars(dp_block, gt + 1, close)
+      if find_substring(header, "2Theta", 0) >= 0 {
+        found = Some(body)
+        break
+      }
+      if found is None {
+        found = Some(body)
+      }
+      cursor = close + 12
+    }
+    match found {
+      Some(b) => b
+      None => raise InvalidRange("XRDML <dataPoints> missing <positions>")
+    }
+  }
+  let two_theta = match extract_xml_tag_content(pos_block, "listPositions") {
+    Some((inner, _)) => {
+      let arr = parse_xml_number_list(inner)
+      if arr.length() != n {
+        raise InvalidRange(
+          "XRDML listPositions length (\{arr.length()}) differs from intensity count (\{n})",
+        )
+      }
+      arr
+    }
+    None =>
+      match
+        (
+          parse_xml_double_tag(pos_block, "startPosition"),
+          parse_xml_double_tag(pos_block, "endPosition"),
+        ) {
+        (Some(start_pos), Some(end_pos)) => {
+          let step = (end_pos - start_pos) / (n - 1).to_double()
+          Array::makei(n, fn(i) { start_pos + i.to_double() * step })
+        }
+        _ =>
+          raise InvalidRange(
+            "XRDML <positions> missing startPosition/endPosition or listPositions",
+          )
+      }
+  }
+  { two_theta, intensity: intensities, sigma: None, radiation, }
+}

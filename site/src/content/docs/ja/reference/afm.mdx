@@ -1,0 +1,84 @@
+---
+title: afm — AFM 表面形状・粗さ解析
+description: ks250206/moonMatlib/afm パッケージの完全リファレンス。GSF/ASCII グリッド入出力、平面・多項式レベリング、走査線補正・スカー除去、ISO 25178 粗さパラメータ、断面プロファイル・ステップ高さ、グレイン抽出、高さ相関関数 H(r)。
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+`ks250206/moonMatlib/afm` は、原子間力顕微鏡（AFM）の 2 次元高さ像に対する Gwyddion 相当の前処理（傾き・湾曲レベリング、走査線ドリフト補正、スカー除去）と定量表面形状解析（ISO 25178 面粗さ、原子ステップ高さ測定、島・グレイン抽出、高さ相関関数 $H(r)$）を Pure MoonBit で提供するパッケージです。
+
+## 対応ターゲット・対応 OS
+
+| ターゲット | 対応 | 動作環境・備考 |
+| :--- | :---: | :--- |
+| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
+| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム |
+| **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
+| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
+
+## 1. 高さ像表現（`AfmImage`）と GSF / ASCII グリッド入出力
+
+`AfmImage` は走査ピクセル数 `(nx, ny)`、実空間サイズ `(width_nm, height_nm)` $[\text{nm}]$、および行優先（`y * nx + x`）の高さ配列 `z_nm : Array[Double]` $[\text{nm}]$ を保持します。
+
+- `AfmImage::new(nx, ny, width_nm, height_nm, z_nm)` — バリデーション付きコンストラクタ
+- `AfmImage::get(x, y)` / `dx_nm()` / `dy_nm()` — 画素高さ参照と X/Y 画素ピッチ取得
+- `AfmImage::from_ascii_grid(text)` / `from_ascii_grid(text)` — Gwyddion Simple Field（GSF）テキストヘッダ＋ASCII 行列形式の読み込み
+- `AfmImage::to_ascii_grid()` / `to_ascii_grid(img)` — GSF ヘッダ付き ASCII グリッドへの書き出し
+
+## 2. レベリング・走査線補正・スカー除去
+
+AFM 測定特有のピエゾ熱ドリフト・試料傾斜・スキャナ湾曲（bow）・探針ジャンプによる水平スカーを段階的に除去できます。
+
+| API | 機能 |
+| :--- | :--- |
+| `level_plane(img)` | 最小二乗法による 2D 一次平面 $z_0 + a x + b y$ のフィット・減算 |
+| `level_polynomial(img, order?)` | 2D 多項式曲面（例: 2 次・3 次）フィットによるピエゾ湾曲補正 |
+| `align_rows_median(img)` | 高速走査線（各行）の中央値を揃えて低速走査方向の熱ドリフトを除去 |
+| `align_rows_poly(img, order?)` | 各走査線に対して 1D 多項式ベースラインをフィット・減算 |
+| `remove_scars(img, threshold_sigma?)` | 上下隣接行との差分から異常な水平スカー画素を検出し補間修復 |
+
+## 3. ISO 25178 面粗さパラメータ（`surface_roughness`）
+
+`surface_roughness(img)` は平均高さ基準 $\tilde{z}(x, y) = z(x, y) - \bar{z}$ に対する ISO 25178 規格の 3 次元面粗さ統計量（`SurfaceRoughness`）を一括計算します。
+
+$$
+S_a = \frac{1}{N}\sum |\tilde{z}|, \qquad S_q = \sqrt{\frac{1}{N}\sum \tilde{z}^2}, \qquad S_{sk} = \frac{1}{N S_q^3}\sum \tilde{z}^3, \qquad S_{ku} = \frac{1}{N S_q^4}\sum \tilde{z}^4
+$$
+
+- `mean_nm`: 平均高さ $\bar{z}$
+- `sa_nm`: 算術平均高さ $S_a$
+- `sq_nm`: 二乗平均平方根高さ（RMS 粗さ）$S_q$
+- `sz_nm` / `sp_nm` / `sv_nm`: 最大高さ $S_z = S_p + S_v$、最大山高さ $S_p$、最大谷深さ $S_v$
+- `skewness` ($S_{sk}$) / `kurtosis` ($S_{ku}$): 歪度と尖度（ガウス表面で $S_{sk} = 0, S_{ku} = 3$）
+
+## 4. 断面プロファイル・原子ステップ高さ・グレイン抽出・$H(r)$
+
+- **任意断面プロファイル（`extract_line_profile`）**: 始点 $(x_1, y_1)$ から終点 $(x_2, y_2)$（nm 座標）へ双一次補間でプロファイルを抽出。`strip_width_px` を指定すると垂直方向に帯幅平均してノイズを低減できます。
+- **ステップ高さ測定（`measure_step_height`）**: プロファイルを下段テラス・上段テラスへ分離し、`step_height_nm`, `lower_terrace_nm`, `upper_terrace_nm` を算出。
+- **グレイン・島構造セグメンテーション（`detect_grains`）**: 4 連結ラベリングによりしきい値以上の島構造を抽出し、個数・被覆率（`coverage_pct`）・各島の面積・円相当径・最大/平均高さ・重心（`AfmGrainStats`）を返却。
+- **高さ相関関数 $H(r)$（`height_height_correlation`）**: $H(r) = \langle [z(\mathbf{x} + \mathbf{r}) - z(\mathbf{x})]^2 \rangle \approx 2\sigma^2 \left[1 - \exp(-(r/\xi)^{2\alpha})\right]$ から RMS 界面幅 $\sigma$（`sigma_nm`）、横方向相関長 $\xi$（`xi_nm`）、粗さ指数（Hurst 指数）$\alpha$（`alpha`）を推定します。
+
+```moonbit
+// 前処理 → ISO 25178 粗さ → 断面ステップ高さ → グレイン・H(r) 解析
+let leveled = raw_afm
+  |> @afm.level_plane()
+  |> @afm.align_rows_median()
+  |> @afm.remove_scars(threshold_sigma=3.5)
+
+let rough = @afm.surface_roughness(leveled)
+println("Sa = \{rough.sa_nm} nm, Sq = \{rough.sq_nm} nm, Sku = \{rough.kurtosis}")
+
+let prof = @afm.extract_line_profile(
+  leveled, 20.0, 300.0, 580.0, 300.0, samples=120, strip_width_px=5,
+)
+let step = @afm.measure_step_height(prof)
+println("Step height = \{step.step_height_nm} nm")
+
+let grains = @afm.detect_grains(leveled, min_pixels=8)
+let hhcf = @afm.height_height_correlation(leveled, max_lag_px=24)
+println("Grains = \{grains.count}, xi = \{hhcf.xi_nm} nm, alpha = \{hhcf.alpha}")
+```
+
+<Aside type="tip" title="AFM トポグラフィー図の作成">
+  `@plot.render_afm_svg(leveled, config=@plot.AfmPlotConfig::default(colormap=@plot.GwyddionGold, show_scale_bar=true, show_roughness_badge=true))` を呼ぶと、カラーバー・スケールバー・$S_a/S_q$ バッジ付きの論文品質 AFM 像が生成されます。
+</Aside>

@@ -1,0 +1,157 @@
+---
+title: xrd — リートベルト・Le Bail・RSM・PDF
+description: ks250206/moonMatlib/xrd パッケージの完全リファレンス。Waasmaier-Kirfel 散乱因子、粉末回折、単相・多相リートベルト精密化（等方・異方性 Uij・Hill-Howard 定量）、Le Bail 分解、Scherrer・Williamson-Hall、2D 逆格子空間マッピング（RSM）、X線 PDF G(r)、XY/XRDML パーサ。
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+`ks250206/moonMatlib/xrd` は、粉末 X 線回折の運動学的シミュレーションから空間群拘束付き単相・多相リートベルト精密化、Le Bail 全パターン分解、結晶子サイズ・格子歪み解析、エピタキシャル薄膜の 2D 逆格子空間マッピング（RSM）、全散乱 X 線対分布関数（PDF）$G(r)$ までを網羅する回折解析エンジンです。
+
+## 対応ターゲット・対応 OS
+
+| ターゲット | 対応 | 動作環境・備考 |
+| :--- | :---: | :--- |
+| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
+| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム |
+| **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
+| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
+
+## 1. Waasmaier-Kirfel 散乱因子と粉末回折エンジン
+
+210 種類の中性原子・イオンに対する Waasmaier & Kirfel (1995) の 5 ガウス近似表（`lookup_form_factor`）と異常分散補正 $(f', f'')$（`AnomalousDispersion`）を用いて複素構造因子 $F_{hkl}$ を計算します。
+
+$$
+f_0(s) = \sum_{i=1}^{5} a_i \exp(-b_i s^2) + c, \qquad F_{hkl} = \sum_j o_j \left(f_{0,j}(s) + f'_j + i f''_j\right) T_j(\mathbf{h}) \exp\!\left(2\pi i\, \mathbf{h}\cdot \mathbf{f}_j\right)
+$$
+
+ここで $T_j(\mathbf{h})$ は等方性（$\exp(-B_{\text{iso}} s^2)$）または異方性（`AnisoU::debye_waller`）のデバイ・ワラー因子です。
+
+- **線源（`Radiation`）**: `CuKa1`, `CuKa2`, `CuKa`（$K\alpha_1 + K\alpha_2$ 二重線）, `MoKa1`, `MoKa`, `CoKa1`, `FeKa1`, `Custom(lambda)`, `Doublet(l1, l2, ratio)`
+- **回折設定（`DiffractionConfig`）**: 角度範囲、モノクロメータ角によるローレンツ偏光因子（`lorentz_polarization`）、March-Dollase 選択配向（`PreferredOrientation::new(h, k, l, r)`）、異常分散マップ
+- **プロファイル関数（`ProfileParams`）**:
+  - `ProfileParams::pseudo_voigt(u?, v?, w?, eta0?, eta1?, asymmetry?, cutoff_fwhm?)` — Caglioti 関数 $H^2 = U\tan^2\theta + V\tan\theta + W$＋低角非対称性
+  - `ProfileParams::tch(u?, v?, w?, x?, y?, asymmetry?, cutoff_fwhm?)` — Thompson-Cox-Hastings 擬 Voigt（ガウス・ローレンツ幅を物理的に分離）
+- **バックグラウンド**: `BackgroundParams::chebyshev(coeffs)`、`BackgroundParams::constant(val)`、および `estimate_background_snip`（SNIP 非線形反復ピーククリッピング）
+
+## 2. 単相・多相リートベルト精密化と Hill-Howard 定量
+
+`yyyt0807/curvefit` の境界付き重み付き Levenberg-Marquardt 法により、観測パターン $y_{\text{obs}}$ に対する重み付き残差平方和 $\sum_i w_i (y_{\text{obs},i} - y_{\text{calc},i})^2$ を最小化します。
+
+### 空間群・サイト対称性の自動拘束
+
+- **晶系別格子定数拘束**: 立方晶（$a$ のみ）、正方・六方晶（$a, c$）、直方晶（$a, b, c$）、単斜晶（$a, b, c, \beta$）、三斜晶（全 6 変数）を自動構築。
+- **特殊位置座標拘束**: `SpaceGroup::site_position_constraint` により対称要素上の原子が許容される自由方向のみを精密化。
+- **異方性温度因子拘束（`refine_aniso_u=true`）**: `SpaceGroup::site_adp_constraint` により各 Wyckoff サイトの独立 $\beta_{ij}$ 基底係数のみを精密化し、正定値性と対称性を厳密に保持。
+
+### Hill-Howard 多相定量分析
+
+多相リートベルト（`refine_multiphase_rietveld`）では、各相 $p$ のスケール因子 $S_p$、単位胞質量 $Z_p M_p$、単位胞体積 $V_p$ から重量分率（`weight_percent`）と体積分率（`volume_percent`）を自動算出します（単体関数 `hill_howard_quantification` / 逆算関数 `scales_from_weight_fractions` も提供）。
+
+$$
+W_p = \frac{S_p (Z M)_p V_p}{\sum_k S_k (Z M)_k V_k} \times 100\ \text{wt.\%}
+$$
+
+```moonbit
+// 多相リートベルト精密化の例（P25 TiO2: Anatase + Rutile）
+let mp_res = @xrd.refine_multiphase_rietveld(
+  [
+    @xrd.PhaseSpec::new(
+      "Anatase", anatase, prof_an,
+      initial_scale=init_scales[0], refine_lattice=true,
+    ),
+    @xrd.PhaseSpec::new(
+      "Rutile", rutile, prof_ru,
+      initial_scale=init_scales[1], refine_lattice=true,
+    ),
+  ],
+  grid,
+  obs_y,
+  cfg,
+  @xrd.BackgroundParams::chebyshev([280.0, 0.0, 0.0]),
+  initial_zero_shift=0.0,
+  refine_zero_shift=true,
+  refine_background=true,
+)
+for ph in mp_res.phases {
+  println("\{ph.name}: \{ph.weight_percent} wt.% (\{ph.volume_percent} vol.%)")
+}
+println("Rwp = \{mp_res.metrics.r_wp} %, Rp = \{mp_res.metrics.r_p} %, GOF = \{mp_res.metrics.gof}")
+```
+
+### 評価指標（`RietveldMetrics`）
+
+- $R_p$（`r_p`）、重み付き $R_{wp}$（`r_wp`）、期待値 $R_{\exp}$（`r_exp`）、適合度 $\text{GOF} = R_{wp}/R_{\exp}$（`gof`）、$\chi^2 = \text{GOF}^2$（`chi_sq`）および各精密化パラメータの標準不確かさ `parameter_esds`。
+
+<figure class="figure-card">
+  <img src="/moonMatlib/figures/rietveld_xps.svg" alt="P25 TiO2 多相リートベルト精密化（パネル a）と XPS（パネル b）" />
+  <figcaption>多相リートベルト精密化（パネル a）の出力例。実測・計算・差分・各相寄与シェーディング・Bragg ティックマーク・hkl ラベル・wt.% と Rwp/GOF 統計ボックスを自動描画します。</figcaption>
+</figure>
+
+## 3. Le Bail 全パターン分解
+
+結晶構造モデル（原子座標）が未知の段階でも、格子定数と空間群のみからプロファイルパラメータ・格子定数・背景・各反射の積分強度 $|F_{hkl}|^2$ を抽出する **Le Bail (1988)** 法（`refine_lebail`）を備えています。
+
+```moonbit
+let lb = @xrd.refine_lebail(
+  init_lattice,
+  sg,
+  two_theta,
+  y_obs,
+  cfg,
+  init_profile,
+  init_bg,
+  refine_lattice=true,
+  refine_zero_shift=true,
+  refine_background=true,
+  refine_profile_w=true,
+  outer_cycles=5,
+  lebail_iters=15,
+)
+println("Le Bail Rwp = \{lb.metrics.r_wp} %, extracted reflections = \{lb.reflections.length()}")
+```
+
+## 4. 結晶子サイズ・格子歪み解析（Scherrer / Williamson-Hall）
+
+- **Scherrer 式**: `scherrer_size_nm(two_theta_deg, fwhm_obs_deg, wavelength, fwhm_inst_deg?, k_shape?, subtraction?)`
+- **装置幅補正**: `correct_instrumental_fwhm`（`BroadeningSubtraction`: `Gaussian` / `Lorentzian` / `VoigtApprox`）
+- **Williamson-Hall（UDM）解析**: `williamson_hall_analysis(peaks, wavelength, k_shape?, subtraction?)` により、$\beta \cos\theta = \frac{K\lambda}{D} + 4\varepsilon\sin\theta$ の線形回帰から結晶子サイズ $D$（`crystallite_size_nm`）と微小歪み $\varepsilon$（`microstrain`, `microstrain_pct`）を分離します。
+- **TCH-pV からの抽出**: `microstructure_from_profile(profile, wavelength, u_inst?, w_inst?, ...)`
+
+## 5. 2D 逆格子空間マッピング（RSM）とエピタキシャル緩和解析
+
+単結晶基板上のエピタキシャル薄膜の面内・面外格子定数 $(a_\parallel, c_\perp)$、歪み $(\varepsilon_{xx}, \varepsilon_{zz})$、および緩和率 $R\ [\%]$ を解析します。
+
+$$
+Q_x = \frac{2\pi}{\lambda}\left[\cos\omega - \cos(2\theta - \omega)\right], \qquad Q_z = \frac{2\pi}{\lambda}\left[\sin\omega + \sin(2\theta - \omega)\right]
+$$
+
+| API | 機能 |
+| :--- | :--- |
+| `omega_2theta_to_q(omega_deg, two_theta_deg, wavelength)` / `q_to_omega_2theta` | 角度座標 $(\omega, 2\theta)$ と逆格子座標 $(Q_x, Q_z)$ $[\text{\AA}^{-1}]$ の相互変換 |
+| `rsm_from_scans(omega, two_theta, intensity, wavelength, ...)` | 実験 $\omega$-$2\theta$ 走査群の 2D $(Q_x, Q_z)$ グリッド補間再構成 |
+| `simulate_epitaxial_rsm(qx, qz, peaks, wavelength?, ctr_intensity?, background?)` | 基板＋薄膜ピーク（モザイク傾斜含む）および CTR（Crystal Truncation Rod）を含む 2D RSM シミュレーション |
+| `analyze_rsm_peak(rsm, qx_min, qx_max, qz_min, qz_max, h, k, l)` | ROI 内の重心・FWHM・$(a_{\text{inplane}}, c_{\text{outplane}})$ 抽出 |
+| `epitaxial_relaxation(film_peak, sub_peak, a_bulk, c_bulk)` | ミスマッチ・歪み・緩和率（`relaxation_pct`）と完全歪み線 / 完全緩和線の算出 |
+
+## 6. 全散乱 X 線対分布関数（PDF）$G(r)$
+
+`simulate_pdf(structure, config?)` は、結晶構造から原子対距離を計算し、X 線散乱能重み付き換算対分布関数 $G(r)$ および動径分布関数 $\text{RDF}(r)$ をシミュレーションします。有限の最大散乱ベクトル $Q_{\max}$ による $\operatorname{sinc}$ 打ち切りリップル、装置分解能減衰 $\exp(-(Q_{\text{damp}} r)^2 / 2)$、相関運動パラメータ $(\delta_1, \delta_2)$ を反映します。
+
+```moonbit
+let pdf = @xrd.simulate_pdf(
+  rutile,
+  config=@xrd.PdfConfig::default(
+    r_min=1.2, r_max=10.0, r_step=0.02,
+    q_max=26.0, q_damp=0.035,
+  ),
+)
+```
+
+## 7. 実験データパーサ（XY / XRDML）
+
+- `parse_xrd_xy(text)` — 2 列（$2\theta, I$）または 3 列（$2\theta, I, \sigma$）の XY / XYE / CSV / TSV テキストを `ObservedPattern` へ変換
+- `parse_xrdml(xml_text)` — Malvern PANalytical の `.xrdml` XML 形式（`startPosition` / `endPosition` 走査範囲・線源波長・強度列）を直接パース
+
+<Aside type="note" title="単体プロットとマルチパネル連携">
+  `RietveldResult`, `MultiPhaseRietveldResult`, `RsmMap`, `PdfPattern`, `WilliamsonHallResult` は、そのまま `@plot` パッケージの専用プロッタ（`plot_rietveld_svg`, `render_rsm_svg`, `render_pdf_svg`, `render_williamson_hall_svg` 等）へ渡すことができます。
+</Aside>

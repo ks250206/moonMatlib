@@ -1,0 +1,87 @@
+---
+title: raman — ラマン分光・デコンボリューション
+description: ks250206/moonMatlib/raman パッケージの完全リファレンス。Whitaker-Hayes 宇宙線スパイク除去、AsLS/SNIP ベースライン補正、Savitzky-Golay 平滑化、Lorentzian/Gaussian/PseudoVoigt/BWF-Fano フィッティング、Stokes/anti-Stokes 温度計、グラフェン Cançado 欠陥評価、Si 応力評価。
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+`ks250206/moonMatlib/raman` は、ラマン分光・FTIR 振動分光スペクトルの前処理（宇宙線スパイク除去・蛍光バックグラウンド除去・平滑化）、対称・非対称マルチピーク波形分離、および材料物性評価（温度・グラフェン欠陥・シリコン応力）を提供するパッケージです。
+
+## 対応ターゲット・対応 OS
+
+| ターゲット | 対応 | 動作環境・備考 |
+| :--- | :---: | :--- |
+| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
+| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム |
+| **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
+| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
+
+## 1. スペクトル前処理パイプライン
+
+`RamanSpectrum` はラマンシフト $\Delta\tilde{\nu}$ [$\text{cm}^{-1}$]、強度、励起レーザー波長 $\lambda_{\text{laser}}$ [$\text{nm}$] を保持します。波長軸（nm）の分光器生データからは `RamanSpectrum::from_wavelength_nm(wavelength_nm, intensity, laser_nm)` でラマンシフトへ直接変換できます。
+
+| API | 機能 |
+| :--- | :--- |
+| `despike_whitaker_hayes(spec, z_threshold?, half_window?)` | Whitaker & Hayes (2018) の修正 Z スコア法により、鋭い宇宙線スパイクのみを近傍補間で自動除去 |
+| `estimate_baseline_asls` / `subtract_baseline_asls(spec, lam?, p?)` | 非対称最小二乗平滑化（AsLS）による広帯域蛍光バックグラウンドの推定・減算 |
+| `estimate_baseline_snip` / `subtract_baseline_snip(spec, half_window?)` | SNIP アルゴリズムによるベースライン推定・減算 |
+| `smooth_savgol(spec, window_length?, poly_order?)` | Savitzky-Golay 多項式平滑化 |
+| `RamanSpectrum::crop(min_cm1, max_cm1)` / `shift_grid(min, max, step)` | 波数範囲の切り出しと等間隔グリッド生成 |
+
+## 2. ピーク形状とマルチピーク波形分離（`fit_raman`）
+
+`RamanPeakShape` は 4 種類のプロファイルをサポートしています。
+
+- `Lorentzian` — 均一広がり（結晶性フォノンモード）: `RamanPeakSpec::lorentzian(name, center, amplitude, fwhm)`
+- `Gaussian` — 不均一広がり・装置分解能支配: `RamanPeakSpec::gaussian(name, center, amplitude, fwhm)`
+- `PseudoVoigt` — ガウス・ローレンツ混合比 $\eta$（`refine_eta` 可）: `RamanPeakSpec::pseudo_voigt(name, center, amplitude, fwhm, eta?, refine_eta?)`
+- `BwfFano` — **Breit-Wigner-Fano（BWF）非対称共鳴線**: 金属的カーボンナノチューブ・高ドープ Si・グラフェンにおける離散フォノンと電子連続準位の干渉を非対称性パラメータ $1/q$（`inv_q`）で記述します。
+
+$$
+I_{\text{BWF}}(\omega) = I_0 \frac{\left(1 + \frac{2(\omega - \omega_0)}{q \Gamma}\right)^2}{1 + \left(\frac{2(\omega - \omega_0)}{\Gamma}\right)^2}
+$$
+
+```moonbit
+// 宇宙線除去 → AsLS ベースライン補正 → グラフェン D / G / D' ピーク分離
+let clean = raw_spec
+  |> @raman.despike_whitaker_hayes(z_threshold=6.0)
+  |> @raman.subtract_baseline_asls(lam=1.0e5, p=0.01)
+
+let fit = @raman.fit_raman(
+  clean,
+  [
+    @raman.RamanPeakSpec::lorentzian("D", 1350.0, 800.0, 45.0),
+    @raman.RamanPeakSpec::lorentzian("G", 1582.0, 1500.0, 26.0),
+    @raman.RamanPeakSpec::lorentzian("D'", 1620.0, 250.0, 20.0),
+  ],
+)
+println("R^2 = \{fit.r_squared}, G center = \{fit.peaks[1].center} ± \{fit.peak_esds[1].center} cm^-1")
+```
+
+`RamanFitResult` は精密化された各ピーク（`peaks`）、パラメータ ESD（`peak_esds`）、解析的積分面積（`peak_areas`, `RamanPeakSpec::analytic_area`）、各成分曲線（`components`）、決定係数 $R^2$、還元 $\chi^2$ を返します。
+
+## 3. 材料物性評価関数
+
+### Stokes / anti-Stokes 局所温度計
+
+`stokes_antistokes_temperature_k(i_stokes, i_antistokes, shift_cm1, laser_nm?)` は、散乱断面積の $\nu^4$ 因子を含むボーズ・アインシュタイン統計比から試料局所温度 $T$ [$\text{K}$] を算出します。
+
+$$
+\frac{I_{\text{AS}}}{I_{\text{S}}} = \left(\frac{\tilde{\nu}_0 + \Delta\tilde{\nu}}{\tilde{\nu}_0 - \Delta\tilde{\nu}}\right)^4 \exp\!\left(-\frac{h c \Delta\tilde{\nu}}{k_B T}\right)
+$$
+
+### グラフェン欠陥・結晶子サイズ評価（Cançado 式）
+
+`graphene_defect_analysis(i_d, i_g, laser_nm?)` は、$I_D / I_G$ 強度比とレーザー波長 $\lambda_L$ [$\text{nm}$] から Tuinstra-Koenig / Cançado (2006, 2011) の経験則に基づき、面内結晶子サイズ $L_a$ [$\text{nm}$]、欠陥間平均距離 $L_D$ [$\text{nm}$]、面欠陥密度 $n_D$ [$\text{cm}^{-2}$]（`GrapheneDefectMetrics`）を算出します。
+
+$$
+L_a\ [\text{nm}] = (2.4 \times 10^{-10})\,\lambda_L^4 \left(\frac{I_D}{I_G}\right)^{-1}
+$$
+
+### シリコン二軸応力評価
+
+`silicon_biaxial_stress_mpa(measured_shift_cm1, ref_shift_cm1?)` は、単結晶 Si の光学フォノンピークシフト $\Delta\omega = \omega - \omega_0$（標準 $\omega_0 = 520.5\ \text{cm}^{-1}$）から面内二軸応力 $\sigma$ [$\text{MPa}$]（負が圧縮、正が引張）を算出します。
+
+<Aside type="tip" title="ラマン波形分離プロット">
+  `@plot.render_raman_svg(spec, fit, config=@plot.RamanPlotConfig::default(title="Graphene Raman", show_peak_labels=true, show_components=true))` により、成分ピークと残差を論文品質で可視化できます。
+</Aside>

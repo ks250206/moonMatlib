@@ -1,0 +1,89 @@
+---
+title: sem — SEM 粒径分布・ASTM 結晶粒度
+description: ks250206/moonMatlib/sem パッケージの完全リファレンス。PNG/TIFF/JPEG/BMP 読込、平滑化・Sobel エッジ・コントラスト補正、Otsu・適応的二値化、モルフォロジー演算、粒子解析（円相当径・円形度・D10/D50/D90・対数正規フィット）、ASTM E112 Heyn 切片法結晶粒度。
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+`ks250206/moonMatlib/sem` は、走査型電子顕微鏡（SEM）顕微鏡像の読み込み・前処理・二値化・モルフォロジー処理・定量的粒子径分布解析および **ASTM E112 Heyn 線分切片法** による結晶粒度評価を Pure MoonBit で実行する画像解析パッケージです。
+
+## 対応ターゲット・対応 OS
+
+| ターゲット | 対応 | 動作環境・備考 |
+| :--- | :---: | :--- |
+| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（メモリ上 `Bytes` で完結） |
+| **`wasm`（linear）** | ❌ | 非対応（`riantr/moonbit_image` 依存のため `wasm-gc` を使用） |
+| **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
+| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64)（外部 C FFI 不要） |
+
+## 1. 画像入出力（PNG / TIFF / JPEG / BMP）
+
+`riantr/moonbit_image` による Pure MoonBit デコーダ／エンコーダを内蔵しており、外部画像ライブラリなしで顕微鏡像をメモリ上の `Bytes` から直接 `SemImage`（`[0.0, 1.0]` 正規化輝度配列＋`pixel_size_nm`）へ変換できます。
+
+- `SemImage::from_image_bytes(bytes, pixel_size_nm?)` — PNG / JPEG / TIFF / BMP の自動判別デコードとグレースケール変換
+- `SemImage::new(nx, ny, data, pixel_size_nm?)` — 配列からの直接構築
+- `SemImage::to_png_bytes()` — グレースケール PNG バイト列へのエンコード
+
+## 2. フィルタリング・二値化・モルフォロジー演算
+
+### 画像フィルタ・エッジ検出
+
+| API | 機能 |
+| :--- | :--- |
+| `gaussian_blur(img, sigma_px?)` | 分離可能 2D ガウシアン平滑化によるショットノイズ低減 |
+| `median_filter(img, radius?)` | エッジ保存型メディアンフィルタ（ごま塩ノイズ除去） |
+| `percentile_contrast(img, low_pct?, high_pct?)` | パーセンタイル区間によるコントラストストレッチ |
+| `sobel_edges(img)` | Sobel 勾配強度による粒界・輪郭強調 |
+
+### 二値化（`BinaryMask`）とモルフォロジー
+
+- `otsu_threshold(img)` / `threshold_binary(img, thresh, invert?)` — 大津の判別分析法による自動大域しきい値決定と二値化
+- `adaptive_threshold(img, window_radius?, offset?, invert?)` — 積分画像を用いた $O(N)$ 局所適応的二値化（輝度ムラのある SEM 像に有効）
+- `erode(mask, radius?)` / `dilate(mask, radius?)` — 収縮・膨張
+- `morph_open(mask, radius?)` / `morph_close(mask, radius?)` — オープニング（微小ノイズ除去）・クロージング（微小欠損補完）
+- `fill_holes(mask)` — 粒子内部の閉空孔を自動塗りつぶし
+
+## 3. 粒子解析と粒径分布（`analyze_particles`）
+
+連結成分ラベリングにより各粒子（`SemParticle`）の幾何形状と統計分布（`SemParticleStats`）を一括算出します。
+
+$$
+d_{\text{eq}} = 2\sqrt{\frac{A}{\pi}}, \qquad C = \frac{4\pi A}{P^2}
+$$
+
+- **個別粒子（`SemParticle`）**: 面積 `area_nm2`、Cauchy-Crofton 法による周囲長 `perimeter_nm`、円相当径 `equiv_diameter_nm`、円形度 `circularity`（真円で 1.0）、慣性モーメント楕円長軸・短軸・アスペクト比・配向角（`major_axis_nm`, `minor_axis_nm`, `aspect_ratio`, `orientation_deg`）、重心座標。
+- **集団統計（`SemParticleStats`）**: 個数 `count`、面積率 `area_fraction_pct`、平均・標準偏差、累積分位点 **`d10_nm` / `d50_nm` / `d90_nm`**、対数正規分布パラメータ（`lognorm_mu`, `lognorm_sigma`）、およびヒストグラム＋対数正規 PDF 曲線（`SizeHistogram`）。`exclude_border=true` で画像端に接する不完全粒子を除外できます。
+
+## 4. ASTM E112 Heyn 線分切片法による結晶粒度（`heyn_grain_size`）
+
+多結晶組織の粒界マスクに対し、水平・垂直テスト線群を走査して平均切片長 $\bar{\ell}$ [$\mu\text{m}$] と **ASTM 結晶粒度番号 $G$** を算出します。
+
+$$
+G = -6.643856\,\log_{10}\!\left(\frac{\bar{\ell}\ [\mu\text{m}]}{1000}\right) - 3.288
+$$
+
+```moonbit
+// SEM 画像バイト列の読み込み → 前処理 → 粒子径分布 & ASTM E112 評価
+let sem = @sem.SemImage::from_image_bytes(png_bytes, pixel_size_nm=4.5)
+let smooth = sem
+  |> @sem.percentile_contrast(low_pct=1.0, high_pct=99.0)
+  |> @sem.gaussian_blur(sigma_px=1.0)
+
+let thresh = @sem.otsu_threshold(smooth)
+let mask = @sem.threshold_binary(smooth, thresh)
+  |> @sem.morph_open(radius=1)
+  |> @sem.fill_holes()
+
+let stats = @sem.analyze_particles(
+  mask, sem.pixel_size_nm, min_pixels=12, exclude_border=true, num_bins=16,
+)
+println("N=\{stats.count}, D10=\{stats.d10_nm}, D50=\{stats.d50_nm}, D90=\{stats.d90_nm} nm")
+println("Area fraction = \{stats.area_fraction_pct} %")
+
+let grain = @sem.heyn_grain_size(mask, sem.pixel_size_nm, num_lines=20)
+println("Mean intercept = \{grain.mean_intercept_um} um, ASTM G = \{grain.astm_g}")
+```
+
+<Aside type="tip" title="SEM 像・粒径ヒストグラムの論文図出力">
+  `@plot.render_sem_svg(sem, config=@plot.SemPlotConfig::default(show_scale_bar=true, particles_overlay=Some(stats)))` で検出粒子の輪郭・重心重畳像を、`@plot.render_sem_histogram_svg(stats)` で対数正規フィット曲線付きの粒径分布ヒストグラムをそのまま出力できます。
+</Aside>

@@ -1,0 +1,95 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "ks250206/moonMatlib/xrr"
+
+import {
+  "ks250206/moonMatlib/crystal",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const CU_KA1_ANGSTROM : Double = 1.540598
+
+pub fn compute_sld_profile(Layer, Array[Layer], Layer, z_step? : Double, z_padding? : Double) -> SldProfile raise XrrError
+
+pub fn critical_angle_deg(Double, Double, ambient_sld_real? : Double) -> Double raise XrrError
+
+pub fn critical_qz(Double, ambient_sld_real? : Double) -> Double
+
+pub fn fit_reflectivity(Array[Double], Array[Double], Layer, Array[Layer], Layer, scale? : Double, background? : Double, dq_over_q? : Double, refine_thickness? : Bool, refine_sld? : Bool, refine_roughness? : Bool, refine_substrate_roughness? : Bool, refine_scale? : Bool, refine_background? : Bool, log_fit? : Bool, max_iterations? : Int32, max_evaluations? : Int32) -> ReflectivityFitResult raise XrrError
+
+pub fn lookup_neutron_scattering_length_fm(String) -> Double?
+
+pub fn neutron_sld_from_structure(@crystal.CrystalStructure) -> Double raise XrrError
+
+pub fn qz_grid(Double, Double, Int32) -> Array[Double] raise XrrError
+
+pub fn qz_to_two_theta(Double, Double) -> Double raise XrrError
+
+pub fn reflectivity_point(Double, Layer, Array[Layer], Layer, scale? : Double, background? : Double, dq_over_q? : Double) -> Double raise XrrError
+
+pub fn simulate_reflectivity(Array[Double], Layer, Array[Layer], Layer, scale? : Double, background? : Double, dq_over_q? : Double) -> Array[Double] raise XrrError
+
+pub fn two_theta_to_qz(Double, Double) -> Double raise XrrError
+
+pub fn xray_sld_from_structure(@crystal.CrystalStructure, Double) -> (Double, Double) raise XrrError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror XrrError {
+  InvalidLayer(String)
+  InvalidRange(String)
+  FitFailed(String)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub struct Layer {
+  name : String
+  thickness_angstrom : Double
+  sld_real : Double
+  sld_imag : Double
+  roughness_angstrom : Double
+}
+pub fn Layer::from_optical_constants(String, Double, Double, Double, Double, roughness_angstrom? : Double) -> Self raise XrrError
+pub fn Layer::from_structure(String, Double, @crystal.CrystalStructure, ReflectivityProbe, roughness_angstrom? : Double) -> Self raise XrrError
+pub fn Layer::new(String, Double, Double, sld_imag? : Double, roughness_angstrom? : Double) -> Self raise XrrError
+pub fn Layer::substrate(String, Double, sld_imag? : Double, roughness_angstrom? : Double) -> Self raise XrrError
+pub fn Layer::vacuum(name? : String) -> Self
+
+#derive(@debug.Debug)
+pub struct ReflectivityFitResult {
+  layers : Array[Layer]
+  substrate : Layer
+  scale : Double
+  background : Double
+  qz : Array[Double]
+  r_obs : Array[Double]
+  r_calc : Array[Double]
+  residuals : Array[Double]
+  rms_log_residual : Double
+  cost : Double
+  parameter_names : Array[String]
+  parameter_values : Array[Double]
+  parameter_esds : Array[Double]?
+  iterations : Int32
+  converged : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ReflectivityProbe {
+  XRay(Double)
+  Neutron
+}
+pub fn ReflectivityProbe::cu_ka1() -> Self
+pub fn ReflectivityProbe::wavelength_angstrom(Self) -> Double?
+
+#derive(@debug.Debug)
+pub struct SldProfile {
+  z_angstrom : Array[Double]
+  sld_real : Array[Double]
+  sld_imag : Array[Double]
+}
+
+// Type aliases
+
+// Traits

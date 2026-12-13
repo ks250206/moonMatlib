@@ -1,0 +1,113 @@
+---
+title: アーキテクチャ設計
+description: moonMatlib の Pure MoonBit 設計方針、MIT/Apache-2.0 互換依存スタック、11 パッケージの依存関係グラフ、および物理量・結晶座標・エラー処理の規約。
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+`moonMatlib` は「**科学計算の厳密さ**」と「**クロスプラットフォームの可搬性（Native / Wasm-GC / JS）**」を両立することを目的に設計されています。
+
+## Pure MoonBit 設計方針
+
+1. **ゼロ C FFI**: LAPACK・FFTW・spglib・Cairo といった C/Fortran 外部ライブラリに依存せず、数値線形代数・群論・特殊関数・最適化・ラスター化・PDF/EPS エンコードをすべて Pure MoonBit エコシステムで完結させています。
+2. **厳密な代数演算と物理拘束の分離**: 空間群の回転行列は整数（`FixedArray[Int32]`）、並進ベクトルは厳密有理数（`@rational.Rational[Int64]`）で表現し、浮動小数点誤差による対称性破れを防止しています。リートベルト精密化やサイト対称性拘束もこの厳密表現から自動導出されます。
+3. **不変データ指向と型付きエラー**: すべてのモジュールはドメイン固有の `suberror`（`CrystalError`, `XrdError`, `XpsError`, `ExportError` など）を `raise` し、未検証の入力や収束失敗を明示的にハンドリングできます。
+4. **論文品質の可視化まで一気通貫**: 解析結果の構造体（`RietveldResult`, `XpsFitResult`, `ExafsFitResult`, `ReflectivityFitResult` 等）をそのまま `@plot` の各プロッタや `FigurePanel` に渡して Nature / ACS 準拠の図を出力できます。
+
+## MIT / Apache-2.0 互換依存スタック
+
+`moonMatlib` 本体は **MIT ライセンス** であり、すべての外部依存パッケージも MIT または Apache-2.0 ライセンスの Pure MoonBit パッケージを採用しています。
+
+| パッケージ | バージョン | ライセンス | 主な用途 |
+| :--- | :--- | :--- | :--- |
+| `yyyt0807/curvefit` | `0.2.1` | Apache-2.0 | 境界付き重み付き Levenberg-Marquardt 非線形最小二乗、ヤコビアン、共分散・標準不確かさ（ESD）算出 |
+| `qchen-fdii-cardc/nlopt4m` | `0.1.0` | Apache-2.0 | QR ベース LM および大域・制約付き最適化（テスト・検証用） |
+| `CXREN/CBAKD` | `0.1.0` | Apache-2.0 | 密行列線形代数（LU, Cholesky, QR, SVD, 対称固有値分解, 最小二乗 `lstsq`） |
+| `Qjoy127/moonspectralprep` | `0.2.0` | MIT | 分光前処理（SNIP, AsLS/arPLS ベースライン推定、Savitzky-Golay 平滑化・微分） |
+| `Quietcatalpa/kdtree` | `0.2.0` | MIT | 周期境界対応 k-d 木による近接原子・配位環境探索 |
+| `moonbitlang/x` | `0.5.10` | Apache-2.0 | `rational`（厳密有理数による対称操作並進ベクトル）、`fs`（サンプル用） |
+| `riantr/moonbit_image` | `0.3.15` | MIT | PNG / TIFF / JPEG / BMP デコード（`sem`）およびエンコード（`plot`） |
+
+## パッケージ構成と内部依存関係
+
+全 11 パッケージは明確な階層構造を持ち、循環依存はありません。
+
+```text
+                        ┌──────────────┐
+                        │   crystal    │  (基盤: 格子・空間群・Wyckoff・ADP・CIF/DFT)
+                        └──────┬───────┘
+                ┌──────────────┼──────────────┐
+                ▼              ▼              ▼
+           ┌─────────┐    ┌─────────┐    ┌─────────┐
+           │   xrd   │    │   xrr   │    │   tem   │
+           └────┬────┘    └────┬────┘    └────┬────┘
+                │              │              │  (tem は xrd の散乱因子も利用)
+                └──────────────┼──────────────┘
+                               │
+  独立解析モジュール:  xps / xafs / raman / eis / afm / sem
+                               │
+                               ▼
+                        ┌──────────────┐
+                        │     plot     │  (全 10 解析パッケージ + moonbit_image)
+                        └──────────────┘
+```
+
+各パッケージの具体的な依存先（`moon.pkg` より）：
+
+| パッケージ | 内部依存 | 外部依存 |
+| :--- | :--- | :--- |
+| `crystal` | なし | `CXREN/CBAKD`, `Quietcatalpa/kdtree`, `moonbitlang/x/rational` |
+| `xrd` | `crystal` | `Qjoy127/moonspectralprep`, `yyyt0807/curvefit` |
+| `xrr` | `crystal` | `yyyt0807/curvefit` |
+| `tem` | `crystal`, `xrd` | なし |
+| `xps` | なし | `Qjoy127/moonspectralprep`, `yyyt0807/curvefit` |
+| `xafs` | なし | `CXREN/CBAKD`, `yyyt0807/curvefit` |
+| `raman` | なし | `Qjoy127/moonspectralprep`, `yyyt0807/curvefit` |
+| `eis` | なし | `CXREN/CBAKD`, `yyyt0807/curvefit` |
+| `afm` | なし | `CXREN/CBAKD` |
+| `sem` | なし | `riantr/moonbit_image` |
+| `plot` | 全 10 解析パッケージ | `riantr/moonbit_image` |
+
+## ターゲット・対応 OS マトリクス
+
+各パッケージのビルドターゲット（`wasm-gc` / `wasm` / `js` / `native`）と実行 OS の対応状況は以下の通りです。すべてのパッケージで外部 C FFI は不要です。
+
+| パッケージ群 | `wasm-gc` | `wasm`（linear） | `js` | `native`（Linux / macOS / Windows） | ランタイム詳細 |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **`crystal`, `xrd`, `xps`, `tem`, `xafs`, `xrr`, `afm`, `eis`, `raman`** | ✅ | ✅ | ✅ | ✅ Linux (x86\_64 / arm64)<br />macOS (Apple Silicon / Intel)<br />Windows (x86\_64) | ブラウザ / Node.js / Wasmtime / Deno / Bun を含む全環境で動作 |
+| **`sem`, `plot`**（`supported_targets = "+native+js+wasm-gc"`） | ✅ | ❌ | ✅ | ✅ Linux (x86\_64 / arm64)<br />macOS (Apple Silicon / Intel)<br />Windows (x86\_64) | `riantr/moonbit_image` 依存のため WebAssembly は `wasm-gc` を使用。SVG/PDF/EPS/PNG/TIFF/JPEG/BMP すべてメモリ上 `String` / `Bytes` で完結（ファイル書き出しを行う `examples/pub_figure` のみ `moonbitlang/x/fs` を使用） |
+
+## 物理量・単位系・座標規約
+
+モジュール間で一貫した単位系と数学規約を採用しています。
+
+### 結晶学・回折規約（`crystal` / `xrd` / `tem` / `xrr`）
+
+- **格子定数と距離**: すべてオングストローム（$\text{\AA}$）、角度は度（$\text{deg}$）。
+- **直交化行列（`Lattice::matrix`）**: 列ベクトルが実格子基底 $(\mathbf{a}, \mathbf{b}, \mathbf{c})$ となる 3×3 行列 $M$ を採用し、分率座標 $\mathbf{f} = (x, y, z)^T$ と直交座標 $\mathbf{r}$ は $\mathbf{r} = M\mathbf{f}$ で結びつきます（標準結晶学規約：$\mathbf{a} \parallel \hat{\mathbf{x}}$, $\mathbf{b}$ は $xy$ 平面内）。
+- **計量テンソル**: $G = M^T M$、逆格子計量テンソル $G^* = G^{-1}$。面間隔 $d_{hkl}$ は次式で計算されます。
+
+$$
+\frac{1}{d_{hkl}^2} = \mathbf{h}^T G^* \mathbf{h}, \qquad s = \frac{\sin\theta}{\lambda} = \frac{1}{2 d_{hkl}} \ [\text{\AA}^{-1}]
+$$
+
+- **散乱ベクトル $Q$ と波数 $q_z$**:
+  - PDF・XRR・RSM では物理学規約 $Q = 4\pi \sin\theta / \lambda$ $[\text{\AA}^{-1}]$ を採用します（XRR では $q_z = (4\pi/\lambda)\sin\theta$）。
+  - TEM の逆格子ベクトル長 $g = 1/d_{hkl}$ $[\text{\AA}^{-1}]$ は電子顕微鏡学の慣例（$2\pi$ なし）に従います。
+- **温度因子（ADP）**: $B_{\text{iso}} = 8\pi^2 U_{\text{iso}}$ $[\text{\AA}^2]$、異方性温度因子 `AnisoU` は CIF 規約の $U_{ij}$ $[\text{\AA}^2]$ と無次元 $\beta_{ij} = 2\pi^2 a_i^* a_j^* U_{ij}$ の相互変換を提供します。
+
+### 分光・電気化学・顕微鏡規約
+
+| モジュール | 物理量・軸の規約 |
+| :--- | :--- |
+| `xps` | 結合エネルギー $E_B$ [$\text{eV}$]（内部的には昇順格納、プロット時は慣例に従い高 BE が左となる反転軸 `invert_x=true`） |
+| `xafs` | エネルギー $E$ [$\text{eV}$]、波数 $k = \sqrt{0.2624682917\,(E - E_0)}$ [$\text{\AA}^{-1}$]、動径距離 $R$ [$\text{\AA}$] |
+| `raman` | ラマンシフト $\Delta\tilde{\nu}$ [$\text{cm}^{-1}$]、励起レーザー波長 $\lambda_{\text{laser}}$ [$\text{nm}$] |
+| `eis` | 周波数 $f$ [$\text{Hz}$]、複素インピーダンス $Z = Z' + j Z''$ [$\Omega$]（ナイキスト線図は慣例に従い横軸 $Z'$、縦軸 $-Z''$） |
+| `afm` | 走査範囲・高さともにナノメートル [$\text{nm}$]、配列は行優先（`y * nx + x`） |
+| `sem` | ピクセルサイズ [$\text{nm/px}$]、輝度は `[0.0, 1.0]` 正規化浮動小数点、Heyn 切片長は [$\mu\text{m}$] |
+| `plot` | 物理寸法はミリメートル [$\text{mm}$] → PostScript ポイント [$\text{pt}$]（`MM_TO_PT = 2.834645669291339`） |
+
+<Aside type="caution" title="エラーハンドリング規約">
+  数値計算上の無効入力（負の格子長、単調でないエネルギー軸、ゼロ除算、フィッティング非収束など）はパニックではなく各モジュールの `suberror` を `raise` します。呼び出し側では `try { ... } catch { ... }` で安全に捕捉できます。
+</Aside>

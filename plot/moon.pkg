@@ -1,0 +1,17 @@
+import {
+  "ks250206/moonMatlib/crystal",
+  "ks250206/moonMatlib/xrd",
+  "ks250206/moonMatlib/xps",
+  "ks250206/moonMatlib/tem",
+  "ks250206/moonMatlib/xafs",
+  "ks250206/moonMatlib/xrr",
+  "ks250206/moonMatlib/afm",
+  "ks250206/moonMatlib/sem",
+  "ks250206/moonMatlib/eis",
+  "ks250206/moonMatlib/raman",
+  "riantr/moonbit_image" @img,
+  "moonbitlang/core/math",
+  "moonbitlang/core/string",
+}
+
+supported_targets = "+native+js+wasm-gc"

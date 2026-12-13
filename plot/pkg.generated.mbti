@@ -1,0 +1,436 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "ks250206/moonMatlib/plot"
+
+import {
+  "ks250206/moonMatlib/afm",
+  "ks250206/moonMatlib/crystal",
+  "ks250206/moonMatlib/eis",
+  "ks250206/moonMatlib/raman",
+  "ks250206/moonMatlib/sem",
+  "ks250206/moonMatlib/tem",
+  "ks250206/moonMatlib/xafs",
+  "ks250206/moonMatlib/xps",
+  "ks250206/moonMatlib/xrd",
+  "ks250206/moonMatlib/xrr",
+  "moonbitlang/core/debug",
+  "riantr/moonbit_image",
+}
+
+// Values
+pub const MM_TO_PT : Double = 2.834645669291339
+
+pub fn build_band_path(AxisMap, Array[Double], Array[Double], Array[Double]) -> String
+
+pub fn build_polyline_path(AxisMap, Array[Double], Array[Double]) -> String
+
+pub fn choose_y_multiplier(Double) -> (Double, Int32)
+
+pub fn compose_figure_svg(Array[FigurePanel], cols? : Int32, preset? : JournalPreset, palette? : Palette?, gap_mm? : Double) -> String
+
+pub fn compute_nice_ticks(Double, Double, target_count? : Int32, minor_subdivisions? : Int32) -> AxisTicks
+
+pub fn draw_frame_and_ticks(StringBuilder, AxisMap, PlotStyle, AxisTicks, AxisTicks, show_x_labels? : Bool, show_y_labels? : Bool, show_top_ticks? : Bool, show_right_ticks? : Bool, y_scale_divisor? : Double) -> Unit
+
+pub fn draw_open_circles(StringBuilder, AxisMap, Array[Double], Array[Double], String, radius? : Double, stroke_width? : Double, max_markers? : Int32) -> Unit
+
+pub fn export_bmp(String, dpi? : Int32) -> Bytes raise ExportError
+
+pub fn export_eps(String) -> String raise ExportError
+
+pub fn export_image(String, ExportFormat, dpi? : Int32) -> Bytes raise ExportError
+
+pub fn export_jpeg(String, dpi? : Int32) -> Bytes raise ExportError
+
+pub fn export_pdf(String) -> Bytes raise ExportError
+
+pub fn export_png(String, dpi? : Int32) -> Bytes raise ExportError
+
+pub fn export_tiff(String, dpi? : Int32) -> Bytes raise ExportError
+
+pub fn fmt_fixed(Double, Int32) -> String
+
+pub fn fmt_tick(Double, Double) -> String
+
+pub fn plot_multiphase_rietveld_svg(Array[Double], Array[Double], @xrd.MultiPhaseRietveldResult, config? : XrdPlotConfig) -> String
+
+pub fn plot_rietveld_svg(Array[Double], Array[Double], @xrd.RietveldResult, config? : XrdPlotConfig) -> String
+
+pub fn plot_xps_svg(@xps.XpsSpectrum, @xps.XpsFitResult, config? : XpsPlotConfig) -> String
+
+pub fn plot_xrd_stack_svg(Array[XrdStackSeries], preset? : JournalPreset, palette? : Palette?, title? : String, x_label? : String) -> String
+
+pub fn rasterize_svg(String, dpi? : Int32) -> @moonbit_image.Image raise ExportError
+
+pub fn render_afm_svg(@afm.AfmImage, config? : AfmPlotConfig) -> String
+
+pub fn render_crystal_structure_svg(@crystal.CrystalStructure, config? : CrystalPlotConfig) -> String
+
+pub fn render_eis_drt_svg(@eis.DrtResult, config? : EisPlotConfig) -> String
+
+pub fn render_eis_nyquist_svg(@eis.EisSpectrum, calc? : @eis.EisSpectrum?, config? : EisPlotConfig) -> String
+
+pub fn render_exafs_k_svg(@xafs.ExafsFitResult, config? : XafsPlotConfig) -> String
+
+pub fn render_exafs_r_svg(@xafs.ExafsFitResult, config? : XafsPlotConfig) -> String
+
+pub fn render_pdf_svg(@xrd.PdfPattern, config? : PdfPlotConfig) -> String
+
+pub fn render_raman_svg(@raman.RamanSpectrum, @raman.RamanFitResult, config? : RamanPlotConfig) -> String
+
+pub fn render_rsm_svg(@xrd.RsmMap, config? : RsmPlotConfig) -> String
+
+pub fn render_saed_svg(@tem.SaedPattern, config? : SaedPlotConfig) -> String
+
+pub fn render_sci_text(String) -> String
+
+pub fn render_sem_histogram_svg(@sem.SemParticleStats, preset? : JournalPreset, title? : String) -> String
+
+pub fn render_sem_svg(@sem.SemImage, config? : SemPlotConfig) -> String
+
+pub fn render_stereogram_svg(@tem.Stereogram, config? : StereogramPlotConfig) -> String
+
+pub fn render_williamson_hall_svg(@xrd.WilliamsonHallResult, config? : WilliamsonHallPlotConfig) -> String
+
+pub fn render_xafs_norm_svg(@xafs.NormalizedXafs, config? : XafsPlotConfig) -> String
+
+pub fn render_xrr_svg(@xrr.ReflectivityFitResult, config? : XrrPlotConfig) -> String
+
+pub fn sample_colormap_hex(ColorMap, Double) -> String
+
+pub fn svg_begin(StringBuilder, PlotStyle) -> Unit
+
+pub fn xml_escape(String) -> String
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror ExportError {
+  InvalidSvg(String)
+  EncodeFailed(String)
+}
+
+// Types and methods
+#derive(@debug.Debug)
+pub struct AfmPlotConfig {
+  style : PlotStyle
+  title : String
+  colormap : ColorMap
+  show_scale_bar : Bool
+  show_roughness_badge : Bool
+}
+pub fn AfmPlotConfig::default(preset? : JournalPreset, title? : String, colormap? : ColorMap, show_scale_bar? : Bool, show_roughness_badge? : Bool) -> Self
+
+#derive(@debug.Debug)
+pub struct AxisMap {
+  rect : PlotRect
+  x_min : Double
+  x_max : Double
+  y_min : Double
+  y_max : Double
+  invert_x : Bool
+}
+pub fn AxisMap::sx(Self, Double) -> Double
+pub fn AxisMap::sy(Self, Double) -> Double
+
+#derive(@debug.Debug)
+pub struct AxisTicks {
+  major : Array[Double]
+  minor : Array[Double]
+  step : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ColorMap {
+  Viridis
+  Inferno
+  GwyddionGold
+  Grayscale
+}
+
+#derive(@debug.Debug)
+pub struct CrystalPlotConfig {
+  style : PlotStyle
+  title : String
+  azimuth_deg : Double
+  elevation_deg : Double
+  view_along : (Int32, Int32, Int32)?
+  up_along : (Int32, Int32, Int32)?
+  repeat : (Int32, Int32, Int32)
+  bounds : FractionalBounds?
+  bond_cutoff : Double
+  hetero_bonds_only : Bool
+  polyhedra : Array[PolyhedronSpec]
+  atom_radius_scale : Double
+  show_unit_cell : Bool
+  unit_cell_box : UnitCellBox
+  show_axes_triad : Bool
+  show_legend : Bool
+  show_ellipsoids : Bool
+  element_colors : Map[String, String]
+}
+pub fn CrystalPlotConfig::default(preset? : JournalPreset, title? : String, azimuth_deg? : Double, elevation_deg? : Double, view_along? : (Int32, Int32, Int32)?, up_along? : (Int32, Int32, Int32)?, repeat? : (Int32, Int32, Int32), bounds? : FractionalBounds?, bond_cutoff? : Double, hetero_bonds_only? : Bool, polyhedra? : Array[PolyhedronSpec], atom_radius_scale? : Double, show_unit_cell? : Bool, unit_cell_box? : UnitCellBox, show_axes_triad? : Bool, show_legend? : Bool, show_ellipsoids? : Bool) -> Self
+
+#derive(@debug.Debug)
+pub struct EisPlotConfig {
+  style : PlotStyle
+  title : String
+  equal_aspect : Bool
+}
+pub fn EisPlotConfig::default(preset? : JournalPreset, title? : String, equal_aspect? : Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ExportFormat {
+  Svg
+  Pdf
+  Eps
+  Png
+  Tiff
+  Jpeg
+  Bmp
+}
+
+#derive(@debug.Debug)
+pub(all) enum FigurePanel {
+  SingleRietveld(Array[Double], Array[Double], @xrd.RietveldResult, XrdPlotConfig)
+  MultiPhaseRietveld(Array[Double], Array[Double], @xrd.MultiPhaseRietveldResult, XrdPlotConfig)
+  XpsFit(@xps.XpsSpectrum, @xps.XpsFitResult, XpsPlotConfig)
+  CrystalPanel(@crystal.CrystalStructure, CrystalPlotConfig)
+  SaedPanel(@tem.SaedPattern, SaedPlotConfig)
+  StereogramPanel(@tem.Stereogram, StereogramPlotConfig)
+  PdfPanel(@xrd.PdfPattern, PdfPlotConfig)
+  WilliamsonHallPanel(@xrd.WilliamsonHallResult, WilliamsonHallPlotConfig)
+  XafsNormPanel(@xafs.NormalizedXafs, XafsPlotConfig)
+  ExafsKPanel(@xafs.ExafsFitResult, XafsPlotConfig)
+  ExafsRPanel(@xafs.ExafsFitResult, XafsPlotConfig)
+  XrrPanel(@xrr.ReflectivityFitResult, XrrPlotConfig)
+  RsmPanel(@xrd.RsmMap, RsmPlotConfig)
+  AfmPanel(@afm.AfmImage, AfmPlotConfig)
+  SemPanel(@sem.SemImage, SemPlotConfig)
+  SemHistogramPanel(@sem.SemParticleStats, String)
+  EisNyquistPanel(@eis.EisSpectrum, @eis.EisSpectrum?, EisPlotConfig)
+  EisDrtPanel(@eis.DrtResult, EisPlotConfig)
+  RamanPanel(@raman.RamanSpectrum, @raman.RamanFitResult, RamanPlotConfig)
+}
+
+#derive(Eq, @debug.Debug)
+pub struct FractionalBounds {
+  x_min : Double
+  x_max : Double
+  y_min : Double
+  y_max : Double
+  z_min : Double
+  z_max : Double
+}
+pub fn FractionalBounds::new(Double, Double, Double, Double, Double, Double) -> Self
+pub fn FractionalBounds::uniform(Double, Double) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum JournalPreset {
+  NatureSingle
+  NatureDouble
+  AcsSingle
+  AcsDouble
+  Presentation
+  Custom(Double, Double)
+}
+
+#derive(Eq, @debug.Debug)
+pub struct Palette {
+  background : String
+  frame : String
+  text : String
+  muted : String
+  obs : String
+  calc : String
+  residual : String
+  baseline : String
+  series : Array[String]
+}
+pub fn Palette::acs() -> Self
+pub fn Palette::nature() -> Self
+pub fn Palette::series_color(Self, Int32) -> String
+
+#derive(@debug.Debug)
+pub struct PdfBondMarker {
+  r_angstrom : Double
+  label : String
+}
+pub fn PdfBondMarker::new(Double, String) -> Self
+
+#derive(@debug.Debug)
+pub struct PdfPlotConfig {
+  style : PlotStyle
+  title : String
+  q_max_label : String
+  bond_markers : Array[PdfBondMarker]
+}
+pub fn PdfPlotConfig::default(preset? : JournalPreset, title? : String, q_max_label? : String, bond_markers? : Array[PdfBondMarker]) -> Self
+
+#derive(@debug.Debug)
+pub struct PlotRect {
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+}
+
+#derive(@debug.Debug)
+pub struct PlotStyle {
+  width_mm : Double
+  height_mm : Double
+  width_pt : Double
+  height_pt : Double
+  font_family : String
+  tick_font_pt : Double
+  label_font_pt : Double
+  title_font_pt : Double
+  legend_font_pt : Double
+  annotation_font_pt : Double
+  panel_label_pt : Double
+  frame_stroke_pt : Double
+  tick_major_len_pt : Double
+  tick_minor_len_pt : Double
+  data_stroke_pt : Double
+  palette : Palette
+  acs_panel_parens : Bool
+}
+pub fn PlotStyle::from_preset(JournalPreset, palette? : Palette?) -> Self
+
+#derive(@debug.Debug)
+pub struct PolyhedronSpec {
+  center_element : String
+  ligand_element : String
+  max_bond_length : Double
+  color : String
+  opacity : Double
+}
+pub fn PolyhedronSpec::new(String, String, Double, color? : String, opacity? : Double) -> Self
+
+#derive(@debug.Debug)
+pub struct RamanPlotConfig {
+  style : PlotStyle
+  title : String
+  show_peak_labels : Bool
+  show_components : Bool
+}
+pub fn RamanPlotConfig::default(preset? : JournalPreset, title? : String, show_peak_labels? : Bool, show_components? : Bool) -> Self
+
+#derive(@debug.Debug)
+pub struct RsmPlotConfig {
+  style : PlotStyle
+  title : String
+  colormap : ColorMap
+  log_scale : Bool
+  strain_overlay : @xrd.EpitaxialStrainResult?
+}
+pub fn RsmPlotConfig::default(preset? : JournalPreset, title? : String, colormap? : ColorMap, log_scale? : Bool, strain_overlay? : @xrd.EpitaxialStrainResult?) -> Self
+
+#derive(@debug.Debug)
+pub struct SaedPlotConfig {
+  style : PlotStyle
+  title : String
+  dark_field : Bool
+  max_labeled_spots : Int32
+  show_scale_bar : Bool
+}
+pub fn SaedPlotConfig::default(preset? : JournalPreset, title? : String, dark_field? : Bool, max_labeled_spots? : Int32, show_scale_bar? : Bool) -> Self
+
+#derive(@debug.Debug)
+pub struct SemPlotConfig {
+  style : PlotStyle
+  title : String
+  show_scale_bar : Bool
+  particles_overlay : @sem.SemParticleStats?
+}
+pub fn SemPlotConfig::default(preset? : JournalPreset, title? : String, show_scale_bar? : Bool, particles_overlay? : @sem.SemParticleStats?) -> Self
+
+#derive(@debug.Debug)
+pub struct StereogramPlotConfig {
+  style : PlotStyle
+  title : String
+  show_wulff_net : Bool
+  wulff_step_deg : Double
+  max_label_index_sum : Int32
+}
+pub fn StereogramPlotConfig::default(preset? : JournalPreset, title? : String, show_wulff_net? : Bool, wulff_step_deg? : Double, max_label_index_sum? : Int32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum UnitCellBox {
+  SingleUnitCell
+  SupercellBox
+  Both
+  Hidden
+}
+
+#derive(@debug.Debug)
+pub struct WilliamsonHallPlotConfig {
+  style : PlotStyle
+  title : String
+  show_hkl_labels : Bool
+  show_stats_box : Bool
+}
+pub fn WilliamsonHallPlotConfig::default(preset? : JournalPreset, title? : String, show_hkl_labels? : Bool, show_stats_box? : Bool) -> Self
+
+#derive(@debug.Debug)
+pub struct XafsPlotConfig {
+  style : PlotStyle
+  title : String
+  k_weight : Double
+  show_window : Bool
+  show_real_part : Bool
+}
+pub fn XafsPlotConfig::default(preset? : JournalPreset, title? : String, k_weight? : Double, show_window? : Bool, show_real_part? : Bool) -> Self
+
+#derive(@debug.Debug)
+pub struct XpsPlotConfig {
+  preset : JournalPreset
+  palette : Palette?
+  title : String
+  x_label : String
+  y_label : String
+  invert_x : Bool
+  show_peak_labels : Bool
+  show_legend : Bool
+  show_area_percent : Bool
+  show_stats : Bool
+  max_obs_markers : Int32
+}
+pub fn XpsPlotConfig::default(preset? : JournalPreset, palette? : Palette?, title? : String, x_label? : String, y_label? : String, invert_x? : Bool, show_peak_labels? : Bool, show_legend? : Bool, show_area_percent? : Bool, show_stats? : Bool, max_obs_markers? : Int32) -> Self
+
+#derive(@debug.Debug)
+pub struct XrdPlotConfig {
+  preset : JournalPreset
+  palette : Palette?
+  title : String
+  x_label : String
+  y_label : String
+  show_hkl_labels : Bool
+  max_hkl_labels : Int32
+  show_phase_shading : Bool
+  show_legend : Bool
+  show_stats : Bool
+  max_obs_markers : Int32
+  x_min : Double?
+  x_max : Double?
+}
+pub fn XrdPlotConfig::default(preset? : JournalPreset, palette? : Palette?, title? : String, x_label? : String, y_label? : String, show_hkl_labels? : Bool, max_hkl_labels? : Int32, show_phase_shading? : Bool, show_legend? : Bool, show_stats? : Bool, max_obs_markers? : Int32, x_min? : Double?, x_max? : Double?) -> Self
+
+#derive(@debug.Debug)
+pub struct XrdStackSeries {
+  label : String
+  two_theta : Array[Double]
+  intensity : Array[Double]
+}
+pub fn XrdStackSeries::new(String, Array[Double], Array[Double]) -> Self
+
+#derive(@debug.Debug)
+pub struct XrrPlotConfig {
+  style : PlotStyle
+  title : String
+  porod_q4 : Bool
+  sld_inset : @xrr.SldProfile?
+}
+pub fn XrrPlotConfig::default(preset? : JournalPreset, title? : String, porod_q4? : Bool, sld_inset? : @xrr.SldProfile?) -> Self
+
+// Type aliases
+
+// Traits

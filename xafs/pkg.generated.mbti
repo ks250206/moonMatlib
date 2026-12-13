@@ -1,0 +1,157 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "ks250206/moonMatlib/xafs"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const E_TO_K2_CONST : Double = 0.2624682917
+
+pub fn eval_ft_window(Double, Double, Double, Double, FtWindow) -> Double
+
+pub fn extract_exafs(NormalizedXafs, rbkg? : Double, k_step? : Double, k_weight_bkg? : Double) -> ExafsData raise XafsError
+
+pub fn find_e0(XafsSpectrum) -> Double
+
+pub fn fit_exafs_kspace(Array[Double], Array[Double], Array[ExafsShell], k_min? : Double, k_max? : Double, k_weight? : Double, flags? : ExafsFitFlags, share_delta_e0? : Bool) -> ExafsFitResult raise XafsError
+
+pub fn fit_exafs_rspace(Array[Double], Array[Double], Array[ExafsShell], k_min? : Double, k_max? : Double, r_min? : Double, r_max? : Double, k_weight? : Double, window? : FtWindow, flags? : ExafsFitFlags, share_delta_e0? : Bool) -> ExafsFitResult raise XafsError
+
+pub fn fit_xanes_lcf(Array[Double], Array[Double], Array[XanesStandard], e_min? : Double, e_max? : Double, constrain_sum_one? : Bool, fit_energy_shift? : Bool) -> XanesLcfResult raise XafsError
+
+pub fn forward_ft_exafs(Array[Double], Array[Double], k_min? : Double, k_max? : Double, dk? : Double, k_weight? : Double, window? : FtWindow, r_max? : Double, r_step? : Double) -> ExafsFtResult raise XafsError
+
+pub fn interp_linear(Array[Double], Array[Double], Double) -> Double
+
+pub fn normalize_xafs(XafsSpectrum, e0? : Double?, pre_range? : (Double, Double), norm_range? : (Double, Double), norm_order? : Int32) -> NormalizedXafs raise XafsError
+
+pub fn simulate_exafs_k(Array[Double], Array[ExafsShell]) -> Array[Double]
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror XafsError {
+  InvalidSpectrum(String)
+  InvalidRange(String)
+  FitFailed(String)
+}
+
+// Types and methods
+#derive(@debug.Debug)
+pub struct ExafsData {
+  k : Array[Double]
+  chi : Array[Double]
+  e0 : Double
+  edge_step : Double
+  rbkg : Double
+  bkg_k : Array[Double]
+  bkg_mu0 : Array[Double]
+}
+pub fn ExafsData::weighted_chi(Self, Double) -> Array[Double]
+
+#derive(Eq, @debug.Debug)
+pub struct ExafsFitFlags {
+  refine_coord_number : Bool
+  refine_distance_r : Bool
+  refine_sigma2 : Bool
+  refine_delta_e0 : Bool
+  refine_c3 : Bool
+}
+pub fn ExafsFitFlags::default(refine_coord_number? : Bool, refine_distance_r? : Bool, refine_sigma2? : Bool, refine_delta_e0? : Bool, refine_c3? : Bool) -> Self
+
+#derive(@debug.Debug)
+pub struct ExafsFitResult {
+  converged : Bool
+  shells : Array[ExafsShell]
+  k : Array[Double]
+  chi_obs : Array[Double]
+  chi_calc : Array[Double]
+  ft_obs : ExafsFtResult
+  ft_calc : ExafsFtResult
+  r_factor : Double
+  reduced_chi_sq : Double
+  parameter_names : Array[String]
+  parameter_values : Array[Double]
+  parameter_esds : Array[Double]?
+}
+
+#derive(@debug.Debug)
+pub struct ExafsFtResult {
+  r : Array[Double]
+  chir_re : Array[Double]
+  chir_im : Array[Double]
+  chir_mag : Array[Double]
+  k : Array[Double]
+  k_window : Array[Double]
+  k_weight : Double
+}
+
+#derive(@debug.Debug)
+pub struct ExafsShell {
+  label : String
+  scatterer : String
+  coord_number : Double
+  distance_r : Double
+  sigma2 : Double
+  s02 : Double
+  delta_e0 : Double
+  c3 : Double
+  feff_table : (Array[Double], Array[Double], Array[Double], Array[Double])?
+}
+pub fn ExafsShell::new(String, String, Double, Double, sigma2? : Double, s02? : Double, delta_e0? : Double, c3? : Double, feff_table? : (Array[Double], Array[Double], Array[Double], Array[Double])?) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FtWindow {
+  Hanning
+  Sine
+  KaiserBessel
+  Tukey
+}
+
+#derive(@debug.Debug)
+pub struct NormalizedXafs {
+  energy : Array[Double]
+  mu : Array[Double]
+  e0 : Double
+  edge_step : Double
+  pre_edge : Array[Double]
+  post_edge : Array[Double]
+  norm : Array[Double]
+  flat : Array[Double]
+}
+
+#derive(@debug.Debug)
+pub struct XafsSpectrum {
+  energy : Array[Double]
+  mu : Array[Double]
+}
+pub fn XafsSpectrum::from_fluorescence(Array[Double], Array[Double], Array[Double]) -> Self raise XafsError
+pub fn XafsSpectrum::from_transmission(Array[Double], Array[Double], Array[Double]) -> Self raise XafsError
+pub fn XafsSpectrum::new(Array[Double], Array[Double]) -> Self raise XafsError
+
+#derive(@debug.Debug)
+pub struct XanesLcfResult {
+  converged : Bool
+  standard_names : Array[String]
+  weights : Array[Double]
+  weight_esds : Array[Double]
+  energy_shift_ev : Double
+  energy : Array[Double]
+  y_obs : Array[Double]
+  y_calc : Array[Double]
+  residuals : Array[Double]
+  r_factor : Double
+  reduced_chi_sq : Double
+}
+
+#derive(@debug.Debug)
+pub struct XanesStandard {
+  name : String
+  energy : Array[Double]
+  norm_mu : Array[Double]
+}
+pub fn XanesStandard::new(String, Array[Double], Array[Double]) -> Self
+
+// Type aliases
+
+// Traits
