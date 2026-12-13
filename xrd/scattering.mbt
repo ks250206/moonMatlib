@@ -30,6 +30,14 @@ pub struct AnomalousDispersion {
 }
 
 ///|
+pub fn AnomalousDispersion::new(
+  f_prime : Double,
+  f_double_prime : Double,
+) -> AnomalousDispersion {
+  { f_prime, f_double_prime, }
+}
+
+///|
 pub fn AnomalousDispersion::zero() -> AnomalousDispersion {
   { f_prime: 0.0, f_double_prime: 0.0, }
 }

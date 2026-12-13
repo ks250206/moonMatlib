@@ -1,7 +1,8 @@
 ///|
 /// XPS reference core-level binding energies, spin-orbit splittings, and
-/// Scofield (1976) relative sensitivity factors (Al Ka, normalized to C 1s = 1.000),
-/// plus atomic-percent surface composition quantification.
+/// Scofield (1976) relative sensitivity factors for both Al Ka (1486.68 eV) and
+/// Mg Ka (1253.64 eV), normalized to C 1s = 1.000, plus atomic-percent surface
+/// composition quantification with Seah-Dench/TPP-2M IMFP kinetic-energy scaling.
 /// Reference: J. H. Scofield, J. Electron Spectrosc. Relat. Phenom. 8 (1976) 129-137.
 
 ///|
@@ -10,8 +11,11 @@ pub struct OrbitalRef {
   element : String
   orbital : String
   binding_energy_ev : Double
-  /// Scofield Al Ka total subshell cross-section relative to C 1s = 1.000.
+  /// Scofield (1976) Al Ka (1486.68 eV) total subshell cross-section relative to C 1s = 1.000.
   rsf_scofield : Double
+  /// Scofield (1976) Mg Ka (1253.64 eV) total subshell cross-section relative to C 1s = 1.000
+  /// (`0.0` if binding energy exceeds Mg Ka photon energy).
+  rsf_scofield_mg : Double
   /// Typical spin-orbit doublet splitting (eV; 0.0 for s orbitals).
   spin_orbit_split_ev : Double
 }
@@ -23,6 +27,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Li 1s",
     binding_energy_ev: 54.8,
     rsf_scofield: 0.0568,
+    rsf_scofield_mg: 0.0593,
     spin_orbit_split_ev: 0.0,
   },
   {
@@ -30,6 +35,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Be 1s",
     binding_energy_ev: 111.8,
     rsf_scofield: 0.194,
+    rsf_scofield_mg: 0.199,
     spin_orbit_split_ev: 0.0,
   },
   {
@@ -37,6 +43,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "B 1s",
     binding_energy_ev: 188.0,
     rsf_scofield: 0.486,
+    rsf_scofield_mg: 0.489,
     spin_orbit_split_ev: 0.0,
   },
   {
@@ -44,6 +51,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "C 1s",
     binding_energy_ev: 284.8,
     rsf_scofield: 1.000,
+    rsf_scofield_mg: 1.000,
     spin_orbit_split_ev: 0.0,
   },
   {
@@ -51,6 +59,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "N 1s",
     binding_energy_ev: 399.0,
     rsf_scofield: 1.800,
+    rsf_scofield_mg: 1.770,
     spin_orbit_split_ev: 0.0,
   },
   {
@@ -58,6 +67,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "O 1s",
     binding_energy_ev: 531.0,
     rsf_scofield: 2.930,
+    rsf_scofield_mg: 2.850,
     spin_orbit_split_ev: 0.0,
   },
   {
@@ -65,6 +75,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "F 1s",
     binding_energy_ev: 686.0,
     rsf_scofield: 4.430,
+    rsf_scofield_mg: 4.260,
     spin_orbit_split_ev: 0.0,
   },
   {
@@ -72,6 +83,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Na 1s",
     binding_energy_ev: 1071.8,
     rsf_scofield: 8.520,
+    rsf_scofield_mg: 7.990,
     spin_orbit_split_ev: 0.0,
   },
   {
@@ -79,6 +91,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Mg 2p",
     binding_energy_ev: 49.8,
     rsf_scofield: 0.334,
+    rsf_scofield_mg: 0.355,
     spin_orbit_split_ev: 0.28,
   },
   {
@@ -86,6 +99,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Mg 1s",
     binding_energy_ev: 1303.5,
     rsf_scofield: 11.18,
+    rsf_scofield_mg: 0.0,
     spin_orbit_split_ev: 0.0,
   },
   {
@@ -93,6 +107,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Al 2p",
     binding_energy_ev: 74.4,
     rsf_scofield: 0.537,
+    rsf_scofield_mg: 0.570,
     spin_orbit_split_ev: 0.41,
   },
   {
@@ -100,6 +115,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Si 2p",
     binding_energy_ev: 99.4,
     rsf_scofield: 0.817,
+    rsf_scofield_mg: 0.865,
     spin_orbit_split_ev: 0.61,
   },
   {
@@ -107,6 +123,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "P 2p",
     binding_energy_ev: 130.0,
     rsf_scofield: 1.192,
+    rsf_scofield_mg: 1.250,
     spin_orbit_split_ev: 0.87,
   },
   {
@@ -114,6 +131,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "S 2p",
     binding_energy_ev: 164.0,
     rsf_scofield: 1.677,
+    rsf_scofield_mg: 1.740,
     spin_orbit_split_ev: 1.18,
   },
   {
@@ -121,6 +139,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Cl 2p",
     binding_energy_ev: 199.0,
     rsf_scofield: 2.285,
+    rsf_scofield_mg: 2.360,
     spin_orbit_split_ev: 1.60,
   },
   {
@@ -128,6 +147,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "K 2p",
     binding_energy_ev: 293.0,
     rsf_scofield: 3.970,
+    rsf_scofield_mg: 4.030,
     spin_orbit_split_ev: 2.80,
   },
   {
@@ -135,6 +155,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Ca 2p",
     binding_energy_ev: 347.0,
     rsf_scofield: 5.070,
+    rsf_scofield_mg: 5.130,
     spin_orbit_split_ev: 3.55,
   },
   {
@@ -142,6 +163,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Ti 2p",
     binding_energy_ev: 458.6,
     rsf_scofield: 7.810,
+    rsf_scofield_mg: 7.900,
     spin_orbit_split_ev: 5.72,
   },
   {
@@ -149,6 +171,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "V 2p",
     binding_energy_ev: 516.0,
     rsf_scofield: 9.660,
+    rsf_scofield_mg: 9.690,
     spin_orbit_split_ev: 7.60,
   },
   {
@@ -156,6 +179,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Cr 2p",
     binding_energy_ev: 576.5,
     rsf_scofield: 11.67,
+    rsf_scofield_mg: 11.65,
     spin_orbit_split_ev: 9.20,
   },
   {
@@ -163,6 +187,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Mn 2p",
     binding_energy_ev: 641.5,
     rsf_scofield: 13.91,
+    rsf_scofield_mg: 13.84,
     spin_orbit_split_ev: 11.20,
   },
   {
@@ -170,6 +195,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Fe 2p",
     binding_energy_ev: 710.8,
     rsf_scofield: 16.42,
+    rsf_scofield_mg: 16.27,
     spin_orbit_split_ev: 13.10,
   },
   {
@@ -177,6 +203,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Co 2p",
     binding_energy_ev: 780.0,
     rsf_scofield: 19.16,
+    rsf_scofield_mg: 18.89,
     spin_orbit_split_ev: 15.05,
   },
   {
@@ -184,6 +211,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Ni 2p",
     binding_energy_ev: 855.0,
     rsf_scofield: 22.18,
+    rsf_scofield_mg: 21.74,
     spin_orbit_split_ev: 17.30,
   },
   {
@@ -191,6 +219,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Cu 2p",
     binding_energy_ev: 932.6,
     rsf_scofield: 25.39,
+    rsf_scofield_mg: 24.78,
     spin_orbit_split_ev: 19.75,
   },
   {
@@ -198,6 +227,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Zn 2p",
     binding_energy_ev: 1021.8,
     rsf_scofield: 28.72,
+    rsf_scofield_mg: 27.97,
     spin_orbit_split_ev: 23.10,
   },
   {
@@ -205,6 +235,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Ga 2p",
     binding_energy_ev: 1117.5,
     rsf_scofield: 32.30,
+    rsf_scofield_mg: 31.34,
     spin_orbit_split_ev: 26.85,
   },
   {
@@ -212,6 +243,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Ge 3d",
     binding_energy_ev: 29.4,
     rsf_scofield: 1.420,
+    rsf_scofield_mg: 1.540,
     spin_orbit_split_ev: 0.58,
   },
   {
@@ -219,6 +251,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Sr 3d",
     binding_energy_ev: 133.5,
     rsf_scofield: 5.100,
+    rsf_scofield_mg: 5.370,
     spin_orbit_split_ev: 1.78,
   },
   {
@@ -226,6 +259,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Y 3d",
     binding_energy_ev: 156.8,
     rsf_scofield: 5.980,
+    rsf_scofield_mg: 6.290,
     spin_orbit_split_ev: 2.05,
   },
   {
@@ -233,6 +267,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Zr 3d",
     binding_energy_ev: 182.2,
     rsf_scofield: 7.040,
+    rsf_scofield_mg: 7.360,
     spin_orbit_split_ev: 2.43,
   },
   {
@@ -240,6 +275,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Nb 3d",
     binding_energy_ev: 207.0,
     rsf_scofield: 8.210,
+    rsf_scofield_mg: 8.530,
     spin_orbit_split_ev: 2.75,
   },
   {
@@ -247,6 +283,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Mo 3d",
     binding_energy_ev: 232.5,
     rsf_scofield: 9.500,
+    rsf_scofield_mg: 9.810,
     spin_orbit_split_ev: 3.13,
   },
   {
@@ -254,6 +291,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Ag 3d",
     binding_energy_ev: 368.2,
     rsf_scofield: 18.04,
+    rsf_scofield_mg: 18.29,
     spin_orbit_split_ev: 6.00,
   },
   {
@@ -261,6 +299,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "In 3d",
     binding_energy_ev: 444.5,
     rsf_scofield: 22.23,
+    rsf_scofield_mg: 22.24,
     spin_orbit_split_ev: 7.54,
   },
   {
@@ -268,6 +307,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Sn 3d",
     binding_energy_ev: 486.6,
     rsf_scofield: 24.53,
+    rsf_scofield_mg: 24.36,
     spin_orbit_split_ev: 8.41,
   },
   {
@@ -275,6 +315,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Ba 3d",
     binding_energy_ev: 780.0,
     rsf_scofield: 40.91,
+    rsf_scofield_mg: 39.20,
     spin_orbit_split_ev: 15.30,
   },
   {
@@ -282,6 +323,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "La 3d",
     binding_energy_ev: 834.5,
     rsf_scofield: 43.99,
+    rsf_scofield_mg: 41.80,
     spin_orbit_split_ev: 16.80,
   },
   {
@@ -289,6 +331,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Ce 3d",
     binding_energy_ev: 882.4,
     rsf_scofield: 47.08,
+    rsf_scofield_mg: 44.30,
     spin_orbit_split_ev: 18.60,
   },
   {
@@ -296,6 +339,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "W 4f",
     binding_energy_ev: 31.4,
     rsf_scofield: 9.800,
+    rsf_scofield_mg: 10.65,
     spin_orbit_split_ev: 2.18,
   },
   {
@@ -303,6 +347,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Pt 4f",
     binding_energy_ev: 71.1,
     rsf_scofield: 15.46,
+    rsf_scofield_mg: 16.65,
     spin_orbit_split_ev: 3.33,
   },
   {
@@ -310,6 +355,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Au 4f",
     binding_energy_ev: 84.0,
     rsf_scofield: 17.12,
+    rsf_scofield_mg: 18.39,
     spin_orbit_split_ev: 3.67,
   },
   {
@@ -317,6 +363,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Pb 4f",
     binding_energy_ev: 138.0,
     rsf_scofield: 22.74,
+    rsf_scofield_mg: 24.06,
     spin_orbit_split_ev: 4.87,
   },
   {
@@ -324,6 +371,7 @@ let scofield_table : FixedArray[OrbitalRef] = [
     orbital: "Bi 4f",
     binding_energy_ev: 159.0,
     rsf_scofield: 24.85,
+    rsf_scofield_mg: 26.14,
     spin_orbit_split_ev: 5.31,
   },
 ]
@@ -354,6 +402,36 @@ pub fn lookup_orbital(orbital : String) -> OrbitalRef raise XpsError {
     }
   }
   raise UnknownOrbital("orbital '\{orbital}' is not in the Scofield RSF table")
+}
+
+///|
+/// Returns the Scofield (1976) RSF appropriate for `source`:
+/// uses true Mg Ka (1253.64 eV) RSFs for `MgKa` and Al Ka (1486.68 eV) RSFs for `AlKa`
+/// (and as fallback for higher-energy sources when no custom override is provided).
+pub fn OrbitalRef::rsf_for_source(
+  self : OrbitalRef,
+  source : XpsSource,
+) -> Double raise XpsError {
+  match source {
+    MgKa =>
+      if self.rsf_scofield_mg > 0.0 {
+        self.rsf_scofield_mg
+      } else {
+        raise InvalidSpectrum(
+          "orbital '\{self.orbital}' (BE=\{self.binding_energy_ev} eV) cannot be excited by Mg Ka (1253.64 eV)",
+        )
+      }
+    _ => self.rsf_scofield
+  }
+}
+
+///|
+/// Looks up the Scofield (1976) RSF for `orbital` under excitation source `source`.
+pub fn lookup_orbital_rsf(
+  orbital : String,
+  source~ : XpsSource = AlKa,
+) -> Double raise XpsError {
+  lookup_orbital(orbital).rsf_for_source(source)
 }
 
 ///|
@@ -397,13 +475,14 @@ pub struct QuantificationResult {
 ///|
 /// Quantifies surface atomic composition (at.%) from integrated XPS core-level peak areas:
 /// `I_norm = Area / (RSF * T(E_K) * E_K^{imfp_exponent})`.
-/// Use `imfp_exponent = 0.0` for pure Scofield `Area / RSF` normalization, or `~0.6-0.7`
-/// for kinetic-energy IMFP attenuation correction.
+/// Defaults to `imfp_exponent = 0.7` (standard Seah-Dench / TPP-2M IMFP scaling `lambda ~ E_K^0.7`)
+/// and selects source-matched Scofield (1976) RSFs for `AlKa` and `MgKa`.
+/// Pass `imfp_exponent = 0.0` for raw cross-section `Area / (RSF * T)` normalization.
 pub fn quantify_atomic_percent(
   inputs : Array[QuantificationInput],
   source~ : XpsSource = AlKa,
   work_function~ : Double = 4.5,
-  imfp_exponent~ : Double = 0.0,
+  imfp_exponent~ : Double = 0.7,
 ) -> Array[QuantificationResult] raise XpsError {
   if inputs.is_empty() {
     raise InvalidSpectrum("quantification requires at least one region")
@@ -431,11 +510,12 @@ pub fn quantify_atomic_percent(
         }
       None => {
         let info = lookup_orbital(inp.orbital)
+        let rsf_val = info.rsf_for_source(source)
         let be = match inp.binding_energy_ev {
           Some(e) => e
           None => info.binding_energy_ev
         }
-        (info.rsf_scofield, be)
+        (rsf_val, be)
       }
     }
     let imfp_factor = if imfp_exponent.abs() > 1.0e-12 {

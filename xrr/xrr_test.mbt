@@ -275,3 +275,132 @@ test "NRR fitting recovers deuterated polymer / SiO2 bilayer on Si substrate" {
   assert_true(approx(fit.layers[1].sld_real, 3.47, 0.08))
   assert_true(approx(fit.layers[1].roughness_angstrom, 3.5, 0.3))
 }
+
+///|
+test "F-14: Expanded Cu/Mo Ka anomalous table, wavelength awareness, and exact Parratt/Névot-Croce" {
+  // 1. Verify Cu Ka anomalous dispersion is populated for major thin-film & substrate elements
+  let cuka_elems : Array[String] = [
+    "B", "C", "N", "O", "F", "Na", "Mg", "Al", "Si", "P", "S", "Cl", "K", "Ca", "Ti",
+    "V", "Cr", "Mn", "Fe", "Co", "Ni", "Cu", "Zn", "Ga", "Ge", "Sr", "Y", "Zr", "Nb",
+    "Mo", "Ru", "Pd", "Ag", "In", "Sn", "Sb", "Te", "Ba", "La", "Gd", "Hf", "Ta",
+    "W", "Pt", "Au", "Pb", "Bi",
+  ]
+  for sym in cuka_elems {
+    let (fp, fpp) = @xrr.lookup_xray_anomalous(sym, @xrr.CU_KA1_ANGSTROM)
+    assert_true(fpp > 0.0)
+    assert_true(fp.abs() > 0.0)
+  }
+  // Check heavy film elements W, Ta, Hf, Gd have strong realistic Cu Ka absorption
+  let (fp_w, fpp_w) = @xrr.lookup_xray_anomalous("W", @xrr.CU_KA1_ANGSTROM)
+  assert_true(fp_w < -4.0 && fpp_w > 5.0)
+  let (fp_gd, fpp_gd) = @xrr.lookup_xray_anomalous("Gd", @xrr.CU_KA1_ANGSTROM)
+  assert_true(fp_gd < -6.0 && fpp_gd > 10.0)
+
+  // 2. Wavelength awareness: Mo Ka (0.7093 A) gives distinct dispersion from Cu Ka (1.5406 A)
+  let (_, fpp_si_cu) = @xrr.lookup_xray_anomalous("Si", 1.540598)
+  let (_, fpp_si_mo) = @xrr.lookup_xray_anomalous("Si", 0.709319)
+  assert_true(fpp_si_mo > 0.0 && fpp_si_mo < 0.3 * fpp_si_cu)
+  // Explicit anomalous override in xray_sld_from_structure
+  let si_st = @crystal.CrystalStructure::new(
+    "Si",
+    @crystal.Lattice::cubic(5.43095),
+    @crystal.SpaceGroup::from_hm("Fd-3m"),
+    [
+      @crystal.Site::single(
+        "Si1",
+        "Si",
+        @crystal.Vec3::new(0.125, 0.125, 0.125),
+      ),
+    ],
+  )
+  let (re_ovr, im_ovr) = @xrr.xray_sld_from_structure(
+    si_st,
+    1.0,
+    anomalous=Map([("Si", (-2.0, 4.0))]),
+  )
+  // Ratio im / re must equal 4.0 / (14.0 - 2.0) = 1/3 exactly
+  assert_true(approx(im_ovr / re_ovr, 4.0 / 12.0, 1.0e-12))
+
+  // 3. Exact analytical complex Airy/Parratt + Névot-Croce formula (no .min(0.0) clamp!)
+  // Test a single rough absorbing Au film (40 A, sigma_top=3 A) on rough Si substrate (sigma_sub=4 A)
+  // at q_z = 0.02 A^-1 (BELOW both critical edges where Re(k_{z,1} * k_{z,2}) < 0!) and above q_c.
+  let pi = 3.14159265358979323846
+  let four_pi_1e6 = 4.0 * pi * 1.0e-6
+  let air = @xrr.Layer::vacuum()
+  let d1 = 40.0
+  let rho1 = 124.0
+  let beta1 = 12.0
+  let sig1 = 3.0
+  let rho2 = 20.1
+  let beta2 = 0.46
+  let sig2 = 4.0
+  let au = @xrr.Layer::new(
+    "Au",
+    d1,
+    rho1,
+    sld_imag=beta1,
+    roughness_angstrom=sig1,
+  )
+  let si = @xrr.Layer::substrate(
+    "Si",
+    rho2,
+    sld_imag=beta2,
+    roughness_angstrom=sig2,
+  )
+  let c_mul = fn(
+    a : (Double, Double),
+    b : (Double, Double),
+  ) -> (Double, Double) {
+    (a.0 * b.0 - a.1 * b.1, a.0 * b.1 + a.1 * b.0)
+  }
+  let c_div = fn(
+    a : (Double, Double),
+    b : (Double, Double),
+  ) -> (Double, Double) {
+    let den = b.0 * b.0 + b.1 * b.1
+    ((a.0 * b.0 + a.1 * b.1) / den, (a.1 * b.0 - a.0 * b.1) / den)
+  }
+  let c_exp = fn(z : (Double, Double)) -> (Double, Double) {
+    let e = @math.exp(z.0)
+    (e * @math.cos(z.1), e * @math.sin(z.1))
+  }
+  let c_sqrt = fn(z : (Double, Double)) -> (Double, Double) {
+    let r = (z.0 * z.0 + z.1 * z.1).sqrt()
+    let u = (0.5 * (r + z.0).max(0.0)).sqrt()
+    let v = (0.5 * (r - z.0).max(0.0)).sqrt()
+    if z.1 >= 0.0 {
+      (u, v)
+    } else {
+      (-u, v)
+    }
+  }
+  let test_qs : Array[Double] = [0.02, 0.05, 0.08, 0.15, 0.30]
+  for qz in test_qs {
+    let k0 = (0.5 * qz, 0.0)
+    let k0_sq = k0.0 * k0.0
+    let k1 = c_sqrt((k0_sq - four_pi_1e6 * rho1, four_pi_1e6 * beta1))
+    let k2 = c_sqrt((k0_sq - four_pi_1e6 * rho2, four_pi_1e6 * beta2))
+    let r01_f = c_div((k0.0 - k1.0, k0.1 - k1.1), (k0.0 + k1.0, k0.1 + k1.1))
+    let r12_f = c_div((k1.0 - k2.0, k1.1 - k2.1), (k1.0 + k2.0, k1.1 + k2.1))
+    let p01 = c_mul(k0, k1)
+    let p12 = c_mul(k1, k2)
+    // Exact Névot-Croce without any .min(0.0) clamp!
+    let r01 = c_mul(
+      r01_f,
+      c_exp((-2.0 * sig1 * sig1 * p01.0, -2.0 * sig1 * sig1 * p01.1)),
+    )
+    let r12 = c_mul(
+      r12_f,
+      c_exp((-2.0 * sig2 * sig2 * p12.0, -2.0 * sig2 * sig2 * p12.1)),
+    )
+    let phase = c_exp((-2.0 * k1.1 * d1, 2.0 * k1.0 * d1))
+    let r12p = c_mul(r12, phase)
+    let num = (r01.0 + r12p.0, r01.1 + r12p.1)
+    let prod = c_mul(r01, r12p)
+    let den = (1.0 + prod.0, prod.1)
+    let r_tot = c_div(num, den)
+    let expected = r_tot.0 * r_tot.0 + r_tot.1 * r_tot.1
+    let got = @xrr.reflectivity_point(qz, air, [au], si)
+    assert_true(approx(got, expected, 1.0e-12))
+  }
+}

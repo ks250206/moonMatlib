@@ -61,8 +61,9 @@ $$
 k = \sqrt{\frac{2 m_e}{\hbar^2}(E - E_0)}, \qquad \chi(k) = \frac{\mu(k) - \mu_0(k)}{\Delta\mu_0(E_0)}
 $$
 
-- `extract_exafs(norm, rbkg?, k_step?, k_weight_bkg?) -> ExafsData` — Performs an AUTOBK-style cubic-spline background subtraction $\mu_0(k)$ constrained so that low-$R$ spectral weight below `rbkg` ($\text{\AA}$) is removed without distorting first-shell oscillations. Call `exafs.weighted_chi(k_weight)` for $k^n \chi(k)$.
-- `forward_ft_exafs(k, chi, k_min?, k_max?, dk?, k_weight?, window?, r_max?, r_step?) -> ExafsFtResult` — Computes the complex Fourier transform $\tilde{\chi}(R)$ (`chir_re`, `chir_im`, `chir_mag`) using any `FtWindow` (`Hanning`, `Sine`, `KaiserBessel`, `Tukey`). Window values can also be evaluated directly with `eval_ft_window`.
+- `extract_exafs(norm, rbkg?, k_step?, k_weight_bkg?) -> ExafsData` — Performs AUTOBK clamped cubic B-spline background subtraction $\mu_0(k)$ by minimizing the low-$R$ ($R \le R_{\text{bkg}}$) Fourier components of $k^w \chi(k)$. Call `exafs.weighted_chi(k_weight)` for $k^n \chi(k)$.
+- `forward_ft_exafs(k, chi, k_min?, k_max?, dk?, k_weight?, window?, r_max?, r_step?) -> ExafsFtResult` — Computes the complex Fourier transform $\tilde{\chi}(R)$ (`chir_re`, `chir_im`, `chir_mag`) with Athena/Larch $\Delta k/\sqrt{\pi}$ normalization using `FtWindow` (`Hanning`, `Sine`, exact $I_0$ `KaiserBessel`, `Tukey`). Window values can also be evaluated directly with `eval_ft_window`.
+- `parse_feff_dat(text) -> ScatteringPathTable` / `ExafsShell::from_feff_table(...)` — Reads standard FEFF `feffNNNN.dat` files (`k, real[2*phc], mag[feff], phase[feff], red_factor, lambda, real[p]`). For quick prototyping without FEFF, `mckale_scattering_amp_phase` provides McKale (1988) / Teo–Lee tabulated element amplitudes &amp; phases (for publication-grade EXAFS refinements, supply `feffNNNN.dat` tables).
 
 ## Artemis-Style Multi-Shell EXAFS Fitting
 

@@ -169,8 +169,16 @@ pub fn simulate_multiphase(
     raise InvalidRange("phases and two_theta must be non-empty")
   }
   let n = two_theta.length()
-  let tt_min = two_theta[0]
-  let tt_max = two_theta[n - 1]
+  let mut tt_min = two_theta[0]
+  let mut tt_max = two_theta[0]
+  for x in two_theta {
+    if x < tt_min {
+      tt_min = x
+    }
+    if x > tt_max {
+      tt_max = x
+    }
+  }
   let total = Array::makei(n, fn(i) {
     background.eval(two_theta[i], tt_min, tt_max)
   })
@@ -229,8 +237,16 @@ pub fn refine_multiphase_rietveld(
       })
   }
   let rad_components = config.radiation.components()
-  let tt_min = two_theta[0]
-  let tt_max = two_theta[n - 1]
+  let mut tt_min = two_theta[0]
+  let mut tt_max = two_theta[0]
+  for x in two_theta {
+    if x < tt_min {
+      tt_min = x
+    }
+    if x > tt_max {
+      tt_max = x
+    }
+  }
   let gen_max = if tt_max + 8.0 < 179.0 { tt_max + 8.0 } else { 179.0 }
   let mut min_lambda = rad_components[0].0
   for comp in rad_components {
@@ -528,9 +544,24 @@ pub fn refine_multiphase_rietveld(
   }
 
   let zero_bg = BackgroundParams::constant(0.0)
+  let mut y_obs_scale = 1.0
+  for v in y_obs {
+    if v.abs() > y_obs_scale {
+      y_obs_scale = v.abs()
+    }
+  }
   let residual_fn = fn(p : Array[Double]) -> Array[Double] {
+    let p_proj = p.copy()
+    let mut pen_dist = 0.0
+    for p_idx = 0; p_idx < np; p_idx = p_idx + 1 {
+      pen_dist += project_lattice_params(
+        phase_lat_modes[p_idx],
+        p_proj,
+        ph_lat_off[p_idx],
+      )
+    }
     try {
-      let (sts, profs, scs, bg, zs) = unpack_all(p)
+      let (sts, profs, scs, bg, zs) = unpack_all(p_proj)
       let y_calc = Array::makei(n, fn(i) {
         bg.eval(two_theta[i], tt_min, tt_max)
       })
@@ -550,9 +581,21 @@ pub fn refine_multiphase_rietveld(
           y_calc[i] += pat.intensity[i]
         }
       }
-      Array::makei(n, fn(i) { y_calc[i] - y_obs[i] })
+      if pen_dist > 0.0 {
+        let barrier = y_obs_scale * 10.0 * pen_dist
+        Array::makei(n, fn(i) {
+          let r = y_calc[i] - y_obs[i]
+          if r >= 0.0 {
+            r + barrier
+          } else {
+            r - barrier
+          }
+        })
+      } else {
+        Array::makei(n, fn(i) { y_calc[i] - y_obs[i] })
+      }
     } catch {
-      _ => Array::make(n, 1.0e12)
+      _ => Array::makei(n, fn(i) { y_obs[i].abs().max(1.0) * 10.0 })
     }
   }
 
@@ -624,6 +667,21 @@ pub fn refine_multiphase_rietveld(
     }
   }
   let metrics = compute_rietveld_metrics(y_obs, y_calc, weights, free_count)
+  let parameter_esds = match fit.standard_errors {
+    Some(se) => Some(se)
+    None =>
+      if free_count > 0 {
+        compute_reduced_esds(
+          params,
+          fit.values,
+          residual_fn,
+          weights,
+          options.difference_step,
+        )
+      } else {
+        None
+      }
+  }
   {
     phases: refined_phases,
     background: final_bg,
@@ -635,7 +693,7 @@ pub fn refine_multiphase_rietveld(
     metrics,
     parameter_names: fit.names,
     parameter_values: fit.values,
-    parameter_esds: fit.standard_errors,
+    parameter_esds,
     iterations: fit.iterations,
     converged: fit.termination.converged(),
   }

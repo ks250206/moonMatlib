@@ -406,7 +406,14 @@ fn qe_extract_namelist_kv(lines : Array[String]) -> Map[String, String] {
         for i = eq + 1; i < sc.length(); i = i + 1 {
           vb.write_char(sc[i])
         }
-        let key = io_lowercase(io_trim(kb.to_string()))
+        let kb_raw = io_lowercase(io_trim(kb.to_string()))
+        let key_buf = StringBuilder()
+        for ch in kb_raw {
+          if ch != ' ' && ch != '\t' {
+            key_buf.write_char(ch)
+          }
+        }
+        let key = key_buf.to_string()
         let val = io_trim(vb.to_string())
         if !key.is_empty() && !val.is_empty() {
           kv.set(key, val)
@@ -431,7 +438,8 @@ fn qe_card_unit(header_lower : String) -> String {
 }
 
 ///|
-/// Builds lattice from Quantum ESPRESSO `ibrav != 0` convention (celldm in Bohr, or A/B/C in Angstrom).
+/// Builds lattice from Quantum ESPRESSO `ibrav != 0` convention (`Modules/latgen.f90` & `abc2celldm.f90`).
+/// Supports `celldm(1..6)` (Bohr + ratios + cosines) and crystallographic `A, B, C, cosAB, cosAC, cosBC` (Angstrom).
 fn qe_lattice_from_ibrav(
   ibrav : Int32,
   alat_ang : Double,
@@ -451,19 +459,9 @@ fn qe_lattice_from_ibrav(
     Some(v) => io_parse_double(v) / alat_ang
     None => celldm(3)
   }
-  let cos_ab = match kv.get("cosab") {
-    Some(v) => io_parse_double(v)
-    None => celldm(4)
-  }
-  let cos_ac = match kv.get("cosac") {
-    Some(v) => io_parse_double(v)
-    None => celldm(5)
-  }
-  let cos_bc = match kv.get("cosbc") {
-    Some(v) => io_parse_double(v)
-    None => celldm(4)
-  }
   let a = alat_ang
+  let b = a * b_over_a
+  let c = a * c_over_a
   match ibrav {
     1 => Lattice::cubic(a)
     2 =>
@@ -478,44 +476,199 @@ fn qe_lattice_from_ibrav(
         Vec3::new(-0.5 * a, 0.5 * a, 0.5 * a),
         Vec3::new(-0.5 * a, -0.5 * a, 0.5 * a),
       )
-    4 => Lattice::hexagonal(a, a * c_over_a)
+    -3 =>
+      Lattice::from_vectors(
+        Vec3::new(-0.5 * a, 0.5 * a, 0.5 * a),
+        Vec3::new(0.5 * a, -0.5 * a, 0.5 * a),
+        Vec3::new(0.5 * a, 0.5 * a, -0.5 * a),
+      )
+    4 => Lattice::hexagonal(a, c)
     5 => {
-      // Trigonal R (3-fold axis c, celldm(4) = cos(alpha))
-      let cos_a = cos_bc
-      let alpha = @math.acos(clamp_unit(cos_a)) * RAD_TO_DEG
-      Lattice::from_parameters(a, a, a, alpha, alpha, alpha)
+      // Trigonal R (3-fold axis along z): QE abc2celldm maps cosAB -> celldm(4)
+      let c4 = match kv.get("cosab") {
+        Some(v) => io_parse_double(v)
+        None =>
+          match kv.get("celldm(4)") {
+            Some(v) => io_parse_double(v)
+            None =>
+              match kv.get("cosbc") {
+                Some(v) => io_parse_double(v)
+                None => 0.0
+              }
+          }
+      }
+      if c4 <= -0.5 || c4 >= 1.0 {
+        raise InvalidLattice(
+          "QE ibrav=5 requires -0.5 < cos(gamma) < 1.0, got \{c4}",
+        )
+      }
+      let tx = ((1.0 - c4) / 2.0).sqrt()
+      let ty = ((1.0 - c4) / 6.0).sqrt()
+      let tz = ((1.0 + 2.0 * c4) / 3.0).sqrt()
+      Lattice::from_vectors(
+        Vec3::new(a * tx, -a * ty, a * tz),
+        Vec3::new(0.0, 2.0 * a * ty, a * tz),
+        Vec3::new(-a * tx, -a * ty, a * tz),
+      )
     }
-    6 => Lattice::tetragonal(a, a * c_over_a)
-    7 => {
-      let c = a * c_over_a
+    -5 => {
+      // Trigonal R (3-fold axis along [111]): QE latgen.f90
+      let c4 = match kv.get("cosab") {
+        Some(v) => io_parse_double(v)
+        None =>
+          match kv.get("celldm(4)") {
+            Some(v) => io_parse_double(v)
+            None =>
+              match kv.get("cosbc") {
+                Some(v) => io_parse_double(v)
+                None => 0.0
+              }
+          }
+      }
+      if c4 <= -0.5 || c4 >= 1.0 {
+        raise InvalidLattice(
+          "QE ibrav=-5 requires -0.5 < cos(gamma) < 1.0, got \{c4}",
+        )
+      }
+      let ty = ((1.0 - c4) / 6.0).sqrt()
+      let tz = ((1.0 + 2.0 * c4) / 3.0).sqrt()
+      let ap = a / 3.0.sqrt()
+      let sqrt2 = 2.0.sqrt()
+      let u = tz - 2.0 * sqrt2 * ty
+      let v = tz + sqrt2 * ty
+      Lattice::from_vectors(
+        Vec3::new(ap * u, ap * v, ap * v),
+        Vec3::new(ap * v, ap * u, ap * v),
+        Vec3::new(ap * v, ap * v, ap * u),
+      )
+    }
+    6 => Lattice::tetragonal(a, c)
+    7 =>
       Lattice::from_vectors(
         Vec3::new(0.5 * a, -0.5 * a, 0.5 * c),
         Vec3::new(0.5 * a, 0.5 * a, 0.5 * c),
         Vec3::new(-0.5 * a, -0.5 * a, 0.5 * c),
       )
-    }
-    8 => Lattice::orthorhombic(a, a * b_over_a, a * c_over_a)
+    8 => Lattice::orthorhombic(a, b, c)
+    9 =>
+      Lattice::from_vectors(
+        Vec3::new(0.5 * a, 0.5 * b, 0.0),
+        Vec3::new(-0.5 * a, 0.5 * b, 0.0),
+        Vec3::new(0.0, 0.0, c),
+      )
+    -9 =>
+      Lattice::from_vectors(
+        Vec3::new(0.5 * a, -0.5 * b, 0.0),
+        Vec3::new(0.5 * a, 0.5 * b, 0.0),
+        Vec3::new(0.0, 0.0, c),
+      )
+    10 =>
+      Lattice::from_vectors(
+        Vec3::new(0.5 * a, 0.0, 0.5 * c),
+        Vec3::new(0.5 * a, 0.5 * b, 0.0),
+        Vec3::new(0.0, 0.5 * b, 0.5 * c),
+      )
+    11 =>
+      Lattice::from_vectors(
+        Vec3::new(0.5 * a, 0.5 * b, 0.5 * c),
+        Vec3::new(-0.5 * a, 0.5 * b, 0.5 * c),
+        Vec3::new(-0.5 * a, -0.5 * b, 0.5 * c),
+      )
     12 => {
-      // Monoclinic unique axis c (QE ibrav=12, celldm(4) = cos(gamma))
-      let gamma = @math.acos(clamp_unit(cos_ab)) * RAD_TO_DEG
-      Lattice::from_parameters(a, a * b_over_a, a * c_over_a, 90.0, 90.0, gamma)
+      // Monoclinic P, unique axis c (QE ibrav=12: celldm(4) = cosAB = cos(gamma))
+      let cg = match kv.get("cosab") {
+        Some(v) => io_parse_double(v)
+        None => celldm(4)
+      }
+      if cg.abs() >= 1.0 {
+        raise InvalidLattice("QE ibrav=12 requires |cos(gamma)| < 1.0")
+      }
+      let sg = (1.0 - cg * cg).sqrt()
+      Lattice::from_vectors(
+        Vec3::new(a, 0.0, 0.0),
+        Vec3::new(b * cg, b * sg, 0.0),
+        Vec3::new(0.0, 0.0, c),
+      )
     }
     -12 => {
-      // Monoclinic unique axis b (QE ibrav=-12, celldm(5) = cos(beta))
-      let beta = @math.acos(clamp_unit(cos_ac)) * RAD_TO_DEG
-      Lattice::from_parameters(a, a * b_over_a, a * c_over_a, 90.0, beta, 90.0)
+      // Monoclinic P, unique axis b (QE ibrav=-12: celldm(5) = cosAC = cos(beta))
+      let cb = match kv.get("cosac") {
+        Some(v) => io_parse_double(v)
+        None => celldm(5)
+      }
+      if cb.abs() >= 1.0 {
+        raise InvalidLattice("QE ibrav=-12 requires |cos(beta)| < 1.0")
+      }
+      let sb = (1.0 - cb * cb).sqrt()
+      Lattice::from_vectors(
+        Vec3::new(a, 0.0, 0.0),
+        Vec3::new(0.0, b, 0.0),
+        Vec3::new(c * cb, 0.0, c * sb),
+      )
+    }
+    13 => {
+      // Monoclinic base-centered, unique axis c (QE ibrav=13: celldm(4) = cosAB = cos(gamma))
+      let cg = match kv.get("cosab") {
+        Some(v) => io_parse_double(v)
+        None => celldm(4)
+      }
+      if cg.abs() >= 1.0 {
+        raise InvalidLattice("QE ibrav=13 requires |cos(gamma)| < 1.0")
+      }
+      let sg = (1.0 - cg * cg).sqrt()
+      Lattice::from_vectors(
+        Vec3::new(0.5 * a, 0.0, -0.5 * c),
+        Vec3::new(b * cg, b * sg, 0.0),
+        Vec3::new(0.5 * a, 0.0, 0.5 * c),
+      )
+    }
+    -13 => {
+      // Monoclinic base-centered, unique axis b (QE ibrav=-13: celldm(5) = cosAC = cos(beta))
+      let cb = match kv.get("cosac") {
+        Some(v) => io_parse_double(v)
+        None => celldm(5)
+      }
+      if cb.abs() >= 1.0 {
+        raise InvalidLattice("QE ibrav=-13 requires |cos(beta)| < 1.0")
+      }
+      let sb = (1.0 - cb * cb).sqrt()
+      Lattice::from_vectors(
+        Vec3::new(0.5 * a, 0.5 * b, 0.0),
+        Vec3::new(-0.5 * a, 0.5 * b, 0.0),
+        Vec3::new(c * cb, 0.0, c * sb),
+      )
     }
     14 => {
-      let alpha = @math.acos(clamp_unit(cos_bc)) * RAD_TO_DEG
-      let beta = @math.acos(clamp_unit(cos_ac)) * RAD_TO_DEG
-      let gamma = @math.acos(clamp_unit(cos_ab)) * RAD_TO_DEG
-      Lattice::from_parameters(
-        a,
-        a * b_over_a,
-        a * c_over_a,
-        alpha,
-        beta,
-        gamma,
+      // Triclinic (QE ibrav=14):
+      //   celldm(4) = cosBC = cos(alpha)
+      //   celldm(5) = cosAC = cos(beta)
+      //   celldm(6) = cosAB = cos(gamma)
+      let ca = match kv.get("cosbc") {
+        Some(v) => io_parse_double(v)
+        None => celldm(4)
+      }
+      let cb = match kv.get("cosac") {
+        Some(v) => io_parse_double(v)
+        None => celldm(5)
+      }
+      let cg = match kv.get("cosab") {
+        Some(v) => io_parse_double(v)
+        None => celldm(6)
+      }
+      if cg.abs() >= 1.0 {
+        raise InvalidLattice("QE ibrav=14 requires |cos(gamma)| < 1.0")
+      }
+      let sg = (1.0 - cg * cg).sqrt()
+      let vol_sq = 1.0 + 2.0 * ca * cb * cg - ca * ca - cb * cb - cg * cg
+      if vol_sq <= 1.0e-14 {
+        raise InvalidLattice(
+          "QE ibrav=14 inconsistent cell angles (non-positive volume factor)",
+        )
+      }
+      Lattice::from_vectors(
+        Vec3::new(a, 0.0, 0.0),
+        Vec3::new(b * cg, b * sg, 0.0),
+        Vec3::new(c * cb, c * (ca - cb * cg) / sg, c * vol_sq.sqrt() / sg),
       )
     }
     _ =>

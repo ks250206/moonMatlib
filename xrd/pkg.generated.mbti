@@ -7,13 +7,13 @@ import {
 }
 
 // Values
-pub fn analyze_rsm_peak(RsmMap, Double, Double, Double, Double, Int32, Int32, Int32) -> RsmPeakAnalysis raise XrdError
+pub fn analyze_rsm_peak(RsmMap, Double, Double, Double, Double, Int32, Int32, Int32, gamma_deg? : Double) -> RsmPeakAnalysis raise XrdError
 
 pub fn compute_rietveld_metrics(Array[Double], Array[Double], Array[Double], Int32) -> RietveldMetrics
 
 pub fn correct_instrumental_fwhm(Double, Double, mode? : BroadeningSubtraction) -> Double
 
-pub fn epitaxial_relaxation(RsmPeakAnalysis, RsmPeakAnalysis, Double, Double) -> EpitaxialStrainResult raise XrdError
+pub fn epitaxial_relaxation(RsmPeakAnalysis, RsmPeakAnalysis, Double, Double, gamma_deg? : Double) -> EpitaxialStrainResult raise XrdError
 
 pub fn estimate_background_snip(Array[Double], Array[Double], half_window? : Int32, decreasing? : Bool, count_transform? : Bool) -> Array[Double] raise XrdError
 
@@ -53,6 +53,8 @@ pub fn refine_rietveld(@crystal.CrystalStructure, Array[Double], Array[Double], 
 
 pub fn rsm_from_scans(Array[Double], Array[Double], Array[Double], Double, Double, Double, Int32, Double, Double, Int32) -> RsmMap raise XrdError
 
+pub fn rsm_q_from_lattice(@crystal.Lattice, Int32, Int32, Int32, surface_normal_hkl? : (Int32, Int32, Int32)) -> (Double, Double) raise XrdError
+
 pub fn rsm_q_grid(Double, Double, Int32) -> Array[Double] raise XrdError
 
 pub fn scales_from_weight_fractions(Array[@crystal.CrystalStructure], Array[Double], total_intensity_scale? : Double) -> Array[Double] raise XrdError
@@ -91,6 +93,7 @@ pub struct AnomalousDispersion {
   f_prime : Double
   f_double_prime : Double
 }
+pub fn AnomalousDispersion::new(Double, Double) -> Self
 pub fn AnomalousDispersion::zero() -> Self
 
 #derive(@debug.Debug)
@@ -118,7 +121,7 @@ pub struct DiffractionConfig {
   anomalous : Map[String, AnomalousDispersion]
   min_f_sq : Double
 }
-pub fn DiffractionConfig::default(radiation? : Radiation, two_theta_min? : Double, two_theta_max? : Double, monochromator_2theta? : Double?, preferred_orientation? : PreferredOrientation?, min_f_sq? : Double) -> Self
+pub fn DiffractionConfig::default(radiation? : Radiation, two_theta_min? : Double, two_theta_max? : Double, monochromator_2theta? : Double?, preferred_orientation? : PreferredOrientation?, anomalous? : Map[String, AnomalousDispersion], min_f_sq? : Double) -> Self
 
 #derive(@debug.Debug)
 pub struct EpitaxialPeakSpec {
@@ -131,7 +134,8 @@ pub struct EpitaxialPeakSpec {
   mosaic_tilt_deg : Double
   eta : Double
 }
-pub fn EpitaxialPeakSpec::from_lattice(String, Double, Double, Int32, Int32, Int32, Double, fwhm_qx? : Double, fwhm_qz? : Double, mosaic_tilt_deg? : Double, eta? : Double) -> Self raise XrdError
+pub fn EpitaxialPeakSpec::from_crystal_lattice(String, @crystal.Lattice, Int32, Int32, Int32, Double, surface_normal_hkl? : (Int32, Int32, Int32), fwhm_qx? : Double, fwhm_qz? : Double, mosaic_tilt_deg? : Double, eta? : Double) -> Self raise XrdError
+pub fn EpitaxialPeakSpec::from_lattice(String, Double, Double, Int32, Int32, Int32, Double, gamma_deg? : Double, lattice? : @crystal.Lattice?, surface_normal_hkl? : (Int32, Int32, Int32), fwhm_qx? : Double, fwhm_qz? : Double, mosaic_tilt_deg? : Double, eta? : Double) -> Self raise XrdError
 pub fn EpitaxialPeakSpec::new(String, Double, Double, Double, fwhm_qx? : Double, fwhm_qz? : Double, mosaic_tilt_deg? : Double, eta? : Double) -> Self raise XrdError
 
 #derive(@debug.Debug)
@@ -451,6 +455,7 @@ pub struct WilliamsonHallPoint {
 #derive(@debug.Debug)
 pub struct WilliamsonHallResult {
   crystallite_size_nm : Double
+  size_valid : Bool
   microstrain : Double
   microstrain_pct : Double
   intercept : Double

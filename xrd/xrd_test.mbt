@@ -835,3 +835,632 @@ test "Scherrer size, Williamson-Hall strain analysis, and X-ray PDF G(r)" {
   assert_true(approx(best_r1, 2.3517, 0.03))
   assert_true(approx(best_r2, 3.8403, 0.03))
 }
+
+///|
+test "F-07: Rietveld asymmetry uses tan(theta), has no sign flip at 90 deg, and conserves area" {
+  let prof_asym = @xrd.ProfileParams::pseudo_voigt(
+    u=0.0,
+    v=0.0,
+    w=0.04,
+    eta0=0.0,
+    asymmetry=0.5,
+  )
+  let prof_sym = @xrd.ProfileParams::pseudo_voigt(
+    u=0.0,
+    v=0.0,
+    w=0.04,
+    eta0=0.0,
+    asymmetry=0.0,
+  )
+  let angles : Array[Double] = [30.0, 89.0, 91.0, 120.0]
+  let skews : Array[Double] = []
+  for tt in angles {
+    let left = prof_asym.eval_at(tt - 0.1, tt)
+    let right = prof_asym.eval_at(tt + 0.1, tt)
+    // Positive asymmetry always skews toward lower 2theta (left > right), NO sign flip at 90 deg
+    assert_true(left > right)
+    assert_true(right > 0.0)
+    skews.push((left - right) / (left + right))
+    // Verify integrated peak area == 1.0 to < 1e-4 over symmetric window
+    let step = 0.002
+    let mut area_asym = 0.0
+    let mut area_sym = 0.0
+    for i = -1000; i <= 1000; i = i + 1 {
+      let x = tt + i.to_double() * step
+      area_asym += prof_asym.eval_at(x, tt) * step
+      area_sym += prof_sym.eval_at(x, tt) * step
+    }
+    assert_true(approx(area_asym, 1.0, 1.0e-4))
+    assert_true(approx(area_asym, area_sym, 1.0e-10))
+  }
+  // Monotonic decrease of asymmetry magnitude with 2theta: 30 > 89 > 91 > 120 deg
+  assert_true(skews[0] > skews[1])
+  assert_true(skews[1] > skews[2])
+  assert_true(skews[2] > skews[3])
+  assert_true(skews[3] > 0.0)
+  // Smooth continuity across 90 deg (89 vs 91 should differ by < 10%)
+  assert_true((skews[1] - skews[2]).abs() / skews[1] < 0.1)
+
+  // Pseudo-Voigt (eta = 0.4) also preserves area identically relative to symmetric profile
+  let pv_asym = @xrd.ProfileParams::pseudo_voigt(
+    u=0.0,
+    v=0.0,
+    w=0.04,
+    eta0=0.4,
+    asymmetry=0.8,
+  )
+  let pv_sym = @xrd.ProfileParams::pseudo_voigt(
+    u=0.0,
+    v=0.0,
+    w=0.04,
+    eta0=0.4,
+    asymmetry=0.0,
+  )
+  let mut pv_a = 0.0
+  let mut pv_s = 0.0
+  let step = 0.005
+  for i = -1000; i <= 1000; i = i + 1 {
+    let x = 35.0 + i.to_double() * step
+    pv_a += pv_asym.eval_at(x, 35.0) * step
+    pv_s += pv_sym.eval_at(x, 35.0) * step
+  }
+  assert_true(approx(pv_a, pv_s, 1.0e-10))
+}
+
+///|
+test "F-11: Descending 2theta grid matches ascending grid element-for-element and parse_xrd_xy sorts ascending" {
+  let sg = @crystal.SpaceGroup::from_hm("Fd-3m")
+  let si = @crystal.CrystalStructure::new(
+    "Si",
+    @crystal.Lattice::cubic(5.43095),
+    sg,
+    [
+      @crystal.Site::single(
+        "Si1",
+        "Si",
+        @crystal.Vec3::new(0.125, 0.125, 0.125),
+      ),
+    ],
+  )
+  let grid_asc = @xrd.two_theta_grid(20.0, 60.0, 0.2)
+  let n = grid_asc.length()
+  let grid_desc = Array::makei(n, fn(i) { grid_asc[n - 1 - i] })
+  let cfg = @xrd.DiffractionConfig::default(radiation=@xrd.CuKa1)
+  let prof = @xrd.ProfileParams::pseudo_voigt(u=0.0, v=0.0, w=0.04, eta0=0.4)
+  let bg = @xrd.BackgroundParams::chebyshev([100.0, -20.0, 5.0])
+  let pat_asc = @xrd.simulate_pattern(
+    si,
+    grid_asc,
+    cfg,
+    prof,
+    background=bg,
+    scale=0.01,
+  )
+  let pat_desc = @xrd.simulate_pattern(
+    si,
+    grid_desc,
+    cfg,
+    prof,
+    background=bg,
+    scale=0.01,
+  )
+  for i = 0; i < n; i = i + 1 {
+    assert_true(
+      approx(pat_desc.intensity[i], pat_asc.intensity[n - 1 - i], 1.0e-10),
+    )
+    assert_true(
+      approx(pat_desc.background[i], pat_asc.background[n - 1 - i], 1.0e-10),
+    )
+  }
+
+  // parse_xrd_xy sorts descending/unsorted rows ascending while keeping intensity & sigma paired
+  let unsorted_xy =
+    #|30.0, 300.0, 17.3
+    #|10.0, 100.0, 10.0
+    #|20.0, 200.0, 14.1
+    #|
+  let parsed = @xrd.parse_xrd_xy(unsorted_xy)
+  assert_true(approx(parsed.two_theta[0], 10.0, 1.0e-12))
+  assert_true(approx(parsed.two_theta[1], 20.0, 1.0e-12))
+  assert_true(approx(parsed.two_theta[2], 30.0, 1.0e-12))
+  assert_true(approx(parsed.intensity[0], 100.0, 1.0e-12))
+  assert_true(approx(parsed.intensity[1], 200.0, 1.0e-12))
+  assert_true(approx(parsed.intensity[2], 300.0, 1.0e-12))
+  let sig = parsed.sigma.unwrap()
+  assert_true(approx(sig[0], 10.0, 1.0e-12))
+  assert_true(approx(sig[1], 14.1, 1.0e-12))
+  assert_true(approx(sig[2], 17.3, 1.0e-12))
+}
+
+///|
+test "F-12: AnomalousDispersion::new and Bijvoet pair averaging in non-centrosymmetric GaAs (F-43m)" {
+  let sg = @crystal.SpaceGroup::from_hm("F-43m")
+  assert_true(!sg.centrosymmetric)
+  let gaas = @crystal.CrystalStructure::new(
+    "GaAs",
+    @crystal.Lattice::cubic(5.6533),
+    sg,
+    [
+      @crystal.Site::single("Ga1", "Ga", @crystal.Vec3::zero(), b_iso=0.5),
+      @crystal.Site::single(
+        "As1",
+        "As",
+        @crystal.Vec3::new(0.25, 0.25, 0.25),
+        b_iso=0.5,
+      ),
+    ],
+  )
+  // Construct AnomalousDispersion externally (near Ga K-edge for strong Bijvoet contrast)
+  let anom : Map[String, @xrd.AnomalousDispersion] = Map([
+    ("Ga", @xrd.AnomalousDispersion::new(-3.2, 3.8)),
+    ("As", @xrd.AnomalousDispersion::new(-0.9, 1.0)),
+  ])
+  let (fp_re, fp_im) = @xrd.structure_factor(gaas, 1, 1, 1, anomalous=anom)
+  let (fm_re, fm_im) = @xrd.structure_factor(gaas, -1, -1, -1, anomalous=anom)
+  let f2_plus = fp_re * fp_re + fp_im * fp_im
+  let f2_minus = fm_re * fm_re + fm_im * fm_im
+  // Friedel's law is broken in non-centrosymmetric GaAs when f'' != 0
+  assert_true((f2_plus - f2_minus).abs() > 100.0)
+
+  let cfg_anom = @xrd.DiffractionConfig::default(
+    radiation=@xrd.CuKa1,
+    two_theta_min=15.0,
+    two_theta_max=60.0,
+    anomalous=anom,
+  )
+  let cfg_no_anom = @xrd.DiffractionConfig::default(
+    radiation=@xrd.CuKa1,
+    two_theta_min=15.0,
+    two_theta_max=60.0,
+  )
+  let refs_anom = @xrd.generate_reflections(gaas, cfg_anom)
+  let refs_no_anom = @xrd.generate_reflections(gaas, cfg_no_anom)
+  // First reflection is (111) at ~27.3 deg
+  let expected_bijvoet_avg = 0.5 * (f2_plus + f2_minus)
+  assert_true(approx(refs_anom[0].f_sq, expected_bijvoet_avg, 1.0e-6))
+  // Anomalous dispersion clearly changes (111) powder reflection intensity
+  assert_true((refs_anom[0].f_sq - refs_no_anom[0].f_sq).abs() > 100.0)
+}
+
+///|
+test "F-18: Rietveld reduced ESDs at bounds, PseudoVoigt eta1, mixed-site occupancy, and monoclinic unique axis" {
+  // 1. Reduced ESDs when a free parameter hits a bound (b_iso clamped at lower bound 0.0)
+  let sg_si = @crystal.SpaceGroup::from_hm("Fd-3m")
+  let true_si_b0 = @crystal.CrystalStructure::new(
+    "SiB0",
+    @crystal.Lattice::cubic(5.43095),
+    sg_si,
+    [
+      @crystal.Site::single(
+        "Si1",
+        "Si",
+        @crystal.Vec3::new(0.125, 0.125, 0.125),
+        b_iso=0.0,
+      ),
+    ],
+  )
+  let grid_si = @xrd.two_theta_grid(25.0, 80.0, 0.08)
+  let cfg_si = @xrd.DiffractionConfig::default(
+    radiation=@xrd.CuKa1,
+    two_theta_min=20.0,
+    two_theta_max=85.0,
+  )
+  let prof_si = @xrd.ProfileParams::pseudo_voigt(
+    u=0.0,
+    v=0.0,
+    w=0.04,
+    eta0=0.45,
+  )
+  let bg_si = @xrd.BackgroundParams::constant(80.0)
+  let pat_b0 = @xrd.simulate_pattern(
+    true_si_b0,
+    grid_si,
+    cfg_si,
+    prof_si,
+    background=bg_si,
+    scale=0.01,
+  )
+  // Add small deterministic alternating noise so chi^2 > 0
+  let y_noisy = Array::makei(pat_b0.intensity.length(), fn(i) {
+    pat_b0.intensity[i] + (if i % 2 == 0 { 1.5 } else { -1.5 })
+  })
+  let init_si_b = @crystal.CrystalStructure::new(
+    "SiInit",
+    @crystal.Lattice::cubic(5.425),
+    sg_si,
+    [
+      @crystal.Site::single(
+        "Si1",
+        "Si",
+        @crystal.Vec3::new(0.125, 0.125, 0.125),
+        b_iso=0.2,
+      ),
+    ],
+  )
+  let res_bound = @xrd.refine_rietveld(
+    init_si_b,
+    grid_si,
+    y_noisy,
+    cfg_si,
+    prof_si,
+    @xrd.BackgroundParams::constant(70.0),
+    initial_scale=0.009,
+    flags=@xrd.RefinementFlags::basic(
+      refine_scale=true,
+      refine_zero_shift=false,
+      refine_background=true,
+      refine_lattice=true,
+      refine_profile_w=false,
+      refine_profile_eta=false,
+      refine_b_iso=true,
+    ),
+  )
+  // b_iso hits 0.0 bound, yet parameter_esds is still Some(...) with positive ESDs for interior params!
+  assert_true(res_bound.structure.asymmetric_sites[0].b_iso < 0.05)
+  match res_bound.parameter_esds {
+    Some(esds) => {
+      assert_eq(esds.length(), res_bound.parameter_values.length())
+      // scale (index 0) and lattice a are strictly interior and must have positive finite ESDs
+      assert_true(esds[0] > 0.0 && !esds[0].is_nan() && !esds[0].is_inf())
+    }
+    None => assert_true(false)
+  }
+
+  // 2. PseudoVoigt profile_eta1 refinement
+  let prof_eta1_true = @xrd.ProfileParams::pseudo_voigt(
+    u=0.0,
+    v=0.0,
+    w=0.05,
+    eta0=0.25,
+    eta1=0.005,
+  )
+  let pat_eta1 = @xrd.simulate_pattern(
+    true_si_b0,
+    grid_si,
+    cfg_si,
+    prof_eta1_true,
+    background=bg_si,
+    scale=0.01,
+  )
+  let prof_eta1_init = @xrd.ProfileParams::pseudo_voigt(
+    u=0.0,
+    v=0.0,
+    w=0.05,
+    eta0=0.5,
+    eta1=0.0,
+  )
+  let res_eta1 = @xrd.refine_rietveld(
+    true_si_b0,
+    grid_si,
+    pat_eta1.intensity,
+    cfg_si,
+    prof_eta1_init,
+    bg_si,
+    initial_scale=0.01,
+    flags=@xrd.RefinementFlags::basic(
+      refine_scale=true,
+      refine_zero_shift=false,
+      refine_background=false,
+      refine_lattice=false,
+      refine_profile_w=false,
+      refine_profile_eta=true,
+    ),
+  )
+  assert_true(res_eta1.converged)
+  assert_true(approx(res_eta1.profile.eta0, 0.25, 0.01))
+  assert_true(approx(res_eta1.profile.eta1, 0.005, 5.0e-4))
+
+  // 3. Mixed-species site occupancy refinement preserves total occupancy == 1.0
+  let sg_fm3m = @crystal.SpaceGroup::from_hm("Fm-3m")
+  let sp_k = @crystal.Species::parse("K+")
+  let sp_na = @crystal.Species::parse("Na+")
+  let true_knacl = @crystal.CrystalStructure::new(
+    "K0.75Na0.25Cl",
+    @crystal.Lattice::cubic(6.10),
+    sg_fm3m,
+    [
+      @crystal.Site::mixed(
+        "M1",
+        [
+          @crystal.SiteOccupancy::new(sp_k, occupancy=0.75),
+          @crystal.SiteOccupancy::new(sp_na, occupancy=0.25),
+        ],
+        @crystal.Vec3::zero(),
+        b_iso=0.8,
+      ),
+      @crystal.Site::single(
+        "Cl1",
+        "Cl-",
+        @crystal.Vec3::new(0.5, 0.5, 0.5),
+        b_iso=0.8,
+      ),
+    ],
+  )
+  let grid_salt = @xrd.two_theta_grid(20.0, 70.0, 0.08)
+  let cfg_salt = @xrd.DiffractionConfig::default(
+    radiation=@xrd.CuKa1,
+    two_theta_min=15.0,
+    two_theta_max=75.0,
+  )
+  let pat_salt = @xrd.simulate_pattern(
+    true_knacl,
+    grid_salt,
+    cfg_salt,
+    prof_si,
+    background=bg_si,
+    scale=0.005,
+  )
+  let init_knacl = @crystal.CrystalStructure::new(
+    "K0.5Na0.5Cl",
+    @crystal.Lattice::cubic(6.10),
+    sg_fm3m,
+    [
+      @crystal.Site::mixed(
+        "M1",
+        [
+          @crystal.SiteOccupancy::new(sp_k, occupancy=0.5),
+          @crystal.SiteOccupancy::new(sp_na, occupancy=0.5),
+        ],
+        @crystal.Vec3::zero(),
+        b_iso=0.8,
+      ),
+      @crystal.Site::single(
+        "Cl1",
+        "Cl-",
+        @crystal.Vec3::new(0.5, 0.5, 0.5),
+        b_iso=0.8,
+      ),
+    ],
+  )
+  let res_occ = @xrd.refine_rietveld(
+    init_knacl,
+    grid_salt,
+    pat_salt.intensity,
+    cfg_salt,
+    prof_si,
+    bg_si,
+    initial_scale=0.005,
+    flags=@xrd.RefinementFlags::basic(
+      refine_scale=true,
+      refine_zero_shift=false,
+      refine_background=false,
+      refine_lattice=false,
+      refine_profile_w=false,
+      refine_profile_eta=false,
+      refine_occupancies=true,
+    ),
+  )
+  let m1 = res_occ.structure.asymmetric_sites[0]
+  assert_true(approx(m1.total_occupancy(), 1.0, 1.0e-10))
+  assert_true(approx(m1.occupancies[0].occupancy, 0.75, 0.02))
+  assert_true(approx(m1.occupancies[1].occupancy, 0.25, 0.02))
+
+  // 4. Monoclinic unique-axis-c detection from symmetry ops even when initial alpha=beta=gamma=90 deg
+  let sg_mono_c = @crystal.SpaceGroup::from_xyz_ops(
+    ["x,y,z", "-x,-y,z+1/2"],
+    number=4,
+    hm_symbol="P 1 1 2_1",
+  )
+  let true_mono = @crystal.CrystalStructure::new(
+    "MonoC",
+    @crystal.Lattice::from_parameters(4.2, 5.1, 3.8, 90.0, 90.0, 91.5),
+    sg_mono_c,
+    [
+      @crystal.Site::single(
+        "Si1",
+        "Si",
+        @crystal.Vec3::new(0.2, 0.3, 0.1),
+        b_iso=0.5,
+      ),
+      @crystal.Site::single(
+        "O1",
+        "O",
+        @crystal.Vec3::new(0.65, 0.15, 0.35),
+        b_iso=0.6,
+      ),
+    ],
+  )
+  let grid_m = @xrd.two_theta_grid(18.0, 55.0, 0.08)
+  let cfg_m = @xrd.DiffractionConfig::default(
+    radiation=@xrd.CuKa1,
+    two_theta_min=15.0,
+    two_theta_max=60.0,
+  )
+  let prof_m = @xrd.ProfileParams::pseudo_voigt(u=0.0, v=0.0, w=0.16, eta0=0.45)
+  let pat_m = @xrd.simulate_pattern(
+    true_mono,
+    grid_m,
+    cfg_m,
+    prof_m,
+    background=bg_si,
+    scale=0.05,
+  )
+  // Start with alpha = beta = gamma = 90.0 deg: must select and refine gamma (NOT beta)!
+  let init_mono = @crystal.CrystalStructure::new(
+    "MonoCInit",
+    @crystal.Lattice::from_parameters(4.2, 5.1, 3.8, 90.0, 90.0, 90.0),
+    sg_mono_c,
+    true_mono.asymmetric_sites,
+  )
+  let res_mono = @xrd.refine_rietveld(
+    init_mono,
+    grid_m,
+    pat_m.intensity,
+    cfg_m,
+    prof_m,
+    bg_si,
+    initial_scale=0.05,
+    flags=@xrd.RefinementFlags::basic(
+      refine_scale=true,
+      refine_zero_shift=false,
+      refine_background=false,
+      refine_lattice=true,
+      refine_profile_w=false,
+      refine_profile_eta=false,
+    ),
+  )
+  assert_true(res_mono.parameter_names.contains("gamma"))
+  assert_true(!res_mono.parameter_names.contains("beta"))
+  assert_true(approx(res_mono.structure.lattice.alpha, 90.0, 1.0e-9))
+  assert_true(approx(res_mono.structure.lattice.beta, 90.0, 1.0e-9))
+  assert_true(approx(res_mono.structure.lattice.gamma, 91.5, 0.05))
+}
+
+///|
+test "F-19: XRDML prefers <counts>, converts cps via <commonCountingTime>, and applies <beamAttenuationFactors>" {
+  // 1. Both <counts> and <intensities>: <counts> is preferred
+  let xml_both =
+    #|<xrdMeasurements><xrdMeasurement><scan><dataPoints>
+    #|  <positions axis="2Theta"><startPosition>20.0</startPosition><endPosition>20.2</endPosition></positions>
+    #|  <commonCountingTime>10.0</commonCountingTime>
+    #|  <intensities unit="counts per second">1 2 3</intensities>
+    #|  <counts unit="counts">50 60 70</counts>
+    #|</dataPoints></scan></xrdMeasurement></xrdMeasurements>
+    #|
+  let p_both = @xrd.parse_xrdml(xml_both)
+  assert_true(approx(p_both.intensity[0], 50.0, 1.0e-9))
+  assert_true(approx(p_both.intensity[1], 60.0, 1.0e-9))
+  assert_true(approx(p_both.intensity[2], 70.0, 1.0e-9))
+
+  // 2. Only <intensities unit="counts per second"> + <commonCountingTime> + <beamAttenuationFactors>
+  let xml_cps =
+    #|<xrdMeasurements><xrdMeasurement><scan><dataPoints>
+    #|  <positions axis="2Theta"><startPosition>20.0</startPosition><endPosition>20.4</endPosition></positions>
+    #|  <commonCountingTime unit="seconds">10.0</commonCountingTime>
+    #|  <intensities unit="counts per second">10 20 30 20 10</intensities>
+    #|  <beamAttenuationFactors>1.0 1.0 5.0 1.0 1.0</beamAttenuationFactors>
+    #|</dataPoints></scan></xrdMeasurement></xrdMeasurements>
+    #|
+  let p_cps = @xrd.parse_xrdml(xml_cps)
+  assert_true(approx(p_cps.intensity[0], 100.0, 1.0e-9))
+  assert_true(approx(p_cps.intensity[1], 200.0, 1.0e-9))
+  assert_true(approx(p_cps.intensity[2], 1500.0, 1.0e-9))
+  assert_true(approx(p_cps.intensity[3], 200.0, 1.0e-9))
+  assert_true(approx(p_cps.intensity[4], 100.0, 1.0e-9))
+}
+
+///|
+test "F-25, F-26, F-27: Microstructure separation, PDF baseline accuracy, and unbiased Le Bail extraction" {
+  let wl = @xrd.CuKa1.wavelength_angstrom()
+  // F-25a: Negative intercept sets size_valid = false with finite crystallite_size_nm
+  let neg_peaks : Array[@xrd.PeakWidthInput] = [
+    @xrd.PeakWidthInput::new(30.0, 0.05),
+    @xrd.PeakWidthInput::new(60.0, 0.25),
+    @xrd.PeakWidthInput::new(90.0, 0.60),
+  ]
+  let wh_neg = @xrd.williamson_hall_analysis(neg_peaks, wl)
+  assert_true(wh_neg.intercept < 0.0)
+  assert_true(!wh_neg.size_valid)
+  assert_true(!wh_neg.crystallite_size_nm.is_inf())
+  assert_true(approx(wh_neg.crystallite_size_nm, 0.0, 1.0e-12))
+
+  // F-25b: microstructure_from_profile uses sqrt(2 ln 2) and separates strain (U, X) from size (W, Y)
+  let prof_low_strain = @xrd.ProfileParams::tch(
+    u=0.04,
+    v=0.0,
+    w=0.01,
+    x=0.0,
+    y=0.08,
+  )
+  let prof_high_strain = @xrd.ProfileParams::tch(
+    u=0.36,
+    v=0.0,
+    w=0.01,
+    x=0.25,
+    y=0.08,
+  )
+  let ms_lo = @xrd.microstructure_from_profile(
+    prof_low_strain,
+    wl,
+    u_inst=0.0,
+    w_inst=0.01,
+  )
+  let ms_hi = @xrd.microstructure_from_profile(
+    prof_high_strain,
+    wl,
+    u_inst=0.0,
+    w_inst=0.01,
+  )
+  let deg_to_rad = @math.PI / 180.0
+  let expected_eps_hi_pct = 0.6 *
+    deg_to_rad /
+    (4.0 * (2.0 * 0.6931471805599453).sqrt()) *
+    100.0
+  assert_true(approx(ms_hi.gaussian_strain_pct, expected_eps_hi_pct, 1.0e-6))
+  // Size from Y=0.08 deg must be completely invariant to strain (U, X)
+  let expected_size_nm = 0.9 * wl / (0.08 * deg_to_rad) * 0.1
+  assert_true(approx(ms_lo.apparent_size_nm, expected_size_nm, 1.0e-6))
+  assert_true(approx(ms_hi.apparent_size_nm, expected_size_nm, 1.0e-6))
+
+  // F-26: PDF baseline below 1st shell matches -4*pi*rho0*r cleanly with wide tapered sinc window
+  let si = @crystal.CrystalStructure::new(
+    "Si",
+    @crystal.Lattice::cubic(5.431),
+    @crystal.SpaceGroup::from_number(227),
+    [
+      @crystal.Site::single(
+        "Si1",
+        "Si",
+        @crystal.Vec3::new(0.125, 0.125, 0.125),
+      ),
+    ],
+  )
+  let pdf_base = @xrd.simulate_pdf(
+    si,
+    config=@xrd.PdfConfig::default(
+      r_min=0.8,
+      r_max=5.0,
+      r_step=0.02,
+      q_max=25.0,
+      q_damp=0.0,
+    ),
+  )
+  // Average G(r) / (-4*pi*rho0*r) over low-r empty region [0.8, 1.4] should be within 2% of 1.0
+  let mut ratio_sum = 0.0
+  let mut ratio_cnt = 0
+  for i = 0; i < pdf_base.r.length(); i = i + 1 {
+    let rv = pdf_base.r[i]
+    if rv >= 0.8 && rv <= 1.4 {
+      let ideal_base = -4.0 * @math.PI * pdf_base.rho0 * rv
+      ratio_sum += pdf_base.g_of_r[i] / ideal_base
+      ratio_cnt += 1
+    }
+  }
+  let mean_ratio = ratio_sum / ratio_cnt.to_double()
+  assert_true(approx(mean_ratio, 1.0, 0.02))
+
+  // F-27: Le Bail intensity extraction with zero-mean bipolar noise does not bias absent/weak peaks upward
+  let sg_p = @crystal.SpaceGroup::from_number(221) // Pm-3m
+  let lat_p = @crystal.Lattice::cubic(3.0)
+  let grid_lb = @xrd.two_theta_grid(24.0, 48.0, 0.05)
+  // Pure flat background (100.0) + zero-mean bipolar +/- 15.0 noise (NO Bragg peaks at all!)
+  let y_pure_noise = Array::makei(grid_lb.length(), fn(i) {
+    100.0 + (if i % 2 == 0 { 15.0 } else { -15.0 })
+  })
+  let cfg_lb = @xrd.DiffractionConfig::default(
+    radiation=@xrd.CuKa1,
+    two_theta_min=20.0,
+    two_theta_max=52.0,
+  )
+  let prof_lb = @xrd.ProfileParams::pseudo_voigt(u=0.0, v=0.0, w=0.04, eta0=0.4)
+  let lb_zero = @xrd.refine_lebail(
+    lat_p,
+    sg_p,
+    grid_lb,
+    y_pure_noise,
+    cfg_lb,
+    prof_lb,
+    @xrd.BackgroundParams::constant(100.0),
+    refine_lattice=false,
+    refine_zero_shift=false,
+    refine_background=false,
+    refine_profile_w=false,
+    refine_profile_eta=false,
+    outer_cycles=1,
+    lebail_iters=10,
+  )
+  // Without point-wise clamping, zero-mean +/-15 noise extracts near-zero intensity (<< 0.5 instead of ~6+)
+  for r in lb_zero.reflections {
+    assert_true(r.extracted_intensity < 0.5)
+  }
+}

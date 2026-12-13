@@ -76,6 +76,7 @@ pub fn DiffractionConfig::default(
   two_theta_max~ : Double = 90.0,
   monochromator_2theta~ : Double? = None,
   preferred_orientation~ : PreferredOrientation? = None,
+  anomalous~ : Map[String, AnomalousDispersion] = Map([]),
   min_f_sq~ : Double = 1.0e-8,
 ) -> DiffractionConfig {
   {
@@ -84,7 +85,7 @@ pub fn DiffractionConfig::default(
     two_theta_max,
     monochromator_2theta,
     preferred_orientation,
-    anomalous: Map([]),
+    anomalous,
     min_f_sq,
   }
 }
@@ -378,6 +379,15 @@ pub fn evaluate_reflections(
   min_f_sq~ : Double = 1.0e-8,
 ) -> Array[Reflection] raise XrdError {
   let atoms = resolve_expanded_atoms(structure, anomalous)
+  let mut has_anomalous_im = false
+  if !structure.space_group.centrosymmetric {
+    for atom in atoms {
+      if atom.f_double_prime.abs() > 1.0e-15 {
+        has_anomalous_im = true
+        break
+      }
+    }
+  }
   let laue_rots = match preferred_orientation {
     Some(_) => structure.space_group.laue_rotations()
     None => []
@@ -399,7 +409,21 @@ pub fn evaluate_reflections(
     }
     let s = 0.5 / d
     let (f_re, f_im) = eval_structure_factor_fast(atoms, idx.h, idx.k, idx.l, s)
-    let f_sq = f_re * f_re + f_im * f_im
+    let f_sq_plus = f_re * f_re + f_im * f_im
+    // In non-centrosymmetric crystals with f'' != 0, Friedel's law breaks:
+    // the powder Laue-orbit average over Bijvoet pairs is (|F(hkl)|^2 + |F(-h,-k,-l)|^2) / 2.
+    let f_sq = if has_anomalous_im {
+      let (fm_re, fm_im) = eval_structure_factor_fast(
+        atoms,
+        -idx.h,
+        -idx.k,
+        -idx.l,
+        s,
+      )
+      0.5 * (f_sq_plus + fm_re * fm_re + fm_im * fm_im)
+    } else {
+      f_sq_plus
+    }
     if f_sq < min_f_sq {
       continue
     }

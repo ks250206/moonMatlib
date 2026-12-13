@@ -128,74 +128,158 @@ pub fn CrystalStructure::new(
 }
 
 ///|
+fn blend_aniso_u(u1 : AnisoU, w1 : Double, u2 : AnisoU, w2 : Double) -> AnisoU {
+  let wt = w1 + w2
+  if wt <= 0.0 {
+    return u1
+  }
+  let f1 = w1 / wt
+  let f2 = w2 / wt
+  AnisoU::new(
+    f1 * u1.u11 + f2 * u2.u11,
+    f1 * u1.u22 + f2 * u2.u22,
+    f1 * u1.u33 + f2 * u2.u33,
+    f1 * u1.u12 + f2 * u2.u12,
+    f1 * u1.u13 + f2 * u2.u13,
+    f1 * u1.u23 + f2 * u2.u23,
+  )
+}
+
+///|
 /// Expands all asymmetric sites through the space group to obtain all sites in the
-/// conventional unit cell. Disordered entries sitting on the same Wyckoff coordinate
-/// (within `tol`) are merged into a single mixed-occupancy site.
+/// conventional unit cell. Special positions with rounded CIF coordinates (e.g. `0.333, 0.667`)
+/// are snapped to their exact site-symmetry fixed-point average, and symmetry-equivalent
+/// disordered entries with distinct species landing on the same orbit position are merged
+/// into a single mixed-occupancy site with occupancy-weighted `b_iso` and `aniso_u`.
 pub fn CrystalStructure::expanded_sites(
   self : CrystalStructure,
   tol~ : Double = 1.0e-4,
 ) -> Array[Site] {
-  let merged_asym : Array[Site] = []
-  for s in self.asymmetric_sites {
-    let mut found = -1
-    for i = 0; i < merged_asym.length(); i = i + 1 {
-      if frac_periodic_close(merged_asym[i].frac, s.frac, tol) {
-        found = i
-        break
-      }
-    }
-    if found >= 0 {
-      let existing = merged_asym[found]
-      let combined : Array[SiteOccupancy] = []
-      for o in existing.occupancies {
-        combined.push(o)
-      }
-      for o in s.occupancies {
-        combined.push(o)
-      }
-      let merged_aniso = match existing.aniso_u {
-        Some(u) => Some(u)
-        None => s.aniso_u
-      }
-      merged_asym[found] = {
-        label: existing.label,
-        occupancies: combined,
-        frac: existing.frac,
-        b_iso: existing.b_iso,
-        aniso_u: merged_aniso,
-      }
-    } else {
-      merged_asym.push(s)
-    }
-  }
+  let cart_tol = effective_cart_tol(self.lattice, tol)
   let expanded : Array[Site] = []
-  for asym in merged_asym {
+  for asym in self.asymmetric_sites {
+    let base_frac = snap_frac_to_symmetry(
+      self.space_group,
+      self.lattice,
+      asym.frac,
+      cart_tol,
+    )
+    // Expand this asymmetric site's own orbit first (deduplicating stabilizer self-images)
+    let own_orbit : Array[(Vec3, AnisoU?)] = []
     for op in self.space_group.operations {
-      let pos = op.apply_frac_wrapped(asym.frac)
-      // Guard against both site-stabilizer duplicates and symmetry-equivalent asymmetric entries
-      let mut dup = false
-      for ex in expanded {
-        if frac_periodic_close(ex.frac, pos, tol) {
-          dup = true
+      let pos = op.apply_frac_wrapped(base_frac)
+      let mut seen_own = false
+      for item in own_orbit {
+        if periodic_close_cart(self.lattice, item.0, pos, cart_tol) {
+          seen_own = true
           break
         }
       }
-      if !dup {
+      if !seen_own {
         let transformed_aniso = match asym.aniso_u {
           Some(u) => Some(u.transform(op, self.lattice))
           None => None
         }
+        own_orbit.push((pos, transformed_aniso))
+      }
+    }
+    // Merge orbit images into expanded cell; distinct species from different asymmetric sites
+    // landing on the same orbit position are combined into mixed-occupancy sites.
+    for item in own_orbit {
+      let (pos, transformed_aniso) = item
+      let mut found = -1
+      for idx = 0; idx < expanded.length(); idx = idx + 1 {
+        if periodic_close_cart(self.lattice, expanded[idx].frac, pos, cart_tol) {
+          found = idx
+          break
+        }
+      }
+      if found < 0 {
+        let occs_copy : Array[SiteOccupancy] = []
+        for o in asym.occupancies {
+          occs_copy.push(o)
+        }
         expanded.push({
           label: asym.label,
-          occupancies: asym.occupancies,
+          occupancies: occs_copy,
           frac: pos,
           b_iso: asym.b_iso,
           aniso_u: transformed_aniso,
         })
+      } else {
+        // Merge independent asymmetric-unit entries landing on the same orbit site:
+        // own_orbit already deduplicated stabilizer images of `asym`, so matching species
+        // from distinct entries represent independent partial occupancy contributions.
+        let existing = expanded[found]
+        let w_old = existing.total_occupancy()
+        let w_new = asym.total_occupancy()
+        let w_tot = w_old + w_new
+        let merged_b_iso = if w_tot > 0.0 {
+          (w_old * existing.b_iso + w_new * asym.b_iso) / w_tot
+        } else {
+          0.5 * (existing.b_iso + asym.b_iso)
+        }
+        let merged_aniso : AnisoU? = match
+          (existing.aniso_u, transformed_aniso) {
+          (Some(u1), Some(u2)) => Some(blend_aniso_u(u1, w_old, u2, w_new))
+          (Some(u1), None) => {
+            let u2 = AnisoU::from_b_iso(asym.b_iso, self.lattice)
+            Some(blend_aniso_u(u1, w_old, u2, w_new))
+          }
+          (None, Some(u2)) => {
+            let u1 = AnisoU::from_b_iso(existing.b_iso, self.lattice)
+            Some(blend_aniso_u(u1, w_old, u2, w_new))
+          }
+          (None, None) => None
+        }
+        let combined : Array[SiteOccupancy] = []
+        for eo in existing.occupancies {
+          combined.push(eo)
+        }
+        for o in asym.occupancies {
+          let mut merged_idx = -1
+          for k = 0; k < combined.length(); k = k + 1 {
+            if combined[k].species == o.species {
+              merged_idx = k
+              break
+            }
+          }
+          if merged_idx >= 0 {
+            combined[merged_idx] = {
+              species: combined[merged_idx].species,
+              occupancy: combined[merged_idx].occupancy + o.occupancy,
+            }
+          } else {
+            combined.push(o)
+          }
+        }
+        expanded[found] = {
+          label: existing.label,
+          occupancies: combined,
+          frac: existing.frac,
+          b_iso: merged_b_iso,
+          aniso_u: merged_aniso,
+        }
       }
     }
   }
   expanded
+}
+
+///|
+/// Validates that no expanded site has total occupancy exceeding `1.0 + 1e-3`.
+pub fn CrystalStructure::validate_occupancies(
+  self : CrystalStructure,
+  tol~ : Double = 1.0e-4,
+) -> Unit raise CrystalError {
+  for s in self.expanded_sites(tol~) {
+    let tot = s.total_occupancy()
+    if tot > 1.0 + 1.0e-3 {
+      raise InvalidStructure(
+        "merged site '\{s.label}' has total occupancy \{tot} exceeding 1.0",
+      )
+    }
+  }
 }
 
 ///|

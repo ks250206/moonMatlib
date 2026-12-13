@@ -172,22 +172,48 @@ test "BWF / Fano asymmetric peak fitting recovers exact asymmetry 1/q" {
 }
 
 ///|
-test "Stokes/anti-Stokes thermometry and Silicon biaxial stress physics helpers" {
-  // Forward-compute exact I_S / I_AS for Si 520.5 cm^-1 at T = 450 K with 532 nm laser
-  let shift = 520.5
-  let t_true = 450.0
+test "Stokes/anti-Stokes thermometry (CCD omega^3 & power omega^4) and Silicon biaxial/uniaxial stress" {
+  // Independent SI 2019 fundamental constants (not copying internal constant)
+  let h_planck = 6.62607015e-34 // J*s
+  let c_cm_s = 2.99792458e10 // cm/s
+  let k_boltz = 1.380649e-23 // J/K
+  let shift = 520.7 // Si optical phonon (cm^-1)
+  let t_true = 450.0 // K
   let laser_nm = 532.0
   let nu0 = 1.0e7 / laser_nm
-  let c2 = 1.4387768775039338
-  let ratio = @math.pow((nu0 - shift) / (nu0 + shift), 4.0) *
-    @math.exp(c2 * shift / t_true)
-  let t_calc = @raman.stokes_antistokes_temperature_k(
+  let boltz = @math.exp(h_planck * c_cm_s * shift / (k_boltz * t_true))
+
+  // 1. Default photon-counting CCD detector uses ((nu0 - dnu)/(nu0 + dnu))^3
+  let ratio_ccd = @math.pow((nu0 - shift) / (nu0 + shift), 3.0) * boltz
+  let t_ccd = @raman.stokes_antistokes_temperature_k(
     shift,
-    ratio * 100.0,
+    ratio_ccd * 100.0,
     100.0,
     laser_nm~,
   )
-  assert_true(approx(t_calc, t_true, 1.0e-9))
+  assert_true(approx(t_ccd, t_true, 1.0e-7))
+
+  // 2. Radiometric power/energy detector (photon_counting = false) uses omega^4
+  let ratio_pow = @math.pow((nu0 - shift) / (nu0 + shift), 4.0) * boltz
+  let t_pow = @raman.stokes_antistokes_temperature_k(
+    shift,
+    ratio_pow * 100.0,
+    100.0,
+    laser_nm~,
+    photon_counting=false,
+  )
+  assert_true(approx(t_pow, t_true, 1.0e-7))
+
+  // For the same measured I_S/I_AS ratio, omega^4 adds an extra positive ln((nu0+dnu)/(nu0-dnu))
+  // to the denominator, yielding a lower apparent temperature than photon-counting CCD omega^3
+  let t_ccd_from_pow = @raman.stokes_antistokes_temperature_k(
+    shift,
+    ratio_pow * 100.0,
+    100.0,
+    laser_nm~,
+    photon_counting=true,
+  )
+  assert_true(t_ccd_from_pow > t_pow + 10.0)
 
   // Higher temperature -> lower Stokes/anti-Stokes ratio
   let t_hot = @raman.stokes_antistokes_temperature_k(
@@ -198,12 +224,21 @@ test "Stokes/anti-Stokes thermometry and Silicon biaxial stress physics helpers"
   )
   assert_true(t_hot > t_true)
 
-  // Silicon biaxial stress gauge: sigma_MPa = -434 * (w - 520.5)
-  assert_true(approx(@raman.silicon_biaxial_stress_mpa(520.5), 0.0, 1.0e-12))
-  // Downshift -> tensile stress (> 0 MPa)
-  assert_true(approx(@raman.silicon_biaxial_stress_mpa(519.5), 434.0, 1.0e-12))
-  // Upshift -> compressive stress (< 0 MPa)
-  assert_true(approx(@raman.silicon_biaxial_stress_mpa(522.0), -651.0, 1.0e-12))
+  // 3. De Wolf (1996) Silicon stress gauges (unstressed ref 520.7 cm^-1):
+  // Biaxial (001) Si: -250 MPa / cm^-1 (a -4.0 cm^-1 shift corresponds to +1.0 GPa biaxial tension)
+  assert_true(approx(@raman.silicon_biaxial_stress_mpa(520.7), 0.0, 1.0e-12))
+  assert_true(approx(@raman.silicon_biaxial_stress_mpa(516.7), 1000.0, 1.0e-12))
+  assert_true(approx(@raman.silicon_biaxial_stress_mpa(522.7), -500.0, 1.0e-12))
+
+  // Uniaxial [100] Si: -434 MPa / cm^-1 (ratio uniaxial/biaxial = 434/250 = 1.736)
+  assert_true(approx(@raman.silicon_uniaxial_stress_mpa(520.7), 0.0, 1.0e-12))
+  assert_true(approx(@raman.silicon_uniaxial_stress_mpa(519.7), 434.0, 1.0e-12))
+  assert_true(
+    approx(@raman.silicon_uniaxial_stress_mpa(522.2), -651.0, 1.0e-12),
+  )
+  let s_bi = @raman.silicon_biaxial_stress_mpa(519.7)
+  let s_uni = @raman.silicon_uniaxial_stress_mpa(519.7)
+  assert_true(approx(s_uni / s_bi, 434.0 / 250.0, 1.0e-12))
 }
 
 ///|

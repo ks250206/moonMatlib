@@ -2,4 +2,5 @@ import {
   "CXREN/CBAKD" @linalg,
   "yyyt0807/curvefit/src" @curvefit,
   "moonbitlang/core/math",
+  "moonbitlang/core/string",
 }

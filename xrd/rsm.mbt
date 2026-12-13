@@ -255,9 +255,79 @@ pub fn EpitaxialPeakSpec::new(
 }
 
 ///|
-/// Creates an `EpitaxialPeakSpec` from in-plane (`a_inplane`) and out-of-plane (`c_outplane`)
-/// lattice parameters (in Angstrom) for an `(h, k, l)` reflection:
-/// `qx = 2*pi*sqrt(h^2 + k^2) / a_inplane`, `qz = 2*pi*l / c_outplane`.
+/// Computes exact in-plane `qx >= 0` and out-of-plane `qz` reciprocal-space coordinates (in A^-1,
+/// using the `2*pi` convention `|Q| = 2*pi / d_hkl`) for reflection `(h, k, l)` of an arbitrary
+/// `@crystal.Lattice` (cubic, tetragonal, orthorhombic, hexagonal, trigonal, monoclinic, triclinic)
+/// relative to epitaxial surface normal `surface_normal_hkl` (default `(0, 0, 1)`).
+pub fn rsm_q_from_lattice(
+  lattice : @crystal.Lattice,
+  h : Int32,
+  k : Int32,
+  l : Int32,
+  surface_normal_hkl~ : (Int32, Int32, Int32) = (0, 0, 1),
+) -> (Double, Double) raise XrdError {
+  let (nh, nk, nl) = surface_normal_hkl
+  if nh == 0 && nk == 0 && nl == 0 {
+    raise InvalidRange("surface_normal_hkl must be non-zero")
+  }
+  let gs = lattice.reciprocal_metric
+  let hd = h.to_double()
+  let kd = k.to_double()
+  let ld = l.to_double()
+  let nhd = nh.to_double()
+  let nkd = nk.to_double()
+  let nld = nl.to_double()
+  let g_sq = hd * (gs[0] * hd + gs[1] * kd + gs[2] * ld) +
+    kd * (gs[3] * hd + gs[4] * kd + gs[5] * ld) +
+    ld * (gs[6] * hd + gs[7] * kd + gs[8] * ld)
+  let n_sq = nhd * (gs[0] * nhd + gs[1] * nkd + gs[2] * nld) +
+    nkd * (gs[3] * nhd + gs[4] * nkd + gs[5] * nld) +
+    nld * (gs[6] * nhd + gs[7] * nkd + gs[8] * nld)
+  if n_sq <= 1.0e-18 {
+    raise InvalidRange("degenerate surface normal vector for lattice")
+  }
+  let dot_hn = hd * (gs[0] * nhd + gs[1] * nkd + gs[2] * nld) +
+    kd * (gs[3] * nhd + gs[4] * nkd + gs[5] * nld) +
+    ld * (gs[6] * nhd + gs[7] * nkd + gs[8] * nld)
+  let g_z = dot_hn / n_sq.sqrt()
+  let g_x_sq = (g_sq - g_z * g_z).max(0.0)
+  (2.0 * RSM_PI * g_x_sq.sqrt(), 2.0 * RSM_PI * g_z)
+}
+
+///|
+/// Creates an `EpitaxialPeakSpec` directly from a `@crystal.Lattice` and Miller indices `(h, k, l)`
+/// using the exact reciprocal metric tensor (supports cubic, tetragonal, hexagonal, monoclinic,
+/// and triclinic crystals for any epitaxial surface normal).
+pub fn EpitaxialPeakSpec::from_crystal_lattice(
+  name : String,
+  lattice : @crystal.Lattice,
+  h : Int32,
+  k : Int32,
+  l : Int32,
+  intensity : Double,
+  surface_normal_hkl~ : (Int32, Int32, Int32) = (0, 0, 1),
+  fwhm_qx~ : Double = 0.01,
+  fwhm_qz~ : Double = 0.01,
+  mosaic_tilt_deg~ : Double = 0.0,
+  eta~ : Double = 0.3,
+) -> EpitaxialPeakSpec raise XrdError {
+  let (qx, qz) = rsm_q_from_lattice(lattice, h, k, l, surface_normal_hkl~)
+  EpitaxialPeakSpec::new(
+    name,
+    qx,
+    qz,
+    intensity,
+    fwhm_qx~,
+    fwhm_qz~,
+    mosaic_tilt_deg~,
+    eta~,
+  )
+}
+
+///|
+/// Creates an `EpitaxialPeakSpec` from in-plane (`a_inplane`), out-of-plane (`c_outplane`),
+/// and optional in-plane interaxial angle `gamma_deg` (default `90.0` for cubic/tetragonal,
+/// `120.0` for hexagonal) or an explicit `@crystal.Lattice` via `lattice~`.
 pub fn EpitaxialPeakSpec::from_lattice(
   name : String,
   a_inplane : Double,
@@ -266,24 +336,40 @@ pub fn EpitaxialPeakSpec::from_lattice(
   k : Int32,
   l : Int32,
   intensity : Double,
+  gamma_deg~ : Double = 90.0,
+  lattice~ : @crystal.Lattice? = None,
+  surface_normal_hkl~ : (Int32, Int32, Int32) = (0, 0, 1),
   fwhm_qx~ : Double = 0.01,
   fwhm_qz~ : Double = 0.01,
   mosaic_tilt_deg~ : Double = 0.0,
   eta~ : Double = 0.3,
 ) -> EpitaxialPeakSpec raise XrdError {
-  if a_inplane <= 0.0 || c_outplane <= 0.0 {
-    raise InvalidRange(
-      "lattice parameters a_inplane and c_outplane must be positive",
-    )
+  let lat = match lattice {
+    Some(l0) => l0
+    None => {
+      if a_inplane <= 0.0 || c_outplane <= 0.0 {
+        raise InvalidRange(
+          "lattice parameters a_inplane and c_outplane must be positive",
+        )
+      }
+      @crystal.Lattice::from_parameters(
+        a_inplane, a_inplane, c_outplane, 90.0, 90.0, gamma_deg,
+      ) catch {
+        _ =>
+          raise InvalidRange(
+            "invalid lattice parameters (a=\{a_inplane}, c=\{c_outplane}, gamma=\{gamma_deg})",
+          )
+      }
+    }
   }
-  let hk = (h * h + k * k).to_double().sqrt()
-  let qx = 2.0 * RSM_PI * hk / a_inplane
-  let qz = 2.0 * RSM_PI * l.to_double() / c_outplane
-  EpitaxialPeakSpec::new(
+  EpitaxialPeakSpec::from_crystal_lattice(
     name,
-    qx,
-    qz,
+    lat,
+    h,
+    k,
+    l,
     intensity,
+    surface_normal_hkl~,
     fwhm_qx~,
     fwhm_qz~,
     mosaic_tilt_deg~,
@@ -483,9 +569,26 @@ fn compute_1d_fwhm(
 }
 
 ///|
+/// In-plane reciprocal factor `sqrt(h^2 + k^2 - 2*h*k*cos(gamma)) / sin(gamma)`
+/// relating `|qx| = 2*pi * factor / a_inplane` for `a = b, alpha = beta = 90 deg`
+/// (reduces to `sqrt(h^2 + k^2)` at `gamma = 90 deg` and `2/sqrt(3) * sqrt(h^2 + h*k + k^2)` at `120 deg`).
+fn inplane_hk_factor(h : Int32, k : Int32, gamma_deg : Double) -> Double {
+  let g_rad = gamma_deg * DEG_TO_RAD
+  let sin_g = @math.sin(g_rad)
+  if sin_g.abs() <= 1.0e-12 {
+    return 0.0
+  }
+  let hd = h.to_double()
+  let kd = k.to_double()
+  let num = (hd * hd + kd * kd - 2.0 * hd * kd * @math.cos(g_rad)).max(0.0)
+  num.sqrt() / sin_g.abs()
+}
+
+///|
 /// Analyzes a Bragg peak within `[qx_min, qx_max] x [qz_min, qz_max]` of an `RsmMap`,
 /// extracting sub-pixel peak centroid `(qx_centroid, qz_centroid)`, 2D FWHMs `(fwhm_qx, fwhm_qz)`,
 /// and epitaxial lattice parameters `a_inplane` and `c_outplane` for Miller indices `(h, k, l)`.
+/// Pass `gamma_deg=120.0` for hexagonal c-plane reflections (e.g. GaN `(10-15)` -> `h=1, k=0, l=5`).
 pub fn analyze_rsm_peak(
   rsm : RsmMap,
   qx_min : Double,
@@ -495,6 +598,7 @@ pub fn analyze_rsm_peak(
   h : Int32,
   k : Int32,
   l : Int32,
+  gamma_deg~ : Double = 90.0,
 ) -> RsmPeakAnalysis raise XrdError {
   let nx = rsm.qx.length()
   let nz = rsm.qz.length()
@@ -652,7 +756,7 @@ pub fn analyze_rsm_peak(
   let cut_qz_vals = Array::makei(roi_nz, fn(j) { rsm.at(ix_max, iz_lo + j) })
   let fwhm_qz = compute_1d_fwhm(cut_qz_coords, cut_qz_vals, iz_max - iz_lo, bg)
 
-  let hk_norm = (h * h + k * k).to_double().sqrt()
+  let hk_norm = inplane_hk_factor(h, k, gamma_deg)
   let a_inplane = if hk_norm > 0.0 && qx_c.abs() > 1.0e-12 {
     2.0 * RSM_PI * hk_norm / qx_c.abs()
   } else {
@@ -714,6 +818,7 @@ pub fn epitaxial_relaxation(
   sub_peak : RsmPeakAnalysis,
   bulk_a : Double,
   bulk_c : Double,
+  gamma_deg~ : Double = 90.0,
 ) -> EpitaxialStrainResult raise XrdError {
   if bulk_a <= 0.0 || bulk_c <= 0.0 || bulk_a.is_nan() || bulk_c.is_nan() {
     raise InvalidRange("bulk_a and bulk_c must be positive and finite")
@@ -745,9 +850,7 @@ pub fn epitaxial_relaxation(
   // Reference line endpoints in (qx, qz) space
   let sign_qx = if sub_peak.qx_centroid < 0.0 { -1.0 } else { 1.0 }
   let sign_qz = if sub_peak.qz_centroid < 0.0 { -1.0 } else { 1.0 }
-  let hk_norm = (sub_peak.h * sub_peak.h + sub_peak.k * sub_peak.k)
-    .to_double()
-    .sqrt()
+  let hk_norm = inplane_hk_factor(sub_peak.h, sub_peak.k, gamma_deg)
   let qx_bulk = sign_qx * 2.0 * RSM_PI * hk_norm / bulk_a
   let qz_bulk = sign_qz * 2.0 * RSM_PI * sub_peak.l.abs().to_double() / bulk_c
 

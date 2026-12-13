@@ -163,11 +163,15 @@ test "Li-ion Dual-RC CNLS recovery and DRT two-peak resolution" {
   assert_true(rel_approx(fit.params.a2, truth.a2, 1.0e-4))
   assert_true(fit.r_factor < 1.0e-5)
 
-  // 2) DRT resolves TWO distinct relaxation peaks at tau_1 = R1 * C1 and tau_2 = R2 * C2
+  // 2) Non-negative DRT resolves TWO distinct relaxation peaks at tau_1 = R1 * C1 and tau_2 = R2 * C2
   let drt = @eis.compute_drt(spec, lambda_reg=1.0e-2, num_tau=80)
   assert_eq(drt.tau_s.length(), 80)
   assert_eq(drt.freq_hz.length(), 80)
   assert_eq(drt.gamma.length(), 80)
+  // F-28: Strict non-negativity gamma(tau) >= 0 everywhere (no unphysical negative Gibbs lobes!)
+  for g in drt.gamma {
+    assert_true(g >= 0.0)
+  }
   // High-frequency intercept R_inf should recover R_s accurately
   assert_true(approx(drt.r_inf, truth.r_s, 0.5))
 
@@ -225,4 +229,56 @@ test "Lin-KK Kramers-Kronig check passes causal Randles data and flags non-causa
   let kk_bad = @eis.kramers_kronig_check(non_causal_spec, num_rc=15)
   assert_false(kk_bad.is_valid)
   assert_true(kk_bad.mean_abs_residual_pct > 2.0)
+
+  // F-28: Automatic Schönleber mu-criterion (num_rc = 0 default) passes causal Randles
+  let kk_auto = @eis.kramers_kronig_check(causal_spec)
+  assert_true(kk_auto.is_valid)
+  assert_true(kk_auto.mean_abs_residual_pct < 0.5)
+  assert_true(
+    kk_auto.r_elements.length() >= 2 && kk_auto.r_elements.length() <= 40,
+  )
+
+  // F-28: Causal inductive battery/cable EIS circuit (R_s + L + (R_ct || CPE))
+  let l_true = 2.5e-5 // 25 uH high-frequency inductance
+  let ind_circuit = @eis.Series([
+    @eis.Resistor(8.0),
+    @eis.Inductor(l_true),
+    @eis.Parallel([@eis.Resistor(60.0), @eis.Cpe(5.0e-5, 0.90)]),
+  ])
+  let ind_spec = @eis.simulate_circuit(ind_circuit, freqs)
+  // Without inductance term, high-frequency inductive tail fails Lin-KK
+  let kk_no_l = @eis.kramers_kronig_check(
+    ind_spec,
+    num_rc=15,
+    include_inductance=false,
+  )
+  assert_false(kk_no_l.is_valid)
+  // With series inductance j*w*L + automatic mu-criterion, Lin-KK passes and recovers L
+  let kk_with_l = @eis.kramers_kronig_check(ind_spec)
+  assert_true(kk_with_l.is_valid)
+  assert_true(kk_with_l.mean_abs_residual_pct < 0.2)
+  assert_true(rel_approx(kk_with_l.l_series, l_true, 0.02))
+
+  // F-28: Noisy causal data triggers Schönleber's mu <= 0.85 stopping criterion before max_rc
+  let noisy_re = causal_spec.z_re.copy()
+  let noisy_im = causal_spec.z_im.copy()
+  let mags = causal_spec.z_mag()
+  for i = 0; i < noisy_re.length(); i = i + 1 {
+    let sign = if i % 2 == 0 { 1.0 } else { -1.0 }
+    noisy_re[i] += sign * 0.004 * mags[i]
+    noisy_im[i] -= sign * 0.004 * mags[i]
+  }
+  let noisy_spec = @eis.EisSpectrum::new(
+    causal_spec.freq_hz,
+    noisy_re,
+    noisy_im,
+  )
+  let kk_noisy = @eis.kramers_kronig_check(
+    noisy_spec,
+    mu_threshold=0.85,
+    max_rc=35,
+  )
+  assert_true(kk_noisy.is_valid)
+  assert_true(kk_noisy.mu <= 0.85)
+  assert_true(kk_noisy.r_elements.length() < 35)
 }

@@ -33,7 +33,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 - **線形バックグラウンド（`linear_background`）**: 両端（`endpoint_avg` 点平均）を結ぶ直線ベースライン。
 - **反復 Shirley (1972) 法（`shirley_background`）**: 非弾性散乱電子の累積積分 $B(E) = B_{\text{low}} + (B_{\text{high}} - B_{\text{low}})\,\frac{\int_{E_{\min}}^{E}(I - B)\,dE'}{\int_{E_{\min}}^{E_{\max}}(I - B)\,dE'}$ を収束するまで反復計算します。`smart=true` を指定すると、バックグラウンドがスペクトル強度を上回らないスマートクランプが有効になります。
-- **Tougaard (1989/1997) 普遍散乱断面積法（`tougaard_background`）**: 2 パラメータ / 3 パラメータ普遍損失関数 $K(T) = \frac{B T}{(C + T^2)^2 + D T^2}$ による物理的バックグラウンド評価（`TougaardParams::universal` / `TougaardParams::polymer`、`auto_scale_b` による自動 $B$ スケーリング対応）。
+- **Tougaard (1989/1997) 普遍散乱断面積法（`tougaard_background`）**: 2 パラメータ / 3 パラメータ普遍損失関数 $K(T) = \frac{B T}{(C - T^2)^2 + D T^2}$（$D=0$ の 2 パラメータ普遍形は $(C + T^2)^2$）による物理的バックグラウンド評価（`TougaardParams::universal` / `TougaardParams::polymer`、`auto_scale_b` による自動 $B$ スケーリング対応）。
 
 ## 3. 特殊関数と XPS ピーク形状（`Lineshape`）
 

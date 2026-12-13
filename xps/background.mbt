@@ -139,14 +139,18 @@ pub fn shirley_background(
 }
 
 ///|
-/// Tougaard universal cross-section parameters `K(T) = B * T / ((C + T^2)^2 + D * T^2)`.
+/// Tougaard universal inelastic cross-section parameters:
+/// - 2-parameter universal (`d == 0.0`, metals/oxides, Tougaard 1989):
+///   `K(T) = B * T / (C + T^2)^2` (algebraically identical to 3-parameter with `D = 4*C`).
+/// - 3-parameter universal (`d > 0.0`, polymers/semiconductors, Tougaard 1997):
+///   `K(T) = B * T / ((C - T^2)^2 + D * T^2)`.
 #derive(Eq, Debug)
 pub struct TougaardParams {
   /// Scaling factor B (eV^2). Typical universal value: 2866.0 eV^2.
   b : Double
   /// Parameter C (eV^2). Typical universal value: 1643.0 eV^2 (metals/oxides) or 551.0 eV^2 (polymers).
   c : Double
-  /// Optional 3rd parameter D (eV^2). 0.0 for standard 2-parameter universal cross-section.
+  /// Optional 3rd parameter D (eV^2). 0.0 selects the 2-parameter universal form; > 0.0 selects the 3-parameter form.
   d : Double
   /// If true, rescales `B` so the Tougaard background matches the high-BE endpoint intensity.
   auto_scale_b : Bool
@@ -164,9 +168,40 @@ pub fn TougaardParams::universal(
 }
 
 ///|
-/// 3-parameter Tougaard cross-section tuned for polymers / organic materials.
+/// 3-parameter Tougaard cross-section tuned for polymers / organic materials (Tougaard 1997).
+/// Peaks near energy loss `T ≈ 21.16 eV` (`C = 551 eV^2`, `D = 436 eV^2`).
 pub fn TougaardParams::polymer(auto_scale_b~ : Bool = true) -> TougaardParams {
   { b: 1000.0, c: 551.0, d: 436.0, auto_scale_b, }
+}
+
+///|
+fn tougaard_unit_kernel(t : Double, c : Double, d : Double) -> Double {
+  if t <= 0.0 {
+    return 0.0
+  }
+  let t2 = t * t
+  let denom = if d > 0.0 {
+    let diff = c - t2
+    diff * diff + d * t2
+  } else {
+    let sum = c + t2
+    sum * sum
+  }
+  if denom > 1.0e-18 {
+    t / denom
+  } else {
+    0.0
+  }
+}
+
+///|
+/// Evaluates the Tougaard inelastic scattering cross-section `K(T)` (in `eV^-1`)
+/// at energy loss `T >= 0` (eV).
+pub fn tougaard_cross_section(
+  energy_loss : Double,
+  params : TougaardParams,
+) -> Double {
+  params.b * tougaard_unit_kernel(energy_loss, params.c, params.d)
 }
 
 ///|
@@ -178,8 +213,10 @@ pub fn tougaard_background(
   params~ : TougaardParams = TougaardParams::universal(),
   endpoint_avg~ : Int32 = 1,
 ) -> BackgroundResult raise XpsError {
-  if params.c <= 0.0 {
-    raise InvalidBackground("Tougaard parameter C must be positive")
+  if params.c <= 0.0 || params.d < 0.0 {
+    raise InvalidBackground(
+      "Tougaard parameter C must be positive and D must be non-negative",
+    )
   }
   let be = spectrum.binding_energy
   let y = spectrum.intensity
@@ -192,24 +229,8 @@ pub fn tougaard_background(
     for j = 0; j < i; j = j + 1 {
       let t0 = ei - be[j]
       let t1 = ei - be[j + 1]
-      let k0 = {
-        let denom = (params.c + t0 * t0) * (params.c + t0 * t0) +
-          params.d * t0 * t0
-        if denom > 1.0e-18 {
-          t0 / denom
-        } else {
-          0.0
-        }
-      }
-      let k1 = {
-        let denom = (params.c + t1 * t1) * (params.c + t1 * t1) +
-          params.d * t1 * t1
-        if denom > 1.0e-18 {
-          t1 / denom
-        } else {
-          0.0
-        }
-      }
+      let k0 = tougaard_unit_kernel(t0, params.c, params.d)
+      let k1 = tougaard_unit_kernel(t1, params.c, params.d)
       let j0 = y[j] - y_low
       let j1 = y[j + 1] - y_low
       let de = be[j + 1] - be[j]

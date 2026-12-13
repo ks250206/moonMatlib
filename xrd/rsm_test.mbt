@@ -173,3 +173,112 @@ test "rsm_from_scans regrids omega-2theta scan data and preserves peak position"
   assert_true(rsm_approx(peak.a_inplane, 3.905, 0.003))
   assert_true(rsm_approx(peak.c_outplane, 3.905, 0.003))
 }
+
+///|
+test "F-29: Hexagonal GaN (10-15) on (0001) and monoclinic/triclinic RSM from exact reciprocal metric" {
+  let pi = 3.14159265358979323846
+  // 1. Hexagonal wurtzite GaN: a = 3.189 A, c = 5.185 A, (10-15) -> (h=1, k=0, l=5) on (0001)
+  let a_gan = 3.189
+  let c_gan = 5.185
+  let gan_lat = @crystal.Lattice::hexagonal(a_gan, c_gan)
+  let (qx_gan, qz_gan) = @xrd.rsm_q_from_lattice(gan_lat, 1, 0, 5)
+  let expected_qx = 4.0 * pi / (3.0.sqrt() * a_gan)
+  let expected_qz = 2.0 * pi * 5.0 / c_gan
+  assert_true(rsm_approx(qx_gan, expected_qx, 1.0e-10))
+  assert_true(rsm_approx(qz_gan, expected_qz, 1.0e-10))
+  // Verify |Q| == 2*pi / d_105 to machine precision
+  let d105 = gan_lat.d_spacing(1, 0, 5)
+  assert_true(
+    rsm_approx(
+      (qx_gan * qx_gan + qz_gan * qz_gan).sqrt(),
+      2.0 * pi / d105,
+      1.0e-10,
+    ),
+  )
+
+  // Simulate partially relaxed (50%) Al0.2Ga0.8N film on GaN (0001) substrate around (10-15)
+  let a_bulk_algan = 3.173
+  let c_bulk_algan = 5.145
+  let a_film = a_gan + 0.5 * (a_bulk_algan - a_gan) // 3.181 A
+  let c_film = 5.138
+  let gan_peak = @xrd.EpitaxialPeakSpec::from_crystal_lattice(
+    "GaN (10-15)",
+    gan_lat,
+    1,
+    0,
+    5,
+    100000.0,
+    fwhm_qx=0.008,
+    fwhm_qz=0.008,
+  )
+  let algan_peak = @xrd.EpitaxialPeakSpec::from_lattice(
+    "AlGaN (10-15)",
+    a_film,
+    c_film,
+    1,
+    0,
+    5,
+    15000.0,
+    gamma_deg=120.0,
+    fwhm_qx=0.012,
+    fwhm_qz=0.014,
+  )
+  let qx_grid = @xrd.rsm_q_grid(2.24, 2.32, 121)
+  let qz_grid = @xrd.rsm_q_grid(6.02, 6.16, 141)
+  let rsm = @xrd.simulate_epitaxial_rsm(
+    qx_grid,
+    qz_grid,
+    [gan_peak, algan_peak],
+    background=5.0,
+  )
+  let sub_res = @xrd.analyze_rsm_peak(
+    rsm,
+    2.25,
+    2.30,
+    6.03,
+    6.09,
+    1,
+    0,
+    5,
+    gamma_deg=120.0,
+  )
+  let film_res = @xrd.analyze_rsm_peak(
+    rsm,
+    2.25,
+    2.31,
+    6.09,
+    6.15,
+    1,
+    0,
+    5,
+    gamma_deg=120.0,
+  )
+  assert_true(rsm_approx(sub_res.a_inplane, a_gan, 2.0e-4))
+  assert_true(rsm_approx(sub_res.c_outplane, c_gan, 2.0e-4))
+  assert_true(rsm_approx(film_res.a_inplane, a_film, 3.0e-4))
+  assert_true(rsm_approx(film_res.c_outplane, c_film, 3.0e-4))
+  let strain = @xrd.epitaxial_relaxation(
+    film_res,
+    sub_res,
+    a_bulk_algan,
+    c_bulk_algan,
+    gamma_deg=120.0,
+  )
+  assert_true(rsm_approx(strain.relaxation_pct, 50.0, 1.5))
+
+  // 2. Monoclinic and triclinic lattices satisfy Qx^2 + Qz^2 == (2*pi / d_hkl)^2
+  let mono_lat = @crystal.Lattice::monoclinic(5.2, 4.8, 6.1, 105.0)
+  let (qx_m, qz_m) = @xrd.rsm_q_from_lattice(mono_lat, 1, 1, 2)
+  let d_m = mono_lat.d_spacing(1, 1, 2)
+  assert_true(
+    rsm_approx((qx_m * qx_m + qz_m * qz_m).sqrt(), 2.0 * pi / d_m, 1.0e-10),
+  )
+  let tri_lat = @crystal.Lattice::from_parameters(
+    5.0, 5.5, 6.0, 82.0, 101.0, 110.0,
+  )
+  let (qx_t, qz_t) = @xrd.rsm_q_from_lattice(tri_lat, 1, -1, 3)
+  let d_t = tri_lat.d_spacing(1, -1, 3)
+  assert_true(
+    rsm_approx((qx_t * qx_t + qz_t * qz_t).sqrt(), 2.0 * pi / d_t, 1.0e-10),
+  )
+}

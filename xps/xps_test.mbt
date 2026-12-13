@@ -40,6 +40,40 @@ test "Faddeeva, erfcx/erfc/erf, exact Voigt, GL(m) normalization, and Doniach-Su
   let hi_be = @xps.doniach_sunjic_voigt(1.2, 0.6, 0.4, 0.15)
   let lo_be = @xps.doniach_sunjic_voigt(-1.2, 0.6, 0.4, 0.15)
   assert_true(hi_be > lo_be * 1.5)
+
+  // Strict F-06 quadrature sweep: f_L / f_G in {0.01, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0} at alpha = 0
+  // must match exact Faddeeva Voigt to < 1e-6 across peak center, shoulder, and wings (zero aliasing!)
+  let ratios = [0.01, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0]
+  let offsets = [-2.5, -0.7, -0.15, 0.0, 0.15, 0.7, 2.5]
+  let fg = 1.0
+  for r in ratios {
+    let fl = r * fg
+    for dx in offsets {
+      let ds0 = @xps.doniach_sunjic_voigt(dx, fg, fl, 0.0)
+      let vgt = @xps.voigt_profile(dx, fg, fl)
+      assert_true(approx(ds0, vgt, 1.0e-6))
+    }
+  }
+  // Verify artificial f_L >= 0.05w floor is removed in eval_lineshape
+  let ds_small_m = @xps.eval_lineshape(
+    @xps.DoniachSunjic,
+    284.8,
+    284.8,
+    100.0,
+    1.0,
+    0.01,
+    0.0,
+  )
+  let vg_small_m = @xps.eval_lineshape(
+    @xps.Voigt,
+    284.8,
+    284.8,
+    100.0,
+    1.0,
+    0.01,
+    0.0,
+  )
+  assert_true(approx(ds_small_m, vg_small_m, 1.0e-6))
 }
 
 ///|
@@ -96,6 +130,37 @@ test "Shirley and Tougaard background models on symmetric peak with inelastic st
   assert_true(approx(tg.baseline[0], 100.0, 1.0e-2))
   assert_true(approx(tg.baseline[n - 1], 300.0, 1.0e-2))
   assert_true(tg.baseline[120] > 100.0 && tg.baseline[120] < 300.0)
+
+  // F-13: Verify 3-parameter Tougaard (1997) polymer cross-section K(T) = B*T / ((C - T^2)^2 + D*T^2)
+  // peaks at T_peak ~ 21.16 eV (C = 551, D = 436), NOT ~12.35 eV from the sign-flipped denominator!
+  let poly = @xps.TougaardParams::polymer()
+  let mut best_t = 0.0
+  let mut best_k = -1.0
+  for i = 1; i <= 600; i = i + 1 {
+    let t = i.to_double() * 0.1
+    let k = @xps.tougaard_cross_section(t, poly)
+    if k > best_k {
+      best_k = k
+      best_t = t
+    }
+  }
+  assert_true(approx(best_t, 21.16, 0.15))
+  assert_true(
+    @xps.tougaard_cross_section(21.16, poly) >
+    @xps.tougaard_cross_section(12.35, poly) * 1.5,
+  )
+  // 2-parameter universal cross-section (d == 0) matches 3-parameter with d = 4*C and peaks at sqrt(C/3) ~ 23.40 eV
+  let univ2 = @xps.TougaardParams::universal()
+  let univ3_equiv = @xps.TougaardParams::universal(d=4.0 * 1643.0)
+  for t in [5.0, 15.0, 23.4, 40.53, 60.0] {
+    assert_true(
+      approx(
+        @xps.tougaard_cross_section(t, univ2),
+        @xps.tougaard_cross_section(t, univ3_equiv),
+        1.0e-12,
+      ),
+    )
+  }
 }
 
 ///|
@@ -261,24 +326,76 @@ test "Spin-orbit doublet fitting: Ti 2p (Coster-Kronig broadening) and metallic 
 }
 
 ///|
-test "Scofield RSF lookup and stoichiometric TiO2 atomic-percent quantification" {
+test "Scofield RSF lookup (Al Ka & Mg Ka) and stoichiometric TiO2 atomic-percent quantification" {
   let ti_ref = @xps.lookup_orbital("Ti 2p")
   let o_ref = @xps.lookup_orbital("O 1s")
   assert_true(approx(ti_ref.rsf_scofield, 7.810, 1.0e-6))
   assert_true(approx(o_ref.rsf_scofield, 2.930, 1.0e-6))
+  // F-15: Mg Ka Scofield (1976) RSFs differ from Al Ka
+  assert_true(
+    approx(@xps.lookup_orbital_rsf("O 1s", source=@xps.MgKa), 2.850, 1.0e-6),
+  )
+  assert_true(
+    approx(@xps.lookup_orbital_rsf("Ti 2p", source=@xps.MgKa), 7.900, 1.0e-6),
+  )
 
-  // Stoichiometric TiO2: Area_Ti / RSF_Ti : Area_O / RSF_O = 1 : 2
-  let quant = @xps.quantify_atomic_percent([
-    @xps.QuantificationInput::new("TiO2_Ti", "Ti 2p", 1.0 * 7.810 * 1000.0),
-    @xps.QuantificationInput::new("TiO2_O", "O 1s", 2.0 * 2.930 * 1000.0),
+  // 1. Raw cross-section mode (imfp_exponent = 0.0): Area_Ti / RSF_Ti : Area_O / RSF_O = 1 : 2
+  let quant_raw = @xps.quantify_atomic_percent(
+    [
+      @xps.QuantificationInput::new("TiO2_Ti", "Ti 2p", 1.0 * 7.810 * 1000.0),
+      @xps.QuantificationInput::new("TiO2_O", "O 1s", 2.0 * 2.930 * 1000.0),
+    ],
+    imfp_exponent=0.0,
+  )
+  assert_eq(quant_raw.length(), 2)
+  assert_true(approx(quant_raw[0].atomic_percent, 33.333333, 1.0e-3))
+  assert_true(approx(quant_raw[1].atomic_percent, 66.666667, 1.0e-3))
+
+  // 2. Default IMFP-corrected mode (imfp_exponent = 0.7, Seah-Dench/TPP-2M):
+  // Area ~ N * RSF * KE^0.7 with Al Ka (1486.68 eV), work_function = 4.5 eV
+  let ke_ti_al = 1486.68 - ti_ref.binding_energy_ev - 4.5
+  let ke_o_al = 1486.68 - o_ref.binding_energy_ev - 4.5
+  let quant_imfp = @xps.quantify_atomic_percent([
+    @xps.QuantificationInput::new(
+      "TiO2_Ti",
+      "Ti 2p",
+      1.0 * 7.810 * @math.pow(ke_ti_al, 0.7),
+    ),
+    @xps.QuantificationInput::new(
+      "TiO2_O",
+      "O 1s",
+      2.0 * 2.930 * @math.pow(ke_o_al, 0.7),
+    ),
   ])
-  assert_eq(quant.length(), 2)
-  assert_true(approx(quant[0].atomic_percent, 33.333333, 1.0e-3))
-  assert_true(approx(quant[1].atomic_percent, 66.666667, 1.0e-3))
+  assert_true(approx(quant_imfp[0].atomic_percent, 33.333333, 1.0e-3))
+  assert_true(approx(quant_imfp[1].atomic_percent, 66.666667, 1.0e-3))
+
+  // 3. Mg Ka source (1253.64 eV) uses Mg Ka Scofield RSFs + Mg Ka kinetic energies
+  let ke_ti_mg = 1253.64 - ti_ref.binding_energy_ev - 4.5
+  let ke_o_mg = 1253.64 - o_ref.binding_energy_ev - 4.5
+  let quant_mg = @xps.quantify_atomic_percent(
+    [
+      @xps.QuantificationInput::new(
+        "TiO2_Ti",
+        "Ti 2p",
+        1.0 * 7.900 * @math.pow(ke_ti_mg, 0.7),
+      ),
+      @xps.QuantificationInput::new(
+        "TiO2_O",
+        "O 1s",
+        2.0 * 2.850 * @math.pow(ke_o_mg, 0.7),
+      ),
+    ],
+    source=@xps.MgKa,
+  )
+  assert_true(approx(quant_mg[0].rsf, 7.900, 1.0e-6))
+  assert_true(approx(quant_mg[1].rsf, 2.850, 1.0e-6))
+  assert_true(approx(quant_mg[0].atomic_percent, 33.333333, 1.0e-3))
+  assert_true(approx(quant_mg[1].atomic_percent, 66.666667, 1.0e-3))
 }
 
 ///|
-test "XPS XY/CSV and VAMAS ISO 14976 (.vms) parsers including KE-to-BE conversion" {
+test "XPS XY/CSV and VAMAS ISO 14976 (.vms) parsers: work function, inclusion list, and MAP mode" {
   let csv =
     #|# C 1s high-resolution scan (descending BE)
     #|Binding Energy (eV), Counts/s
@@ -291,8 +408,11 @@ test "XPS XY/CSV and VAMAS ISO 14976 (.vms) parsers including KE-to-BE conversio
   assert_true(approx(sp_csv.binding_energy[0], 284.0, 1.0e-9))
   assert_true(approx(sp_csv.intensity[1], 980.0, 1.0e-9))
 
-  // Minimal valid ISO 14976 VAMAS block using Kinetic Energy axis (Al Ka = 1486.68 eV)
-  let vms =
+  // 1. ISO 14976 NORM VAMAS with Kinetic Energy axis:
+  // Al Ka = 1486.6 eV, work_function = 4.5 eV, KE = [1196.8, 1197.3, 1197.8, 1198.3]
+  // -> BE = h*nu - KE - phi = [285.3, 284.8, 284.3, 283.8] -> ascending [283.8, 284.3, 284.8, 285.3]
+  // Plus a 2nd block using an ISO 14976 parameter inclusion list (only param 29, 30, 32 included in block 2!)
+  let vms_norm =
     #|VAMAS Surface Chemical Analysis Standard Data Transfer Format 1988 May 4
     #|MoonMatlib Lab
     #|XPS-Spectrometer
@@ -301,13 +421,16 @@ test "XPS XY/CSV and VAMAS ISO 14976 (.vms) parsers including KE-to-BE conversio
     #|0
     #|NORM
     #|REGULAR
-    #|1
+    #|2
+    #|0
+    #|3
+    #|29
+    #|30
+    #|32
     #|0
     #|0
     #|0
-    #|0
-    #|0
-    #|1
+    #|2
     #|C 1s
     #|TiO2_Sample
     #|2026
@@ -320,7 +443,7 @@ test "XPS XY/CSV and VAMAS ISO 14976 (.vms) parsers including KE-to-BE conversio
     #|0
     #|XPS
     #|Al Ka
-    #|1486.68
+    #|1486.6
     #|150.0
     #|0.5
     #|0.5
@@ -340,7 +463,7 @@ test "XPS XY/CSV and VAMAS ISO 14976 (.vms) parsers including KE-to-BE conversio
     #|-1
     #|Kinetic Energy
     #|eV
-    #|1200.68
+    #|1196.8
     #|0.5
     #|1
     #|Intensity
@@ -357,18 +480,128 @@ test "XPS XY/CSV and VAMAS ISO 14976 (.vms) parsers including KE-to-BE conversio
     #|100.0
     #|950.0
     #|120.0
-    #|450.0
     #|950.0
+    #|450.0
     #|100.0
+    #|O 1s
+    #|TiO2_Sample
+    #|O
+    #|1s
+    #|Binding Energy
+    #|eV
+    #|530.0
+    #|0.5
+    #|3
+    #|200.0
+    #|800.0
+    #|200.0
+    #|800.0
+    #|250.0
     #|
-  let blocks = @xps.parse_vamas(vms)
-  assert_eq(blocks.length(), 1)
+  let blocks = @xps.parse_vamas(vms_norm)
+  assert_eq(blocks.length(), 2)
   assert_eq(blocks[0].block_id, "C 1s")
   assert_eq(blocks[0].species, "C")
   assert_eq(blocks[0].transition, "1s")
-  // KE = [1200.68, 1201.18, 1201.68, 1202.18] -> BE = [286.0, 285.5, 285.0, 284.5] -> ascending [284.5..286.0]
+  assert_true(approx(blocks[0].work_function, 4.5, 1.0e-9))
   assert_eq(blocks[0].spectrum.length(), 4)
-  assert_true(approx(blocks[0].spectrum.binding_energy[0], 284.5, 1.0e-6))
-  assert_true(approx(blocks[0].spectrum.binding_energy[3], 286.0, 1.0e-6))
-  assert_true(approx(blocks[0].spectrum.intensity[1], 950.0, 1.0e-6))
+  // KE = 1197.3 eV -> BE = 1486.6 - 1197.3 - 4.5 = 284.8 eV (index 2 in ascending BE) with peak intensity 950.0
+  assert_true(approx(blocks[0].spectrum.binding_energy[0], 283.8, 1.0e-6))
+  assert_true(approx(blocks[0].spectrum.binding_energy[2], 284.8, 1.0e-6))
+  assert_true(approx(blocks[0].spectrum.binding_energy[3], 285.3, 1.0e-6))
+  assert_true(approx(blocks[0].spectrum.intensity[2], 950.0, 1.0e-6))
+  // Block 2 parsed via inclusion list [29, 30, 32], Binding Energy axis preserved without work-function subtraction
+  assert_eq(blocks[1].block_id, "O 1s")
+  assert_eq(blocks[1].species, "O")
+  assert_eq(blocks[1].transition, "1s")
+  assert_eq(blocks[1].spectrum.length(), 3)
+  assert_true(approx(blocks[1].spectrum.binding_energy[0], 530.0, 1.0e-6))
+  assert_true(approx(blocks[1].spectrum.binding_energy[2], 531.0, 1.0e-6))
+  assert_true(approx(blocks[1].spectrum.intensity[1], 800.0, 1.0e-6))
+
+  // 2. ISO 14976 MAP mode: 3 integer header lines (analysis_positions, discrete_x, discrete_y)
+  // plus per-block (x_coord, y_coord) and (fov_x, fov_y)
+  let vms_map =
+    #|VAMAS Surface Chemical Analysis Standard Data Transfer Format 1988 May 4
+    #|MoonMatlib Lab
+    #|XPS-Mapper
+    #|Researcher
+    #|SiWafer_Map
+    #|0
+    #|MAP
+    #|REGULAR
+    #|1
+    #|4
+    #|2
+    #|2
+    #|0
+    #|0
+    #|0
+    #|0
+    #|0
+    #|1
+    #|Si 2p (0,0)
+    #|SiWafer_Map
+    #|2026
+    #|12
+    #|13
+    #|11
+    #|0
+    #|0
+    #|9
+    #|0
+    #|XPS
+    #|1
+    #|1
+    #|Al Ka
+    #|1486.6
+    #|100.0
+    #|0.1
+    #|0.1
+    #|500.0
+    #|500.0
+    #|54.7
+    #|0.0
+    #|FAT
+    #|20.0
+    #|1.0
+    #|4.5
+    #|0.0
+    #|0.1
+    #|0.1
+    #|0.0
+    #|0.0
+    #|Si
+    #|2p
+    #|-1
+    #|Kinetic Energy
+    #|eV
+    #|1382.2
+    #|0.5
+    #|1
+    #|Intensity
+    #|c/s
+    #|pulse counting
+    #|0.1
+    #|2
+    #|0.0
+    #|0.0
+    #|0.0
+    #|0.0
+    #|0
+    #|3
+    #|150.0
+    #|620.0
+    #|150.0
+    #|620.0
+    #|180.0
+    #|
+  let map_blocks = @xps.parse_vamas(vms_map)
+  assert_eq(map_blocks.length(), 1)
+  assert_eq(map_blocks[0].species, "Si")
+  assert_eq(map_blocks[0].transition, "2p")
+  // KE = [1382.2, 1382.7, 1383.2] -> BE = 1486.6 - KE - 4.5 = [99.9, 99.4, 98.9] -> ascending [98.9, 99.4, 99.9]
+  assert_true(approx(map_blocks[0].spectrum.binding_energy[0], 98.9, 1.0e-6))
+  assert_true(approx(map_blocks[0].spectrum.binding_energy[1], 99.4, 1.0e-6))
+  assert_true(approx(map_blocks[0].spectrum.intensity[1], 620.0, 1.0e-6))
 }

@@ -18,7 +18,7 @@ pub fn fill_holes(BinaryMask) -> BinaryMask
 
 pub fn gaussian_blur(SemImage, sigma_px? : Double) -> SemImage raise SemError
 
-pub fn heyn_grain_size(BinaryMask, Double, num_lines? : Int32) -> HeynGrainResult raise SemError
+pub fn heyn_grain_size(BinaryMask, Double, num_lines? : Int32, include_diagonals? : Bool) -> HeynGrainResult raise SemError
 
 pub fn median_filter(SemImage, radius? : Int32) -> SemImage raise SemError
 
@@ -67,7 +67,9 @@ pub struct SemImage {
   pixel_size_nm : Double
   data : Array[Double]
 }
-pub fn SemImage::from_image_bytes(Bytes, pixel_size_nm? : Double) -> Self raise SemError
+pub fn SemImage::crop(Self, Int32, Int32, Int32, Int32) -> Self raise SemError
+pub fn SemImage::exclude_bottom_bar(Self, Double) -> Self raise SemError
+pub fn SemImage::from_image_bytes(Bytes, pixel_size_nm? : Double, sample_bit_depth? : Int32) -> Self raise SemError
 pub fn SemImage::get(Self, Int32, Int32) -> Double raise SemError
 pub fn SemImage::new(Int32, Int32, Array[Double], pixel_size_nm? : Double) -> Self raise SemError
 pub fn SemImage::to_png_bytes(Self) -> Bytes raise SemError

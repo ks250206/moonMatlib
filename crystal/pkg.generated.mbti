@@ -149,6 +149,7 @@ pub fn CrystalStructure::to_poscar(Self, cartesian? : Bool) -> String
 pub fn CrystalStructure::to_qe_input(Self, calculation? : String, ecutwfc? : Double, ecutrho? : Double, kpoints? : (Int32, Int32, Int32)) -> String
 pub fn CrystalStructure::unit_cell_composition(Self, tol? : Double) -> Map[String, Double]
 pub fn CrystalStructure::unit_cell_molar_mass(Self, tol? : Double) -> Double
+pub fn CrystalStructure::validate_occupancies(Self, tol? : Double) -> Unit raise CrystalError
 pub fn CrystalStructure::wyckoff_infos(Self, tol? : Double) -> Array[WyckoffInfo?]
 pub fn CrystalStructure::wyckoff_labels(Self, tol? : Double) -> Array[String]
 

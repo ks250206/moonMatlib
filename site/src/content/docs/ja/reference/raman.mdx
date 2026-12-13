@@ -80,7 +80,7 @@ $$
 
 ### シリコン二軸応力評価
 
-`silicon_biaxial_stress_mpa(measured_shift_cm1, ref_shift_cm1?)` は、単結晶 Si の光学フォノンピークシフト $\Delta\omega = \omega - \omega_0$（標準 $\omega_0 = 520.5\ \text{cm}^{-1}$）から面内二軸応力 $\sigma$ [$\text{MPa}$]（負が圧縮、正が引張）を算出します。
+`silicon_biaxial_stress_mpa(measured_shift_cm1, ref_shift_cm1?)` は単結晶 Si の光学フォノンピークシフト $\Delta\omega = \omega - \omega_0$（標準 $\omega_0 = 520.7\ \text{cm}^{-1}$、De Wolf 1996 係数 $-250\ \text{MPa/cm}^{-1}$）から面内二軸応力 $\sigma$ [$\text{MPa}$] を算出し、`silicon_uniaxial_stress_mpa` は一軸応力（$-434\ \text{MPa/cm}^{-1}$）を算出します（負が圧縮、正が引張）。
 
 <Aside type="tip" title="ラマン波形分離プロット">
   `@plot.render_raman_svg(spec, fit, config=@plot.RamanPlotConfig::default(title="Graphene Raman", show_peak_labels=true, show_components=true))` により、成分ピークと残差を論文品質で可視化できます。

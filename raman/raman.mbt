@@ -854,13 +854,17 @@ pub fn fit_raman(
 
 ///|
 /// Computes local sample temperature `T` (Kelvin) from the Stokes / anti-Stokes
-/// Raman intensity ratio including the exact `omega^4` dipole scattering factor:
-/// `I_S / I_AS = ((nu_0 - Delta_nu) / (nu_0 + Delta_nu))^4 * exp(h * c * Delta_nu / (k_B * T))`.
+/// Raman intensity ratio:
+/// `I_S / I_AS = ((nu_0 - Delta_nu) / (nu_0 + Delta_nu))^p * exp(h * c * Delta_nu / (k_B * T))`,
+/// where `p = 3` by default (`photon_counting = true`, standard photon-counting CCD detectors,
+/// since radiated power scales as `omega^4` and dividing by photon energy `h*omega` gives photon rate `~ omega^3`)
+/// or `p = 4` (`photon_counting = false`, radiometric power/energy detectors).
 pub fn stokes_antistokes_temperature_k(
   shift_cm1 : Double,
   i_stokes : Double,
   i_antistokes : Double,
   laser_nm~ : Double = 532.0,
+  photon_counting~ : Bool = true,
 ) -> Double raise RamanError {
   if shift_cm1 <= 0.0 ||
     i_stokes <= 0.0 ||
@@ -880,7 +884,8 @@ pub fn stokes_antistokes_temperature_k(
   }
   let ratio = i_stokes / i_antistokes
   let freq_ratio = (nu0 + shift_cm1) / (nu0 - shift_cm1)
-  let denom = @math.ln(ratio) + 4.0 * @math.ln(freq_ratio)
+  let freq_exp = if photon_counting { 3.0 } else { 4.0 }
+  let denom = @math.ln(ratio) + freq_exp * @math.ln(freq_ratio)
   if denom <= 0.0 {
     raise InvalidRange(
       "unphysical Stokes/anti-Stokes ratio yields non-positive temperature",
@@ -939,12 +944,25 @@ pub fn graphene_defect_analysis(
 }
 
 ///|
-/// Computes silicon (001) biaxial stress in MPa from the Raman optical phonon shift
-/// (`sigma_MPa = -434.0 * (measured_shift_cm1 - ref_shift_cm1)`, De Wolf 1996).
+/// Computes silicon (001) biaxial in-plane stress (`sigma_xx = sigma_yy`) in MPa from the
+/// Raman optical phonon shift (`sigma_MPa = -250.0 * (measured_shift_cm1 - ref_shift_cm1)`,
+/// De Wolf, Semicond. Sci. Technol. 11, 139 (1996); unstressed Si reference `520.7 cm^-1`).
 /// Positive values indicate tensile stress; negative values indicate compressive stress.
 pub fn silicon_biaxial_stress_mpa(
   measured_shift_cm1 : Double,
-  ref_shift_cm1~ : Double = 520.5,
+  ref_shift_cm1~ : Double = 520.7,
+) -> Double {
+  -250.0 * (measured_shift_cm1 - ref_shift_cm1)
+}
+
+///|
+/// Computes silicon [100] uniaxial stress in MPa from the Raman optical phonon shift
+/// (`sigma_MPa = -434.0 * (measured_shift_cm1 - ref_shift_cm1)`, De Wolf 1996;
+/// unstressed Si reference `520.7 cm^-1`).
+/// Positive values indicate tensile stress; negative values indicate compressive stress.
+pub fn silicon_uniaxial_stress_mpa(
+  measured_shift_cm1 : Double,
+  ref_shift_cm1~ : Double = 520.7,
 ) -> Double {
   -434.0 * (measured_shift_cm1 - ref_shift_cm1)
 }

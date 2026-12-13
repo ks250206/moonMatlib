@@ -228,4 +228,196 @@ test "EXAFS spline extraction, Fourier transform, and Artemis k-space / R-space 
     }
   }
   assert_true(max_amp > 0.015)
+
+  // Verify true AUTOBK suppresses low-R (R < rbkg) Fourier power relative to the first-shell peak
+  let ft_ext = @xafs.forward_ft_exafs(
+    exafs.k,
+    exafs.chi,
+    k_min=2.5,
+    k_max=11.5,
+    k_weight=2.0,
+    window=@xafs.Hanning,
+  )
+  let mut low_r_pow = 0.0
+  let mut shell_r_pow = 0.0
+  for i = 0; i < ft_ext.r.length(); i = i + 1 {
+    let p = ft_ext.chir_mag[i] * ft_ext.chir_mag[i]
+    if ft_ext.r[i] <= 0.9 {
+      low_r_pow += p
+    } else if ft_ext.r[i] >= 1.2 && ft_ext.r[i] <= 3.0 {
+      shell_r_pow += p
+    }
+  }
+  assert_true(shell_r_pow > 0.0)
+  assert_true(low_r_pow < 0.05 * shell_r_pow)
+}
+
+///|
+test "FEFF feffNNNN.dat parser and McKale/Teo-Lee element-dependent scattering tables" {
+  // 1. Parse a realistic FEFF8/9 feff0001.dat snippet
+  let feff_text =
+    #| FeO rock-salt crystal FEFF8 calculation
+    #| -----------------------------------------------------------------------
+    #|  2   6.000   2.1600   2.3450  -1.2000 nleg, deg, reff, rnrmav(bohr), edge
+    #|         x         y         z   pot at#
+    #|    0.0000    0.0000    0.0000  0  26 Fe        absorbing atom
+    #|    2.1600    0.0000    0.0000  1   8 O         backscattering atom
+    #|    k   real[2*phc]   mag[feff]  phase[feff] red factor   lambda     real[p]@#
+    #|  0.000  2.1000E+00  0.0000E+00  0.0000E+00  1.0000E+00  2.0000E+01  1.0000E+00
+    #|  2.000  1.3000E+00  7.5000E-01 -1.0000E-01  9.6000E-01  8.5000E+00  2.1000E+00
+    #|  4.000  5.5000E-01  7.2000E-01 -9.5000E-01  9.5000E-01  6.2000E+00  4.0500E+00
+    #|  6.000 -1.5000E-01  4.1000E-01 -1.7500E+00  9.4000E-01  6.8000E+00  6.0200E+00
+    #|  8.000 -8.0000E-01  2.2000E-01 -2.5000E+00  9.3000E-01  8.4000E+00  8.0100E+00
+    #| 10.000 -1.4000E+00  1.2000E-01 -3.2000E+00  9.2000E-01  1.0500E+01  1.0000E+01
+    #|
+  let tbl = @xafs.parse_feff_dat(feff_text)
+  assert_eq(tbl.k.length(), 6)
+  assert_true(xafs_approx(tbl.degeneracy, 6.0, 1.0e-9))
+  assert_true(xafs_approx(tbl.reff, 2.16, 1.0e-9))
+  // Check exact FEFF convention: F_eff = mag[feff] * red_factor, phi = real[2*phc] + phase[feff]
+  let (f4, phi4, lam4) = tbl.eval_at(4.0)
+  assert_true(xafs_approx(f4, 0.72 * 0.95, 1.0e-9))
+  assert_true(xafs_approx(phi4, 0.55 - 0.95, 1.0e-9))
+  assert_true(xafs_approx(lam4, 6.2, 1.0e-9))
+  // Build ExafsShell from FEFF table and verify simulation runs cleanly
+  let sh = @xafs.ExafsShell::from_feff_table("Fe-O", "O", tbl, sigma2=0.006)
+  assert_true(xafs_approx(sh.coord_number, 6.0, 1.0e-9))
+  assert_true(xafs_approx(sh.distance_r, 2.16, 1.0e-9))
+  let chi_feff = @xafs.simulate_exafs_k([3.0, 5.0, 7.0], [sh])
+  assert_true(chi_feff[0].abs() > 0.001)
+
+  // 2. McKale/Teo-Lee element-dependent scattering tables distinguish elements & absorbers
+  let (f_c, p_c, _) = @xafs.mckale_scattering_amp_phase("Fe", "C", 5.0)
+  let (f_o, p_o, _) = @xafs.mckale_scattering_amp_phase("Fe", "O", 5.0)
+  let (f_cu_o, p_cu_o, _) = @xafs.mckale_scattering_amp_phase("Cu", "O", 5.0)
+  assert_true(f_o > f_c)
+  assert_true((p_o - p_c).abs() > 0.2)
+  // Same scatterer O, different central absorber (Fe vs Cu) changes central-atom phase shift
+  assert_true(xafs_approx(f_o, f_cu_o, 1.0e-12))
+  assert_true((p_o - p_cu_o).abs() > 0.1)
+  // Heavy 5d backscatterer (Pt) displays Ramsauer-Townsend dip near k = 6 and strong lobe at k = 12
+  let (f_pt_3, _, _) = @xafs.mckale_scattering_amp_phase("Pt", "Pt", 3.0)
+  let (f_pt_6, _, _) = @xafs.mckale_scattering_amp_phase("Pt", "Pt", 6.0)
+  let (f_pt_12, _, _) = @xafs.mckale_scattering_amp_phase("Pt", "Pt", 12.0)
+  assert_true(f_pt_6 < 0.4 * f_pt_3 && f_pt_6 < 0.3 * f_pt_12)
+}
+
+///|
+test "EXAFS FT Parseval normalization, Kaiser-Bessel/Tukey/Sine windows, SavGol find_e0, and 3-component softmax LCF" {
+  // 1. Modified Bessel I_0 accuracy check against NIST/Abramowitz-Stegun reference values
+  assert_true(xafs_approx(@xafs.bessel_i0(0.0), 1.0, 1.0e-14))
+  assert_true(xafs_approx(@xafs.bessel_i0(1.0), 1.2660658777520084, 1.0e-12))
+  assert_true(xafs_approx(@xafs.bessel_i0(5.0), 27.239871823604442, 1.0e-10))
+
+  // 2. Window distinctness: Tukey != Hanning, Sine honors dk, KaiserBessel uses I_0(pi*dk*sqrt(1-u^2))/I_0(pi*dk)
+  let w_han_edge = @xafs.eval_ft_window(2.5, 2.5, 12.0, 1.0, @xafs.Hanning)
+  let w_tuk_edge = @xafs.eval_ft_window(2.5, 2.5, 12.0, 1.0, @xafs.Tukey)
+  assert_true(xafs_approx(w_han_edge, 0.5, 1.0e-12))
+  assert_true(xafs_approx(w_tuk_edge, 0.0, 1.0e-12))
+  let w_tuk_mid_taper = @xafs.eval_ft_window(3.0, 2.5, 12.0, 1.0, @xafs.Tukey)
+  let w_han_mid_taper = @xafs.eval_ft_window(3.0, 2.5, 12.0, 1.0, @xafs.Hanning)
+  assert_true(xafs_approx(w_tuk_mid_taper, 0.5, 1.0e-12))
+  assert_true(xafs_approx(w_han_mid_taper, 1.0, 1.0e-12))
+  // Sine window honors dk
+  let w_sin_dk0 = @xafs.eval_ft_window(2.5, 2.5, 12.0, 0.0, @xafs.Sine)
+  let w_sin_dk2 = @xafs.eval_ft_window(2.5, 2.5, 12.0, 2.0, @xafs.Sine)
+  assert_true(xafs_approx(w_sin_dk0, 0.0, 1.0e-12))
+  assert_true(w_sin_dk2 > 0.2)
+  // Kaiser-Bessel matches exact I_0 formula
+  let kb_val = @xafs.eval_ft_window(7.25, 2.5, 12.0, 2.0, @xafs.KaiserBessel)
+  assert_true(xafs_approx(kb_val, 1.0, 1.0e-12))
+  let kb_q = @xafs.eval_ft_window(4.875, 2.5, 12.0, 2.0, @xafs.KaiserBessel)
+  let beta = 2.0 * @math.PI
+  let expected_kb = @xafs.bessel_i0(beta * (1.0 - 0.25).sqrt()) /
+    @xafs.bessel_i0(beta)
+  assert_true(xafs_approx(kb_q, expected_kb, 1.0e-12))
+
+  // 3. Parseval identity verifies exact Athena/Larch Delta_k / sqrt(pi) FT normalization:
+  // For real chi(k): 2 * int_0^{inf} |chi_tilde(R)|^2 dR == int |W(k) k^w chi(k)|^2 dk
+  let dk_grid = 0.05
+  let kg = Array::makei(301, fn(i) { i.to_double() * dk_grid })
+  let sh_p = [@xafs.ExafsShell::new("Fe-O", "O", 6.0, 1.98, sigma2=0.005)]
+  let chi_p = @xafs.simulate_exafs_k(kg, sh_p)
+  let dr = 0.02
+  let ft_p = @xafs.forward_ft_exafs(
+    kg,
+    chi_p,
+    k_min=3.0,
+    k_max=12.0,
+    dk=1.0,
+    k_weight=2.0,
+    window=@xafs.Hanning,
+    r_max=15.0,
+    r_step=dr,
+  )
+  let mut energy_k = 0.0
+  for i = 0; i < kg.length(); i = i + 1 {
+    let f = ft_p.k_window[i] * kg[i] * kg[i] * chi_p[i]
+    energy_k += f * f * dk_grid
+  }
+  let mut energy_r = 0.0
+  for j = 0; j < ft_p.r.length(); j = j + 1 {
+    let w = if j == 0 { 0.5 } else { 1.0 }
+    energy_r += 2.0 * w * ft_p.chir_mag[j] * ft_p.chir_mag[j] * dr
+  }
+  assert_true((energy_r - energy_k).abs() / energy_k < 0.01)
+
+  // 4. 5-point Savitzky-Golay find_e0 handles non-uniform energy grid cleanly
+  let e_nonunif : Array[Double] = []
+  let mu_nonunif : Array[Double] = []
+  let e0_target = 8979.0 // Cu K-edge
+  let mut e_cur = 8940.0
+  while e_cur <= 9030.0 {
+    e_nonunif.push(e_cur)
+    let rel = e_cur - e0_target
+    mu_nonunif.push(0.5 + @math.atan(rel / 2.0) / @math.PI)
+    e_cur += if rel.abs() < 15.0 { 0.5 } else { 2.5 }
+  }
+  let e0_found = @xafs.find_e0(@xafs.XafsSpectrum::new(e_nonunif, mu_nonunif))
+  assert_true(xafs_approx(e0_found, e0_target, 0.51))
+
+  // 5. F-30: Smooth softmax simplex XANES LCF with 3 standards (interior & boundary zero weights)
+  let xe = Array::makei(121, fn(i) { 7100.0 + i.to_double() * 0.5 })
+  let mk = fn(e_edge : Double, wl_p : Double, wl_h : Double) -> Array[Double] {
+    Array::makei(xe.length(), fn(i) {
+      let rel = xe[i] - e_edge
+      0.5 +
+      @math.atan(rel / 1.8) / @math.PI +
+      wl_h / (1.0 + (xe[i] - wl_p) / 2.5 * ((xe[i] - wl_p) / 2.5))
+    })
+  }
+  let s0 = @xafs.XanesStandard::new("Fe0", xe, mk(7112.0, 7118.0, 0.35))
+  let s1 = @xafs.XanesStandard::new("Fe2+", xe, mk(7120.0, 7125.5, 0.55))
+  let s2 = @xafs.XanesStandard::new("Fe3+", xe, mk(7125.0, 7131.5, 0.90))
+  // Interior 3-component mixture: [0.50, 0.30, 0.20]
+  let mix3 = Array::makei(xe.length(), fn(i) {
+    0.50 * s0.norm_mu[i] + 0.30 * s1.norm_mu[i] + 0.20 * s2.norm_mu[i]
+  })
+  let lcf3 = @xafs.fit_xanes_lcf(xe, mix3, [s0, s1, s2])
+  assert_true(lcf3.converged)
+  assert_true(xafs_approx(lcf3.weights[0], 0.50, 1.0e-4))
+  assert_true(xafs_approx(lcf3.weights[1], 0.30, 1.0e-4))
+  assert_true(xafs_approx(lcf3.weights[2], 0.20, 1.0e-4))
+  assert_true(
+    xafs_approx(
+      lcf3.weights[0] + lcf3.weights[1] + lcf3.weights[2],
+      1.0,
+      1.0e-12,
+    ),
+  )
+  // Boundary case where last component has weight 0.0: [0.60, 0.40, 0.00]
+  let mix_bnd = Array::makei(xe.length(), fn(i) {
+    0.60 * s0.norm_mu[i] + 0.40 * s1.norm_mu[i]
+  })
+  let lcf_bnd = @xafs.fit_xanes_lcf(xe, mix_bnd, [s0, s1, s2])
+  assert_true(xafs_approx(lcf_bnd.weights[0], 0.60, 1.0e-3))
+  assert_true(xafs_approx(lcf_bnd.weights[1], 0.40, 1.0e-3))
+  assert_true(lcf_bnd.weights[2] >= 0.0 && lcf_bnd.weights[2] < 1.0e-3)
+  assert_true(
+    xafs_approx(
+      lcf_bnd.weights[0] + lcf_bnd.weights[1] + lcf_bnd.weights[2],
+      1.0,
+      1.0e-12,
+    ),
+  )
 }

@@ -315,7 +315,56 @@ fn loop_col_index(lp : CifLoop, names : Array[String]) -> Int32? {
 }
 
 ///|
-fn resolve_cif_space_group(block : CifBlock) -> SpaceGroup raise CrystalError {
+fn infer_rhombohedral_choice_from_lattice(lat : Lattice) -> String {
+  let max_ab = if lat.a >= lat.b { lat.a } else { lat.b }
+  let max_bc = if lat.b >= lat.c { lat.b } else { lat.c }
+  let ab_eq = (lat.a - lat.b).abs() <= 0.01 * max_ab
+  let bc_eq = (lat.b - lat.c).abs() <= 0.01 * max_bc
+  if ab_eq &&
+    (lat.alpha - 90.0).abs() <= 0.5 &&
+    (lat.beta - 90.0).abs() <= 0.5 &&
+    (lat.gamma - 120.0).abs() <= 0.5 {
+    return "H"
+  }
+  if ab_eq &&
+    bc_eq &&
+    (lat.alpha - lat.beta).abs() <= 0.5 &&
+    (lat.beta - lat.gamma).abs() <= 0.5 &&
+    (lat.gamma - 120.0).abs() > 0.5 {
+    return "R"
+  }
+  ""
+}
+
+///|
+fn infer_monoclinic_axis_choice(lat : Lattice) -> String {
+  let a90 = (lat.alpha - 90.0).abs() <= 0.5
+  let b90 = (lat.beta - 90.0).abs() <= 0.5
+  let g90 = (lat.gamma - 90.0).abs() <= 0.5
+  if a90 && b90 && !g90 {
+    "c"
+  } else if b90 && g90 && !a90 {
+    "a"
+  } else {
+    ""
+  }
+}
+
+///|
+fn resolve_cif_space_group(
+  block : CifBlock,
+  lattice : Lattice,
+) -> (SpaceGroup, Bool) raise CrystalError {
+  let hall_tag = cif_get_tag(block, [
+    "_space_group_name_hall", "_symmetry_space_group_name_hall",
+  ])
+  let hm_tag = cif_get_tag(block, [
+    "_space_group_name_h-m_alt", "_symmetry_space_group_name_h-m", "_space_group_name_h-m_full",
+    "_space_group_name_h-m_ref",
+  ])
+  let setting_tag = cif_get_tag(block, [
+    "_space_group_setting", "_symmetry_space_group_setting",
+  ]).unwrap_or("")
   // Priority 1: explicit symmetry operations in loop
   match
     cif_find_loop_col(block, [
@@ -338,28 +387,49 @@ fn resolve_cif_space_group(block : CifBlock) -> SpaceGroup raise CrystalError {
             }
           None => 0
         }
-        let hm = cif_get_tag(block, [
-          "_space_group_name_h-m_alt", "_symmetry_space_group_name_h-m",
-        ]).unwrap_or("")
-        return SpaceGroup::from_xyz_ops(xyzs, number=num, hm_symbol=hm)
+        let hm = hm_tag.unwrap_or("")
+        let hall_hint = hall_tag.unwrap_or("")
+        return (
+          from_xyz_ops_with_hall_hint(
+            xyzs,
+            number=num,
+            hm_symbol=hm,
+            hall_hint~,
+          ),
+          true,
+        )
       }
     }
     None => ()
   }
   // Priority 2: Hall symbol
-  match
-    cif_get_tag(block, [
-      "_space_group_name_hall", "_symmetry_space_group_name_hall",
-    ]) {
-    Some(hall) => return SpaceGroup::from_hall(hall)
+  match hall_tag {
+    Some(hall) => return (SpaceGroup::from_hall(hall), true)
     None => ()
   }
   // Priority 3: Hermann-Mauguin symbol
-  match
-    cif_get_tag(block, [
-      "_space_group_name_h-m_alt", "_symmetry_space_group_name_h-m",
-    ]) {
-    Some(hm) => return SpaceGroup::from_hm(hm)
+  match hm_tag {
+    Some(hm) => {
+      let (base_hm, parsed_choice) = parse_hm_and_choice(hm, setting_tag)
+      if !parsed_choice.is_empty() {
+        return (SpaceGroup::from_hm(base_hm, choice=parsed_choice), true)
+      }
+      let sg = SpaceGroup::from_hm(hm)
+      if is_rhombohedral_group_number(sg.number) {
+        let rc = infer_rhombohedral_choice_from_lattice(lattice)
+        if !rc.is_empty() {
+          return (SpaceGroup::from_number(sg.number, choice=rc), true)
+        }
+      }
+      if sg.number >= 3 && sg.number <= 15 {
+        let mc = infer_monoclinic_axis_choice(lattice)
+        if !mc.is_empty() {
+          let alt = SpaceGroup::from_hm(base_hm, choice=mc) catch { _ => sg }
+          return (alt, false)
+        }
+      }
+      return (sg, false)
+    }
     None => ()
   }
   // Priority 4: International Tables number
@@ -367,13 +437,25 @@ fn resolve_cif_space_group(block : CifBlock) -> SpaceGroup raise CrystalError {
     cif_get_tag(block, ["_space_group_it_number", "_symmetry_int_tables_number"]) {
     Some(ns) =>
       match parse_int64_str(ns) {
-        Some(v) => return SpaceGroup::from_number(v.to_int())
+        Some(v) => {
+          let num = v.to_int()
+          if !setting_tag.is_empty() {
+            return (SpaceGroup::from_number(num, choice=setting_tag), true)
+          }
+          if is_rhombohedral_group_number(num) {
+            let rc = infer_rhombohedral_choice_from_lattice(lattice)
+            if !rc.is_empty() {
+              return (SpaceGroup::from_number(num, choice=rc), true)
+            }
+          }
+          return (SpaceGroup::from_number(num), false)
+        }
         None => raise InvalidCif("invalid space-group number '\{ns}'")
       }
     None => ()
   }
   // Default: P 1
-  SpaceGroup::from_number(1)
+  (SpaceGroup::from_number(1), true)
 }
 
 ///|
@@ -401,8 +483,10 @@ pub fn CrystalStructure::from_cif_block(
   let beta = get_num("_cell_angle_beta", Some(90.0))
   let gamma = get_num("_cell_angle_gamma", Some(90.0))
   let lattice = Lattice::from_parameters(a, b, c, alpha, beta, gamma)
-  let sg = resolve_cif_space_group(block)
+  let (sg_init, has_explicit_setting) = resolve_cif_space_group(block, lattice)
+  let mut sg = sg_init
   let sites : Array[Site] = []
+  let site_cif_mults : Array[Int32?] = []
   match cif_find_loop_col(block, ["_atom_site_fract_x"]) {
     Some((lp, ix)) => {
       let iy = match loop_col_index(lp, ["_atom_site_fract_y"]) {
@@ -415,6 +499,7 @@ pub fn CrystalStructure::from_cif_block(
       }
       let ilabel = loop_col_index(lp, ["_atom_site_label"])
       let itype = loop_col_index(lp, ["_atom_site_type_symbol"])
+      let imult = loop_col_index(lp, ["_atom_site_symmetry_multiplicity"])
       let iocc = loop_col_index(lp, ["_atom_site_occupancy"])
       let ibiso = loop_col_index(lp, ["_atom_site_b_iso_or_equiv"])
       let iuiso = loop_col_index(lp, ["_atom_site_u_iso_or_equiv"])
@@ -522,6 +607,14 @@ pub fn CrystalStructure::from_cif_block(
             parse_cif_number(row[idx])
           _ => 1.0
         }
+        let cif_mult : Int32? = match imult {
+          Some(idx) if row[idx] != "." && row[idx] != "?" =>
+            match parse_int64_str(row[idx]) {
+              Some(v) if v > 0L => Some(v.to_int())
+              _ => None
+            }
+          _ => None
+        }
         let aniso_u = aniso_map.get(label)
         let b_iso = match ibiso {
           Some(idx) if row[idx] != "." && row[idx] != "?" =>
@@ -547,11 +640,114 @@ pub fn CrystalStructure::from_cif_block(
             aniso_u~,
           ),
         )
+        site_cif_mults.push(cif_mult)
       }
     }
     None => raise InvalidCif("missing _atom_site_fract_x loop in CIF")
   }
-  CrystalStructure::new(block.name, lattice, sg, sites)
+  let cart_tol = effective_cart_tol(lattice, 1.0e-4)
+  // If no explicit origin choice/symops/Hall was provided and CIF includes
+  // _atom_site_symmetry_multiplicity, disambiguate origin choice 1 vs 2 when needed.
+  let mut has_any_mult = false
+  for m_opt in site_cif_mults {
+    if m_opt is Some(_) {
+      has_any_mult = true
+      break
+    }
+  }
+  if !has_explicit_setting && has_any_mult && sg.choice == "2" && sg.number > 0 {
+    let mut all_match_cur = true
+    for i = 0; i < sites.length(); i = i + 1 {
+      match site_cif_mults[i] {
+        Some(m_cif) =>
+          if orbit_multiplicity_cart(sg, lattice, sites[i].frac, cart_tol) !=
+            m_cif {
+            all_match_cur = false
+            break
+          }
+        None => ()
+      }
+    }
+    if !all_match_cur {
+      let sg_o1_opt : SpaceGroup? = Some(
+        SpaceGroup::from_number(sg.number, choice="1"),
+      ) catch {
+        _ => None
+      }
+      match sg_o1_opt {
+        Some(sg_o1) => {
+          let mut all_match_o1 = true
+          for i = 0; i < sites.length(); i = i + 1 {
+            match site_cif_mults[i] {
+              Some(m_cif) =>
+                if orbit_multiplicity_cart(
+                    sg_o1,
+                    lattice,
+                    sites[i].frac,
+                    cart_tol,
+                  ) !=
+                  m_cif {
+                  all_match_o1 = false
+                  break
+                }
+              None => ()
+            }
+          }
+          if all_match_o1 {
+            sg = sg_o1
+          }
+        }
+        None => ()
+      }
+    }
+  }
+  // Validate _atom_site_symmetry_multiplicity when present, snapping rounded special positions
+  for i = 0; i < sites.length(); i = i + 1 {
+    match site_cif_mults[i] {
+      Some(m_cif) => {
+        let s = sites[i]
+        let snapped = snap_frac_to_symmetry(sg, lattice, s.frac, cart_tol)
+        let m_actual = orbit_multiplicity_cart(sg, lattice, snapped, cart_tol)
+        if m_actual == m_cif {
+          sites[i] = {
+            label: s.label,
+            occupancies: s.occupancies,
+            frac: snapped,
+            b_iso: s.b_iso,
+            aniso_u: s.aniso_u,
+          }
+        } else {
+          let wide_tol = if cart_tol > 0.08 { cart_tol } else { 0.08 }
+          let snapped_wide = snap_frac_to_symmetry(
+            sg,
+            lattice,
+            s.frac,
+            wide_tol,
+          )
+          let m_wide = orbit_multiplicity_cart(
+            sg, lattice, snapped_wide, wide_tol,
+          )
+          if m_wide == m_cif {
+            sites[i] = {
+              label: s.label,
+              occupancies: s.occupancies,
+              frac: snapped_wide,
+              b_iso: s.b_iso,
+              aniso_u: s.aniso_u,
+            }
+          } else {
+            raise InvalidCif(
+              "site '\{s.label}' multiplicity mismatch: CIF specifies \{m_cif}, space group gives \{m_actual}",
+            )
+          }
+        }
+      }
+      None => ()
+    }
+  }
+  let structure = CrystalStructure::new(block.name, lattice, sg, sites)
+  structure.validate_occupancies()
+  structure
 }
 
 ///|
@@ -601,6 +797,24 @@ fn cif_quote(s : String) -> String {
 }
 
 ///|
+fn allocate_unique_cif_label(base : String, used : Map[String, Bool]) -> String {
+  if !used.contains(base) {
+    used.set(base, true)
+    return base
+  }
+  let mut suffix = 2
+  while true {
+    let cand = "\{base}_\{suffix}"
+    if !used.contains(cand) {
+      used.set(cand, true)
+      return cand
+    }
+    suffix += 1
+  }
+  base
+}
+
+///|
 /// Serializes this crystal structure (with asymmetric unit and explicit space-group operations)
 /// to standard CIF 1.1 text.
 pub fn CrystalStructure::to_cif(self : CrystalStructure) -> String {
@@ -645,29 +859,50 @@ pub fn CrystalStructure::to_cif(self : CrystalStructure) -> String {
   out.write_string("  _atom_site_fract_z\n")
   out.write_string("  _atom_site_occupancy\n")
   out.write_string("  _atom_site_B_iso_or_equiv\n")
-  let mut has_aniso = false
+  let used_labels : Map[String, Bool] = Map([])
+  let aniso_rows : Array[(String, AnisoU)] = []
+  let cart_tol = effective_cart_tol(self.lattice, 1.0e-4)
   for site in self.asymmetric_sites {
-    if site.aniso_u is Some(_) {
-      has_aniso = true
-    }
+    let snapped = snap_frac_to_symmetry(
+      self.space_group,
+      self.lattice,
+      site.frac,
+      cart_tol,
+    )
     let wyck_str = if has_wyckoff {
-      match self.space_group.identify_wyckoff(site.frac) {
+      match self.space_group.identify_wyckoff(snapped) {
         Some(w) => " \{w.multiplicity} \{w.letter}"
         None => {
-          let m = self.space_group.site_multiplicity(site.frac)
+          let m = self.space_group.site_multiplicity(snapped)
           " \{m} ?"
         }
       }
     } else {
       ""
     }
+    let is_mixed = site.occupancies.length() > 1
     for occ in site.occupancies {
+      let preferred = if !is_mixed {
+        site.label
+      } else {
+        let cand_sym = "\{site.label}_\{occ.species.element.symbol}"
+        if !used_labels.contains(cand_sym) {
+          cand_sym
+        } else {
+          "\{site.label}_\{occ.species.label()}"
+        }
+      }
+      let row_label = allocate_unique_cif_label(preferred, used_labels)
+      match site.aniso_u {
+        Some(u) => aniso_rows.push((row_label, u))
+        None => ()
+      }
       out.write_string(
-        "  \{cif_quote(site.label)} \{cif_quote(occ.species.label())}\{wyck_str} \{site.frac.x} \{site.frac.y} \{site.frac.z} \{occ.occupancy} \{site.b_iso}\n",
+        "  \{cif_quote(row_label)} \{cif_quote(occ.species.label())}\{wyck_str} \{site.frac.x} \{site.frac.y} \{site.frac.z} \{occ.occupancy} \{site.b_iso}\n",
       )
     }
   }
-  if has_aniso {
+  if !aniso_rows.is_empty() {
     out.write_string("loop_\n")
     out.write_string("  _atom_site_aniso_label\n")
     out.write_string("  _atom_site_aniso_U_11\n")
@@ -676,14 +911,11 @@ pub fn CrystalStructure::to_cif(self : CrystalStructure) -> String {
     out.write_string("  _atom_site_aniso_U_12\n")
     out.write_string("  _atom_site_aniso_U_13\n")
     out.write_string("  _atom_site_aniso_U_23\n")
-    for site in self.asymmetric_sites {
-      match site.aniso_u {
-        Some(u) =>
-          out.write_string(
-            "  \{cif_quote(site.label)} \{u.u11} \{u.u22} \{u.u33} \{u.u12} \{u.u13} \{u.u23}\n",
-          )
-        None => ()
-      }
+    for item in aniso_rows {
+      let (lbl, u) = item
+      out.write_string(
+        "  \{cif_quote(lbl)} \{u.u11} \{u.u22} \{u.u33} \{u.u12} \{u.u13} \{u.u23}\n",
+      )
     }
   }
   out.to_string()

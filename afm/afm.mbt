@@ -1,8 +1,9 @@
 ///|
 /// Gwyddion-grade Atomic Force Microscopy (AFM) Surface Analysis in pure MoonBit.
 ///
-/// Provides 2D height-field representation, Gwyddion Simple Field (GSF) ASCII grid
-/// parsing/serialization, global plane and polynomial bow leveling, row-by-row
+/// Provides 2D height-field representation, genuine Gwyddion Simple Field (GSF 1.0)
+/// binary I/O (IEEE-754 little-endian float32 with 4-byte NUL header alignment),
+/// ASCII text height-matrix I/O, global plane and polynomial bow leveling, row-by-row
 /// scanline drift alignment, horizontal scar removal, ISO 25178 areal surface
 /// roughness parameters, bilinear line profile extraction and step-height measurement,
 /// 4-connected grain/island segmentation, and height-height correlation function H(r).
@@ -94,7 +95,7 @@ pub fn AfmImage::dy_nm(self : AfmImage) -> Double {
 }
 
 // ============================================================================
-// Gwyddion Simple Field (GSF) Text-Header + ASCII Matrix I/O
+// Gwyddion Simple Field (GSF 1.0) Binary I/O & ASCII Height-Matrix I/O
 // ============================================================================
 
 ///|
@@ -196,26 +197,33 @@ fn split_key_val(line : String, sep : Char) -> (String, String)? {
 }
 
 ///|
-fn unit_scale_to_nm(unit_str : String) -> Double {
+fn unit_scale_to_nm(unit_str : String) -> Double raise AfmError {
   let u = to_lower_ascii(trim_ascii(unit_str))
   if u == "m" || u == "meter" || u == "meters" {
     1.0e9
-  } else if u == "mm" {
+  } else if u == "mm" || u == "millimeter" || u == "millimeters" {
     1.0e6
   } else if u == "um" ||
     u == "µm" ||
     u == "μm" ||
     u == "micron" ||
-    u == "microns" {
+    u == "microns" ||
+    u == "micrometer" ||
+    u == "micrometers" {
     1.0e3
-  } else if u == "nm" || u == "" {
+  } else if u == "nm" || u == "nanometer" || u == "nanometers" {
     1.0
-  } else if u == "a" || u == "angstrom" || u == "å" {
+  } else if u == "a" ||
+    u == "angstrom" ||
+    u == "angstroms" ||
+    u == "å" ||
+    u == "Å" ||
+    u == "Å" {
     0.1
-  } else if u == "pm" {
+  } else if u == "pm" || u == "picometer" || u == "picometers" {
     1.0e-3
   } else {
-    1.0
+    raise InvalidFormat("unrecognized physical length unit '\{unit_str}'")
   }
 }
 
@@ -236,8 +244,196 @@ fn try_parse_int(s : String) -> Int32? {
 }
 
 ///|
-/// Serializes an `AfmImage` into a Gwyddion Simple Field (GSF) text header followed
-/// by a row-major ASCII height matrix in nanometers.
+const GSF_MAGIC : String = "Gwyddion Simple Field 1.0\n"
+
+///|
+/// Serializes an `AfmImage` into the genuine Gwyddion Simple Field (GSF 1.0)
+/// binary format: UTF-8 `Gwyddion Simple Field 1.0\n` header with `Key = Value`
+/// fields, 1..4 NUL (`0x00`) padding bytes aligning the payload to a 4-byte
+/// boundary, and `XRes * YRes` IEEE-754 little-endian `float32` height samples
+/// in row-major order.
+pub fn to_gsf_bytes(img : AfmImage) -> Bytes {
+  let sb = StringBuilder()
+  sb.write_string(GSF_MAGIC)
+  sb.write_string("XRes = \{img.nx}\n")
+  sb.write_string("YRes = \{img.ny}\n")
+  sb.write_string("XReal = \{img.width_nm}\n")
+  sb.write_string("YReal = \{img.height_nm}\n")
+  sb.write_string("XYUnits = nm\n")
+  sb.write_string("ZUnits = nm\n")
+  sb.write_string("Title = AFM Topography\n")
+  let hdr_bytes = @utf8.encode(sb.to_string())
+  let hdr_len = hdr_bytes.length()
+  let pad = 4 - hdr_len % 4
+  let n_px = img.nx * img.ny
+  let total_len = hdr_len + pad + n_px * 4
+  let out : Array[Byte] = Array::make(total_len, b'\x00')
+  for i = 0; i < hdr_len; i = i + 1 {
+    out[i] = hdr_bytes[i]
+  }
+  // Bytes [hdr_len ..< hdr_len + pad] are already b'\x00' (1..4 NUL padding bytes).
+  let mut off = hdr_len + pad
+  for i = 0; i < n_px; i = i + 1 {
+    let bits = Float::from_double(img.z_nm[i]).reinterpret_as_uint()
+    out[off] = (bits & 0xFFU).to_byte()
+    out[off + 1] = ((bits >> 8) & 0xFFU).to_byte()
+    out[off + 2] = ((bits >> 16) & 0xFFU).to_byte()
+    out[off + 3] = ((bits >> 24) & 0xFFU).to_byte()
+    off += 4
+  }
+  Bytes::from_array(out)
+}
+
+///|
+/// Method alias for `to_gsf_bytes(self)`.
+pub fn AfmImage::to_gsf_bytes(self : AfmImage) -> Bytes {
+  to_gsf_bytes(self)
+}
+
+///|
+/// Parses a genuine Gwyddion Simple Field (GSF 1.0) binary file into an `AfmImage`.
+/// Validates the `Gwyddion Simple Field 1.0\n` magic line, 1..4 NUL alignment bytes,
+/// strict physical length units (`m`, `mm`, `um`, `µm`, `μm`, `nm`, `pm`, `A`, `Å`, `angstrom`),
+/// and exact IEEE-754 little-endian `float32` payload size.
+pub fn parse_gsf_bytes(data : Bytes) -> AfmImage raise AfmError {
+  let magic_bytes = @utf8.encode(GSF_MAGIC)
+  let magic_len = magic_bytes.length()
+  if data.length() < magic_len + 1 {
+    raise InvalidFormat("GSF data too short for magic header")
+  }
+  for i = 0; i < magic_len; i = i + 1 {
+    if data[i] != magic_bytes[i] {
+      raise InvalidFormat(
+        "invalid GSF magic header (expected 'Gwyddion Simple Field 1.0\\n')",
+      )
+    }
+  }
+  // Locate the first NUL byte terminating the text header.
+  let mut nul_pos = -1
+  for i = magic_len; i < data.length(); i = i + 1 {
+    if data[i] == b'\x00' {
+      nul_pos = i
+      break
+    }
+  }
+  if nul_pos < 0 {
+    raise InvalidFormat("missing NUL padding terminator in GSF binary header")
+  }
+  // GSF 1.0 spec: 1..4 NUL bytes pad header to a 4-byte boundary.
+  let pad = 4 - nul_pos % 4
+  let data_offset = nul_pos + pad
+  if data_offset > data.length() {
+    raise InvalidFormat("truncated NUL padding in GSF binary header")
+  }
+  for i = nul_pos; i < data_offset; i = i + 1 {
+    if data[i] != b'\x00' {
+      raise InvalidFormat("non-NUL byte inside GSF 4-byte alignment padding")
+    }
+  }
+  let hdr_text = @utf8.decode(data[magic_len:nul_pos]) catch {
+    _ => raise InvalidFormat("GSF header contains invalid UTF-8")
+  }
+  let lines = split_lines(hdr_text)
+  let mut hdr_nx : Int32? = None
+  let mut hdr_ny : Int32? = None
+  let mut hdr_xreal : Double? = None
+  let mut hdr_yreal : Double? = None
+  let mut xy_unit = "nm"
+  let mut z_unit = "nm"
+  for raw_line in lines {
+    let line = trim_ascii(raw_line)
+    if line.length() == 0 {
+      continue
+    }
+    match split_key_val(line, '=') {
+      Some((k_raw, v_raw)) => {
+        let k = to_lower_ascii(k_raw)
+        if k == "xres" {
+          match try_parse_int(v_raw) {
+            Some(n) => hdr_nx = Some(n)
+            None => raise InvalidFormat("invalid GSF XRes value '\{v_raw}'")
+          }
+        } else if k == "yres" {
+          match try_parse_int(v_raw) {
+            Some(n) => hdr_ny = Some(n)
+            None => raise InvalidFormat("invalid GSF YRes value '\{v_raw}'")
+          }
+        } else if k == "xreal" {
+          match try_parse_double(v_raw) {
+            Some(v) => hdr_xreal = Some(v)
+            None => raise InvalidFormat("invalid GSF XReal value '\{v_raw}'")
+          }
+        } else if k == "yreal" {
+          match try_parse_double(v_raw) {
+            Some(v) => hdr_yreal = Some(v)
+            None => raise InvalidFormat("invalid GSF YReal value '\{v_raw}'")
+          }
+        } else if k == "xyunits" {
+          xy_unit = v_raw
+        } else if k == "zunits" {
+          z_unit = v_raw
+        }
+      }
+      None =>
+        raise InvalidFormat("malformed GSF header line without '=': '\{line}'")
+    }
+  }
+  let nx = match hdr_nx {
+    Some(n) => n
+    None => raise InvalidFormat("missing required GSF header field 'XRes'")
+  }
+  let ny = match hdr_ny {
+    Some(n) => n
+    None => raise InvalidFormat("missing required GSF header field 'YRes'")
+  }
+  if nx <= 0 || ny <= 0 {
+    raise InvalidImage("GSF dimensions must be positive, got \{nx}x\{ny}")
+  }
+  let expected_bytes = nx.to_int64() * ny.to_int64() * 4L
+  let actual_bytes = (data.length() - data_offset).to_int64()
+  if actual_bytes != expected_bytes {
+    raise InvalidFormat(
+      "GSF float32 payload size mismatch: expected \{expected_bytes} bytes, got \{actual_bytes}",
+    )
+  }
+  let xy_scale = unit_scale_to_nm(xy_unit)
+  let z_scale = unit_scale_to_nm(z_unit)
+  let width_nm = match hdr_xreal {
+    Some(w) => w * xy_scale
+    None => 1.0 * xy_scale
+  }
+  let height_nm = match hdr_yreal {
+    Some(h) => h * xy_scale
+    None => 1.0 * xy_scale
+  }
+  let n_px = nx * ny
+  let z_nm : Array[Double] = Array::make(n_px, 0.0)
+  let mut off = data_offset
+  for i = 0; i < n_px; i = i + 1 {
+    let b0 = data[off].to_uint()
+    let b1 = data[off + 1].to_uint()
+    let b2 = data[off + 2].to_uint()
+    let b3 = data[off + 3].to_uint()
+    let bits = b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+    let v = Float::reinterpret_from_uint(bits).to_double() * z_scale
+    if !is_finite(v) {
+      raise InvalidImage("GSF binary payload contains non-finite float32 value")
+    }
+    z_nm[i] = v
+    off += 4
+  }
+  AfmImage::new(nx, ny, width_nm, height_nm, z_nm)
+}
+
+///|
+/// Method alias for `parse_gsf_bytes(data)`.
+pub fn AfmImage::from_gsf_bytes(data : Bytes) -> AfmImage raise AfmError {
+  parse_gsf_bytes(data)
+}
+
+///|
+/// Serializes an `AfmImage` into a text-header + row-major ASCII height matrix in nanometers.
+/// Note: for the standard binary Gwyddion Simple Field (GSF 1.0) format, use `to_gsf_bytes`.
 pub fn to_ascii_grid(img : AfmImage) -> String {
   let sb = StringBuilder()
   sb.write_string("Gwyddion Simple Field 1.0\n")
@@ -266,10 +462,11 @@ pub fn AfmImage::to_ascii_grid(self : AfmImage) -> String {
 }
 
 ///|
-/// Parses a Gwyddion Simple Field (GSF) text-header + ASCII height matrix into an `AfmImage`.
-/// Supports GSF `Key = Value` headers (`XRes`, `YRes`, `XReal`, `YReal`, `XYUnits`, `ZUnits`),
-/// `# Key: Value` comment headers, and automatic unit conversion (`m`, `mm`, `um`, `nm`, `A`, `pm`)
-/// into nanometers.
+/// Parses a text-header + ASCII height matrix into an `AfmImage`.
+/// Supports `Key = Value` headers (`XRes`, `YRes`, `XReal`, `YReal`, `XYUnits`, `ZUnits`),
+/// `# Key: Value` comment headers, and strict physical length unit conversion
+/// (`m`, `mm`, `um`, `µm`, `μm`, `nm`, `pm`, `A`, `Å`, `angstrom`) into nanometers.
+/// Note: for genuine binary Gwyddion Simple Field (GSF 1.0) files, use `parse_gsf_bytes`.
 pub fn from_ascii_grid(text : String) -> AfmImage raise AfmError {
   let lines = split_lines(text)
   let mut hdr_nx : Int32? = None

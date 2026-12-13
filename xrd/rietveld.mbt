@@ -144,6 +144,43 @@ priv enum LatticeParamMode {
 }
 
 ///|
+/// Determines the monoclinic unique axis (`a`, `b`, or `c`) directly from the space group's
+/// symmetry operations (2-fold rotation axis or mirror-plane normal), falling back to lattice
+/// angles only if no axis-aligned monoclinic operation is found.
+fn detect_monoclinic_mode(
+  lat : @crystal.Lattice,
+  sg : @crystal.SpaceGroup,
+) -> LatticeParamMode {
+  for op in sg.operations {
+    let det = op.det()
+    let tr = op.trace()
+    let r = op.rot
+    // For a 2-fold rotation (det = +1, tr = -1), R * e_i = +e_i along the unique axis.
+    // For a mirror/glide (det = -1, tr = +1), R * e_i = -e_i along the unique axis normal.
+    if (det == 1 && tr == -1) || (det == -1 && tr == 1) {
+      let sgn = det
+      if r[0] == sgn && r[3] == 0 && r[6] == 0 && r[1] == 0 && r[2] == 0 {
+        return MonoclinicAlpha
+      }
+      if r[4] == sgn && r[1] == 0 && r[7] == 0 && r[3] == 0 && r[5] == 0 {
+        return MonoclinicBeta
+      }
+      if r[8] == sgn && r[2] == 0 && r[5] == 0 && r[6] == 0 && r[7] == 0 {
+        return MonoclinicGamma
+      }
+    }
+  }
+  if (lat.alpha - 90.0).abs() < 1.0e-2 && (lat.gamma - 90.0).abs() < 1.0e-2 {
+    MonoclinicBeta
+  } else if (lat.alpha - 90.0).abs() < 1.0e-2 &&
+    (lat.beta - 90.0).abs() < 1.0e-2 {
+    MonoclinicGamma
+  } else {
+    MonoclinicAlpha
+  }
+}
+
+///|
 fn detect_lattice_mode(
   lat : @crystal.Lattice,
   sg : @crystal.SpaceGroup,
@@ -159,15 +196,7 @@ fn detect_lattice_mode(
         RhombohedralAAlpha
       }
     @crystal.Orthorhombic => OrthorhombicABC
-    @crystal.Monoclinic =>
-      if (lat.alpha - 90.0).abs() < 1.0e-2 && (lat.gamma - 90.0).abs() < 1.0e-2 {
-        MonoclinicBeta
-      } else if (lat.alpha - 90.0).abs() < 1.0e-2 &&
-        (lat.beta - 90.0).abs() < 1.0e-2 {
-        MonoclinicGamma
-      } else {
-        MonoclinicAlpha
-      }
+    @crystal.Monoclinic => detect_monoclinic_mode(lat, sg)
     @crystal.Triclinic => TriclinicAll
   }
 }
@@ -222,6 +251,325 @@ fn reconstruct_lattice(
         p[offset + 4],
         p[offset + 5],
       )
+  }
+}
+
+///|
+fn triclinic_metric_det(
+  alpha_deg : Double,
+  beta_deg : Double,
+  gamma_deg : Double,
+) -> Double {
+  let ca = @math.cos(alpha_deg * DEG_TO_RAD)
+  let cb = @math.cos(beta_deg * DEG_TO_RAD)
+  let cg = @math.cos(gamma_deg * DEG_TO_RAD)
+  1.0 - ca * ca - cb * cb - cg * cg + 2.0 * ca * cb * cg
+}
+
+///|
+/// Projects lattice parameters in `p` smoothly onto the physically valid metric cone
+/// and returns the L2 projection violation distance for smooth barrier penalization.
+fn project_lattice_params(
+  mode : LatticeParamMode,
+  p : Array[Double],
+  offset : Int32,
+) -> Double {
+  let mut pen_sq = 0.0
+  let clamp_len = fn(idx : Int32) {
+    let v = p[idx]
+    if v < 0.05 {
+      let d = 0.05 - v
+      pen_sq += d * d
+      p[idx] = 0.05
+    }
+  }
+  let clamp_ang = fn(idx : Int32, lo : Double, hi : Double) {
+    let v = p[idx]
+    if v < lo {
+      let d = lo - v
+      pen_sq += d * d
+      p[idx] = lo
+    } else if v > hi {
+      let d = v - hi
+      pen_sq += d * d
+      p[idx] = hi
+    }
+  }
+  match mode {
+    CubicA => clamp_len(offset)
+    TetragonalAC | HexagonalAC => {
+      clamp_len(offset)
+      clamp_len(offset + 1)
+    }
+    RhombohedralAAlpha => {
+      clamp_len(offset)
+      // Rhombohedral volume > 0 requires alpha < 120 deg
+      clamp_ang(offset + 1, 10.0, 119.0)
+    }
+    OrthorhombicABC => {
+      clamp_len(offset)
+      clamp_len(offset + 1)
+      clamp_len(offset + 2)
+    }
+    MonoclinicBeta | MonoclinicGamma | MonoclinicAlpha => {
+      clamp_len(offset)
+      clamp_len(offset + 1)
+      clamp_len(offset + 2)
+      clamp_ang(offset + 3, 10.0, 170.0)
+    }
+    TriclinicAll => {
+      clamp_len(offset)
+      clamp_len(offset + 1)
+      clamp_len(offset + 2)
+      clamp_ang(offset + 3, 10.0, 170.0)
+      clamp_ang(offset + 4, 10.0, 170.0)
+      clamp_ang(offset + 5, 10.0, 170.0)
+      let a0 = p[offset + 3]
+      let b0 = p[offset + 4]
+      let g0 = p[offset + 5]
+      if triclinic_metric_det(a0, b0, g0) <= 1.0e-4 {
+        // Binary search blend toward orthogonal (90, 90, 90) along ray
+        let mut lo = 0.0
+        let mut hi = 1.0
+        for _it = 0; _it < 24; _it = _it + 1 {
+          let mid = 0.5 * (lo + hi)
+          let am = a0 + mid * (90.0 - a0)
+          let bm = b0 + mid * (90.0 - b0)
+          let gm = g0 + mid * (90.0 - g0)
+          if triclinic_metric_det(am, bm, gm) > 1.0e-4 {
+            hi = mid
+          } else {
+            lo = mid
+          }
+        }
+        let da = hi * (90.0 - a0)
+        let db = hi * (90.0 - b0)
+        let dg = hi * (90.0 - g0)
+        pen_sq += da * da + db * db + dg * dg
+        p[offset + 3] = a0 + da
+        p[offset + 4] = b0 + db
+        p[offset + 5] = g0 + dg
+      }
+    }
+  }
+  pen_sq.sqrt()
+}
+
+///|
+/// Inverts a small dense square matrix via Gauss-Jordan elimination with partial pivoting.
+fn invert_small_matrix(a : Array[Array[Double]]) -> Array[Array[Double]]? {
+  let n = a.length()
+  if n == 0 {
+    return Some([])
+  }
+  let aug = Array::makei(n, fn(i) {
+    Array::makei(2 * n, fn(j) {
+      if j < n {
+        a[i][j]
+      } else if j - n == i {
+        1.0
+      } else {
+        0.0
+      }
+    })
+  })
+  for col = 0; col < n; col = col + 1 {
+    let mut pivot_row = col
+    let mut pivot_val = aug[col][col].abs()
+    for r = col + 1; r < n; r = r + 1 {
+      let v = aug[r][col].abs()
+      if v > pivot_val {
+        pivot_val = v
+        pivot_row = r
+      }
+    }
+    if pivot_val < 1.0e-18 || pivot_val.is_nan() || pivot_val.is_inf() {
+      return None
+    }
+    if pivot_row != col {
+      let tmp = aug[col]
+      aug[col] = aug[pivot_row]
+      aug[pivot_row] = tmp
+    }
+    let diag = aug[col][col]
+    for j = col; j < 2 * n; j = j + 1 {
+      aug[col][j] /= diag
+    }
+    for r = 0; r < n; r = r + 1 {
+      if r == col {
+        continue
+      }
+      let factor = aug[r][col]
+      if factor != 0.0 {
+        for j = col; j < 2 * n; j = j + 1 {
+          aug[r][j] -= factor * aug[col][j]
+        }
+      }
+    }
+  }
+  Some(Array::makei(n, fn(i) { Array::makei(n, fn(j) { aug[i][n + j] }) }))
+}
+
+///|
+/// Computes parameter ESDs on the reduced interior-free (non-fixed, non-clamped) Jacobian
+/// submatrix using column-equilibrated QR (with Tikhonov-damped normal-equation fallback).
+/// Fixed and bound-clamped parameters receive ESD = 0.0.
+fn compute_reduced_esds(
+  params : Array[@curvefit.Parameter],
+  values : Array[Double],
+  residual_fn : (Array[Double]) -> Array[Double],
+  weights : Array[Double],
+  diff_step : Double,
+) -> Array[Double]? {
+  let n_params = params.length()
+  let interior : Array[Int32] = []
+  for i = 0; i < n_params; i = i + 1 {
+    let par = params[i]
+    if par.fixed {
+      continue
+    }
+    let v = values[i]
+    let tol = 1.0e-9 * par.scale.abs().max(1.0)
+    let at_lo = match par.lower {
+      Some(lo) => v <= lo + tol
+      None => false
+    }
+    let at_hi = match par.upper {
+      Some(hi) => v >= hi - tol
+      None => false
+    }
+    if !at_lo && !at_hi {
+      interior.push(i)
+    }
+  }
+  let k = interior.length()
+  let esds = Array::make(n_params, 0.0)
+  if k == 0 {
+    return Some(esds)
+  }
+  let r0 = residual_fn(values)
+  let n = r0.length()
+  if n <= k {
+    return None
+  }
+  let sqrt_w = Array::makei(n, fn(i) {
+    let w = weights[i]
+    if w > 0.0 {
+      w.sqrt()
+    } else {
+      0.0
+    }
+  })
+  let mut sum_w_r2 = 0.0
+  for i = 0; i < n; i = i + 1 {
+    let wr = sqrt_w[i] * r0[i]
+    sum_w_r2 += wr * wr
+  }
+  let chi2_red = sum_w_r2 / (n - k).to_double()
+  let j_cols : Array[Array[Double]] = []
+  let col_norms : Array[Double] = []
+  for c = 0; c < k; c = c + 1 {
+    let idx = interior[c]
+    let par = params[idx]
+    let v = values[idx]
+    let mut h = diff_step * v.abs().max(par.scale.abs()).max(1.0e-6)
+    match par.lower {
+      Some(lo) => if v - h < lo { h = 0.5 * (v - lo) }
+      None => ()
+    }
+    match par.upper {
+      Some(hi) => if v + h > hi { h = 0.5 * (hi - v) }
+      None => ()
+    }
+    let col = Array::make(n, 0.0)
+    if h > 1.0e-15 {
+      let p_plus = values.copy()
+      let p_minus = values.copy()
+      p_plus[idx] = v + h
+      p_minus[idx] = v - h
+      let r_plus = residual_fn(p_plus)
+      let r_minus = residual_fn(p_minus)
+      let inv_2h = 0.5 / h
+      let mut norm2 = 0.0
+      for i = 0; i < n; i = i + 1 {
+        let val = sqrt_w[i] * (r_plus[i] - r_minus[i]) * inv_2h
+        col[i] = val
+        norm2 += val * val
+      }
+      col_norms.push(norm2.sqrt())
+    } else {
+      col_norms.push(0.0)
+    }
+    j_cols.push(col)
+  }
+  let active_cols : Array[Int32] = []
+  for c = 0; c < k; c = c + 1 {
+    if col_norms[c] > 1.0e-15 {
+      active_cols.push(c)
+    }
+  }
+  let m = active_cols.length()
+  if m == 0 {
+    return Some(esds)
+  }
+  let j_mat = Array::makei(n, fn(i) {
+    Array::makei(m, fn(j) {
+      let c = active_cols[j]
+      j_cols[c][i] / col_norms[c]
+    })
+  })
+  let rhs_zero = Array::make(n, 0.0)
+  match @curvefit.qr_factor(j_mat, rhs_zero, tolerance=1.0e-10) {
+    Ok(q) =>
+      if q.rank == m {
+        match q.inverse_gram() {
+          Some(inv) => {
+            for j = 0; j < m; j = j + 1 {
+              let c = active_cols[j]
+              let idx = interior[c]
+              let d = col_norms[c]
+              let var_j = (inv[j][j] * chi2_red).max(0.0) / (d * d)
+              let se = var_j.sqrt()
+              if !se.is_nan() && !se.is_inf() {
+                esds[idx] = se
+              }
+            }
+            return Some(esds)
+          }
+          None => ()
+        }
+      }
+    Err(_) => ()
+  }
+  // Tikhonov-damped normal equations fallback for rank-deficient submatrices
+  let h_mat = Array::makei(m, fn(r) {
+    Array::makei(m, fn(c) {
+      let mut s = 0.0
+      for i = 0; i < n; i = i + 1 {
+        s += j_mat[i][r] * j_mat[i][c]
+      }
+      if r == c {
+        s + 1.0e-10
+      } else {
+        s
+      }
+    })
+  })
+  match invert_small_matrix(h_mat) {
+    Some(inv) => {
+      for j = 0; j < m; j = j + 1 {
+        let c = active_cols[j]
+        let idx = interior[c]
+        let d = col_norms[c]
+        let var_j = (inv[j][j] * chi2_red).max(0.0) / (d * d)
+        let se = var_j.sqrt()
+        if !se.is_nan() && !se.is_inf() {
+          esds[idx] = se
+        }
+      }
+      Some(esds)
+    }
+    None => None
   }
 }
 
@@ -308,7 +656,12 @@ pub fn refine_rietveld(
   }
   let rad_components = config.radiation.components()
   // Precompute reflection indices once with generous margin for lattice variation (+/- 15%)
-  let tt_max = two_theta[n - 1]
+  let mut tt_max = two_theta[0]
+  for x in two_theta {
+    if x > tt_max {
+      tt_max = x
+    }
+  }
   let gen_max = if tt_max + 8.0 < 179.0 { tt_max + 8.0 } else { 179.0 }
   let mut min_lambda = rad_components[0].0
   for comp in rad_components {
@@ -482,9 +835,9 @@ pub fn refine_rietveld(
       scale=0.2,
     ),
   )
-  let (eta1_lo, eta1_hi) = match initial_profile.model {
-    PseudoVoigt => (-0.05, 0.05)
-    ThompsonCoxHastings => (0.0, 5.0)
+  let (eta1_lo, eta1_hi, eta1_scale) = match initial_profile.model {
+    PseudoVoigt => (-0.02, 0.02, 0.001)
+    ThompsonCoxHastings => (0.0, 5.0, 0.05)
   }
   params.push(
     @curvefit.parameter(
@@ -492,9 +845,8 @@ pub fn refine_rietveld(
       initial_profile.eta1,
       lower=eta1_lo,
       upper=eta1_hi,
-      fixed=!(flags.refine_profile_eta &&
-        initial_profile.model == ThompsonCoxHastings),
-      scale=0.05,
+      fixed=!flags.refine_profile_eta,
+      scale=eta1_scale,
     ),
   )
   params.push(
@@ -596,19 +948,27 @@ pub fn refine_rietveld(
     }
   }
   let idx_occ = params.length()
+  let site_total_occs : Array[Double] = []
   for s_idx = 0; s_idx < n_sites; s_idx = s_idx + 1 {
     let site = initial_structure.asymmetric_sites[s_idx]
+    let tot = site.total_occupancy()
+    site_total_occs.push(tot)
     let occ0 = if site.occupancies.is_empty() {
       1.0
     } else {
       site.occupancies[0].occupancy
+    }
+    let occ_upper = if site.occupancies.length() >= 2 {
+      tot
+    } else {
+      occ0.max(2.0)
     }
     params.push(
       @curvefit.parameter(
         "site_\{site.label}_occ",
         occ0,
         lower=0.0,
-        upper=2.0,
+        upper=occ_upper,
         fixed=!flags.refine_occupancies,
         scale=0.5,
       ),
@@ -672,14 +1032,41 @@ pub fn refine_rietveld(
         (p[idx_biso + s_idx], base.aniso_u)
       }
       let new_occs : Array[@crystal.SiteOccupancy] = []
-      for o_idx = 0; o_idx < base.occupancies.length(); o_idx = o_idx + 1 {
-        let o = base.occupancies[o_idx]
-        let occ_val = if o_idx == 0 { p[idx_occ + s_idx] } else { o.occupancy }
+      let n_occ = base.occupancies.length()
+      if n_occ == 1 {
+        let o = base.occupancies[0]
+        let occ_val = p[idx_occ + s_idx].max(0.0)
         let occ_item = @crystal.SiteOccupancy::new(o.species, occupancy=occ_val) catch {
           _ =>
             raise RefinementFailed("invalid site occupancy during refinement")
         }
         new_occs.push(occ_item)
+      } else if n_occ >= 2 {
+        // Mixed-species site: refine species-0 occupancy within [0, total_occ] while
+        // preserving total site occupancy and the relative proportions of species 1..m-1.
+        let tot = site_total_occs[s_idx]
+        let occ0 = p[idx_occ + s_idx].max(0.0).min(tot)
+        let rem_new = (tot - occ0).max(0.0)
+        let rem_init = tot - base.occupancies[0].occupancy
+        let inv_rest = 1.0 / (n_occ - 1).to_double()
+        for o_idx = 0; o_idx < n_occ; o_idx = o_idx + 1 {
+          let o = base.occupancies[o_idx]
+          let occ_val = if o_idx == 0 {
+            occ0
+          } else if rem_init > 1.0e-12 {
+            rem_new * (o.occupancy / rem_init)
+          } else {
+            rem_new * inv_rest
+          }
+          let occ_item = @crystal.SiteOccupancy::new(
+            o.species,
+            occupancy=occ_val.max(0.0),
+          ) catch {
+            _ =>
+              raise RefinementFailed("invalid site occupancy during refinement")
+          }
+          new_occs.push(occ_item)
+        }
       }
       let new_site = @crystal.Site::mixed(
         base.label,
@@ -701,15 +1088,51 @@ pub fn refine_rietveld(
     (st, prof, bg, sc, zs)
   }
 
+  let mut y_obs_scale = 1.0
+  for v in y_obs {
+    if v.abs() > y_obs_scale {
+      y_obs_scale = v.abs()
+    }
+  }
   let residual_fn = fn(p : Array[Double]) -> Array[Double] {
+    let p_proj = p.copy()
+    let mut pen_dist = project_lattice_params(lat_mode, p_proj, idx_lat)
+    for s_idx = 0; s_idx < n_sites; s_idx = s_idx + 1 {
+      let oi = idx_occ + s_idx
+      let v = p_proj[oi]
+      if v < 0.0 {
+        pen_dist += -v
+        p_proj[oi] = 0.0
+      } else if initial_structure.asymmetric_sites[s_idx].occupancies.length() >=
+        2 {
+        let tot = site_total_occs[s_idx]
+        if v > tot {
+          pen_dist += v - tot
+          p_proj[oi] = tot
+        }
+      }
+    }
     try {
-      let (st, prof, bg, sc, zs) = unpack(p)
+      let (st, prof, bg, sc, zs) = unpack(p_proj)
       let pat = synthesize_from_indices(
         st, indices, two_theta, rad_components, config, prof, bg, sc, zs,
       )
-      Array::makei(n, fn(i) { pat.intensity[i] - y_obs[i] })
+      if pen_dist > 0.0 {
+        // Smooth linear barrier proportional to projection distance avoids 1e12 Jacobian poisoning
+        let barrier = y_obs_scale * 10.0 * pen_dist
+        Array::makei(n, fn(i) {
+          let r = pat.intensity[i] - y_obs[i]
+          if r >= 0.0 {
+            r + barrier
+          } else {
+            r - barrier
+          }
+        })
+      } else {
+        Array::makei(n, fn(i) { pat.intensity[i] - y_obs[i] })
+      }
     } catch {
-      _ => Array::make(n, 1.0e12)
+      _ => Array::makei(n, fn(i) { y_obs[i].abs().max(1.0) * 10.0 })
     }
   }
 
@@ -758,6 +1181,21 @@ pub fn refine_rietveld(
     weights,
     free_count,
   )
+  let parameter_esds = match fit.standard_errors {
+    Some(se) => Some(se)
+    None =>
+      if free_count > 0 {
+        compute_reduced_esds(
+          params,
+          fit.values,
+          residual_fn,
+          weights,
+          options.difference_step,
+        )
+      } else {
+        None
+      }
+  }
   {
     structure: final_st,
     profile: final_prof,
@@ -769,7 +1207,7 @@ pub fn refine_rietveld(
     metrics,
     parameter_names: fit.names,
     parameter_values: fit.values,
-    parameter_esds: fit.standard_errors,
+    parameter_esds,
     iterations: fit.iterations,
     converged: fit.termination.converged(),
   }

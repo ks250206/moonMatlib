@@ -47,8 +47,9 @@ $$
 k = \sqrt{\frac{2 m_e}{\hbar^2}(E - E_0)}, \qquad \chi(k) = \frac{\mu(E) - \mu_0(E)}{\Delta\mu_0(E_0)}
 $$
 
-- **AUTOBK 風スプライン背景抽出（`extract_exafs`）**: カットオフ距離 `rbkg` $[\text{\AA}]$ 以下の低周波成分のみを除去する 3 次スプライン $\mu_0(E)$ を最適化し、`ExafsData`（`k`, `chi`, `weighted_chi(k_weight)`）を抽出します。
-- **窓付きフーリエ変換（`forward_ft_exafs`）**: `FtWindow`（`Hanning`, `Sine`, `KaiserBessel`, `Tukey`）と $k^n$ 重み付け（通常 $n = 2$ または $3$）を適用して $k \to R$ 変換を実行し、実部 `chir_re`・虚部 `chir_im`・動径構造関数振幅 $|\chi(R)|$（`chir_mag`）を含む `ExafsFtResult` を返します。
+- **AUTOBK スプライン背景抽出（`extract_exafs`）**: クランプ付き 3 次 B スプライン $\mu_0(k)$ を用い、$R \le R_{\text{bkg}}$ の低周波フーリエ成分 $\sum_{R \le R_{\text{bkg}}} \lvert\tilde{\chi}(R)\rvert^2$ を最小化して `ExafsData`（`k`, `chi`, `weighted_chi(k_weight)`）を抽出します。
+- **窓付きフーリエ変換（`forward_ft_exafs`）**: Athena / Larch 準拠の $\Delta k/\sqrt{\pi}$ 規格化と `FtWindow`（`Hanning`, `Sine`, 厳密 $I_0$ `KaiserBessel`, `Tukey`）により $k \to R$ 変換を実行し、実部 `chir_re`・虚部 `chir_im`・振幅 $\lvert\tilde{\chi}(R)\rvert$（`chir_mag`）を含む `ExafsFtResult` を返します。
+- **FEFF `feffNNNN.dat` パーサ（`parse_feff_dat`）＆ McKale 表**: FEFF 出力の `feffNNNN.dat`（7 列＋`deg`/`reff` ヘッダ）を直接読み込んで `ExafsShell::from_feff_table` へ渡せます。簡易用途には McKale (1988) / Teo–Lee 表（23 元素＋吸収原子位相シフト）を内蔵していますが、論文品質の精密化では `feffNNNN.dat` の使用を推奨します。
 
 ## 4. Artemis 風 $k$ 空間・$R$ 空間マルチシェル EXAFS フィッティング
 
