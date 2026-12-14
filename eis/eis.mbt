@@ -9,6 +9,9 @@
 const TWO_PI : Double = 6.283185307179586
 
 ///|
+const SQRT_2 : Double = 1.4142135623730951
+
+///|
 const HALF_PI : Double = 1.5707963267948966
 
 ///|
@@ -450,6 +453,7 @@ pub(all) struct RandlesParams {
   r_ct : Double
   q_dl : Double
   alpha_dl : Double
+  /// Warburg coefficient `sigma` (Ohm s^-1/2): `Z_W = sigma * (1 - i) / sqrt(w)`.
   sigma_w : Double
 }
 
@@ -457,7 +461,8 @@ pub(all) struct RandlesParams {
 /// Builds the composable `CircuitElement` AST for `RandlesParams`.
 pub fn RandlesParams::to_circuit(self : RandlesParams) -> CircuitElement {
   let faradaic = if self.sigma_w > 0.0 {
-    Series([Resistor(self.r_ct), WarburgSemiInf(self.sigma_w)])
+    // A_W = sqrt(2) * sigma, since A_W / sqrt(i w) = sigma * (1 - i) / sqrt(w).
+    Series([Resistor(self.r_ct), WarburgSemiInf(self.sigma_w * SQRT_2)])
   } else {
     Resistor(self.r_ct)
   }
@@ -479,6 +484,7 @@ pub(all) struct DualRcParams {
   r2 : Double
   q2 : Double
   a2 : Double
+  /// Warburg coefficient `sigma` (Ohm s^-1/2): `Z_W = sigma * (1 - i) / sqrt(w)`.
   sigma_w : Double
 }
 
@@ -491,7 +497,7 @@ pub fn DualRcParams::to_circuit(self : DualRcParams) -> CircuitElement {
     Parallel([Resistor(self.r2), Cpe(self.q2, self.a2)]),
   ]
   if self.sigma_w > 0.0 {
-    elems.push(WarburgSemiInf(self.sigma_w))
+    elems.push(WarburgSemiInf(self.sigma_w * SQRT_2))
   }
   Series(elems)
 }
@@ -519,8 +525,8 @@ fn eval_randles_fast(
   sigma_w : Double,
   w : Double,
 ) -> Complex {
-  // Z_faradaic = R_ct + sigma_w * (1 - i) / sqrt(2 * w)
-  let s_w = if sigma_w > 0.0 { sigma_w / (2.0 * w).sqrt() } else { 0.0 }
+  // Z_faradaic = R_ct + sigma_w * (1 - i) / sqrt(w)
+  let s_w = if sigma_w > 0.0 { sigma_w / w.sqrt() } else { 0.0 }
   let z_f = Complex::new(r_ct + s_w, -s_w)
   // Y_cpe = Q * w^alpha * (cos(alpha*pi/2) + i*sin(alpha*pi/2))
   let y_mag = q_dl * @math.pow(w, alpha_dl)
@@ -562,7 +568,7 @@ fn eval_dual_rc_fast(
   } else {
     Complex::new(1.0 / r2 + y2_mag * @math.cos(ang2), y2_mag * @math.sin(ang2)).inv()
   }
-  let s_w = if sigma_w > 0.0 { sigma_w / (2.0 * w).sqrt() } else { 0.0 }
+  let s_w = if sigma_w > 0.0 { sigma_w / w.sqrt() } else { 0.0 }
   Complex::new(r_s + z1.re + z2.re + s_w, z1.im + z2.im - s_w)
 }
 
@@ -659,7 +665,7 @@ pub fn fit_randles(
     @curvefit.parameter(
       "alpha_dl",
       initial.alpha_dl,
-      lower=0.05,
+      lower=if initial.alpha_dl < 0.05 { initial.alpha_dl } else { 0.05 },
       upper=1.0,
       scale=0.1,
     ),
@@ -771,7 +777,13 @@ pub fn fit_dual_rc(
       upper=5.0,
       scale=1.0,
     ),
-    @curvefit.parameter("a1", initial.a1, lower=0.05, upper=1.0, scale=0.1),
+    @curvefit.parameter(
+      "a1",
+      initial.a1,
+      lower=if initial.a1 < 0.05 { initial.a1 } else { 0.05 },
+      upper=1.0,
+      scale=0.1,
+    ),
     @curvefit.parameter(
       "r2",
       initial.r2,
@@ -785,7 +797,13 @@ pub fn fit_dual_rc(
       upper=5.0,
       scale=1.0,
     ),
-    @curvefit.parameter("a2", initial.a2, lower=0.05, upper=1.0, scale=0.1),
+    @curvefit.parameter(
+      "a2",
+      initial.a2,
+      lower=if initial.a2 < 0.05 { initial.a2 } else { 0.05 },
+      upper=1.0,
+      scale=0.1,
+    ),
     @curvefit.parameter(
       "sigma_w",
       initial.sigma_w,

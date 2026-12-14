@@ -64,8 +64,10 @@ priv struct BraggLane {
 ///|
 fn format_hkl_label(r : @xrd.Reflection) -> String {
   let fmt_idx = fn(v : Int32) -> String {
+    // Negative indices as "-n" (same as the TEM labels): a combining overline (U+0304)
+    // is dropped by the PDF/EPS/raster text renderers, silently losing the sign.
     if v < 0 {
-      "\{-v}\u0304"
+      "-\{-v}"
     } else {
       v.to_string()
     }

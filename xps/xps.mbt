@@ -185,6 +185,6 @@ pub fn binding_energy_grid(
   if step <= 0.0 || be_max <= be_min {
     raise InvalidSpectrum("invalid binding energy grid")
   }
-  let n = ((be_max - be_min) / step).floor().to_int() + 1
+  let n = ((be_max - be_min) / step + 1.0e-9).floor().to_int() + 1
   Array::makei(n, fn(i) { be_min + i.to_double() * step })
 }

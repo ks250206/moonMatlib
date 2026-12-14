@@ -502,9 +502,16 @@ pub fn quantify_atomic_percent(
         if r <= 0.0 {
           raise InvalidSpectrum("custom RSF must be positive")
         } else {
+          // The IMFP correction needs the real binding energy even with a custom RSF:
+          // fall back to the tabulated orbital BE (raises UnknownOrbital if absent).
           let be = match inp.binding_energy_ev {
             Some(e) => e
-            None => 0.0
+            None =>
+              if imfp_exponent.abs() > 1.0e-12 {
+                lookup_orbital(inp.orbital).binding_energy_ev
+              } else {
+                0.0
+              }
           }
           (r, be)
         }

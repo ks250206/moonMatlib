@@ -196,13 +196,10 @@ pub fn AnisoU::transform(
 }
 
 ///|
-/// Computes the 3 principal mean-square displacements (eigenvalues in A^2, ascending)
-/// of the Cartesian displacement tensor `U_cart = (1 / (2 pi^2)) M^T beta M`.
-pub fn AnisoU::principal_u(
-  self : AnisoU,
-  lattice : Lattice,
-) -> (Double, Double, Double) raise CrystalError {
-  let bm = beta_sym_to_mat3(self.to_beta(lattice))
+/// Cartesian displacement tensor `U_cart = (1 / (2 pi^2)) M^T beta M` (A^2, row-major),
+/// expressed in the `Lattice::frac_to_cart` frame.
+fn cartesian_u_tensor(u : AnisoU, lattice : Lattice) -> Array[Double] {
+  let bm = beta_sym_to_mat3(u.to_beta(lattice))
   let m = lattice.matrix // row-vector convention: r_cart = M^T * f
   let tmp = FixedArray::make(9, 0.0)
   for i = 0; i < 3; i = i + 1 {
@@ -224,29 +221,38 @@ pub fn AnisoU::principal_u(
       u_cart[i * 3 + j] = s / TWO_PI_SQ
     }
   }
-  let mat = @linalg.Matrix::new(3, 3, u_cart)
-  let (evals, _) = @linalg.eig_sym(mat) catch {
+  u_cart
+}
+
+///|
+/// Computes the 3 principal mean-square displacements (eigenvalues in A^2, ascending)
+/// of the Cartesian displacement tensor `U_cart = (1 / (2 pi^2)) M^T beta M`.
+pub fn AnisoU::principal_u(
+  self : AnisoU,
+  lattice : Lattice,
+) -> (Double, Double, Double) raise CrystalError {
+  let axes = self.principal_axes(lattice)
+  (axes[0].0, axes[1].0, axes[2].0)
+}
+
+///|
+/// Principal axes of the Cartesian displacement tensor: three `(U_i, e_i)` pairs sorted by
+/// ascending mean-square displacement `U_i` (A^2), where `e_i` is the corresponding unit
+/// eigenvector in the `Lattice::frac_to_cart` Cartesian frame (for ORTEP ellipsoids).
+pub fn AnisoU::principal_axes(
+  self : AnisoU,
+  lattice : Lattice,
+) -> Array[(Double, Vec3)] raise CrystalError {
+  let mat = @linalg.Matrix::new(3, 3, cartesian_u_tensor(self, lattice))
+  let (evals, evecs) = @linalg.eig_sym(mat) catch {
     _ => raise InvalidStructure("failed to diagonalize Cartesian ADP tensor")
   }
-  let mut e0 = evals.get(0)
-  let mut e1 = evals.get(1)
-  let mut e2 = evals.get(2)
-  if e0 > e1 {
-    let t = e0
-    e0 = e1
-    e1 = t
-  }
-  if e1 > e2 {
-    let t = e1
-    e1 = e2
-    e2 = t
-  }
-  if e0 > e1 {
-    let t = e0
-    e0 = e1
-    e1 = t
-  }
-  (e0, e1, e2)
+  // Jacobi eigenvectors are the columns of `evecs`.
+  let axes : Array[(Double, Vec3)] = Array::makei(3, fn(i) {
+    (evals.get(i), Vec3::new(evecs.get(0, i), evecs.get(1, i), evecs.get(2, i)))
+  })
+  axes.sort_by(fn(a, b) { a.0.compare(b.0) })
+  axes
 }
 
 ///|

@@ -410,18 +410,23 @@ pub fn refine_lebail(
       @curvefit.parameter(
         "profile_w",
         cur_prof.w,
-        lower=1.0e-5,
+        lower=0.0,
         upper=2.0,
         fixed=!refine_profile_w,
         scale=0.02,
       ),
     )
+    // eta0/eta1 are the pseudo-Voigt mixing terms, or TCH Lorentzian X/Y (deg).
+    let (eta0_lo, eta0_hi, eta1_lo, eta1_hi) = match cur_prof.model {
+      PseudoVoigt => (0.0, 1.0, -0.05, 0.05)
+      ThompsonCoxHastings => (0.0, 5.0, 0.0, 5.0)
+    }
     params.push(
       @curvefit.parameter(
         "profile_eta0",
         cur_prof.eta0,
-        lower=0.0,
-        upper=1.0,
+        lower=eta0_lo,
+        upper=eta0_hi,
         fixed=!refine_profile_eta,
         scale=0.1,
       ),
@@ -430,8 +435,8 @@ pub fn refine_lebail(
       @curvefit.parameter(
         "profile_eta1",
         cur_prof.eta1,
-        lower=-0.05,
-        upper=0.05,
+        lower=eta1_lo,
+        upper=eta1_hi,
         fixed=true,
         scale=0.005,
       ),
@@ -519,7 +524,7 @@ pub fn refine_lebail(
       difference_step: options.difference_step,
     }
     let fit = match
-      @curvefit.solve(params, residual_fn, weights~, options=cf_opts) {
+      solve_free_parameters(params, residual_fn, weights, cf_opts) {
       Ok(r) => r
       Err(_) => raise RefinementFailed("Le Bail curvefit solver failed")
     }

@@ -110,8 +110,13 @@ pub struct CrystalPlotConfig {
   unit_cell_box : UnitCellBox
   show_axes_triad : Bool
   show_legend : Bool
-  /// Draw ORTEP-style 50% probability thermal ellipsoid wireframe rings for sites with `aniso_u`.
+  /// Draw ORTEP-style thermal ellipsoid wireframe rings for sites with `aniso_u`, oriented along
+  /// the principal axes of `U_cart` and sized to `ellipsoid_probability`.
   show_ellipsoids : Bool
+  /// Probability enclosed by the drawn ellipsoids (default 0.5 = the usual ORTEP 50% level,
+  /// semi-axes 1.5382 * sqrt(U_i)). Atom spheres are drawn as usual, so a smaller
+  /// `atom_radius_scale` keeps true-size ellipsoids visible.
+  ellipsoid_probability : Double
   /// Optional custom element hex colors overriding the VESTA/CPK defaults.
   element_colors : Map[String, String]
 }
@@ -135,6 +140,7 @@ pub fn CrystalPlotConfig::default(
   show_axes_triad~ : Bool = true,
   show_legend~ : Bool = true,
   show_ellipsoids~ : Bool = false,
+  ellipsoid_probability~ : Double = 0.5,
 ) -> CrystalPlotConfig {
   {
     style: PlotStyle::from_preset(preset),
@@ -154,6 +160,7 @@ pub fn CrystalPlotConfig::default(
     show_axes_triad,
     show_legend,
     show_ellipsoids,
+    ellipsoid_probability,
     element_colors: Map([]),
   }
 }
@@ -848,7 +855,8 @@ pub fn render_crystal_structure_svg(
     }
   }
 
-  // 5d. Atom spheres + optional ORTEP 50% probability thermal ellipsoid rings
+  // 5d. Atom spheres + optional ORTEP thermal ellipsoid rings
+  let ellipsoid_k = ellipsoid_scale_factor(config.ellipsoid_probability)
   for at in atoms {
     let (sx, sy, sz) = to_svg(at.cart)
     let r_pt = {
@@ -863,29 +871,25 @@ pub fn render_crystal_structure_svg(
     if config.show_ellipsoids {
       match at.aniso_u {
         Some(u) => {
-          let res_u : (Double, Double, Double)? = Some(u.principal_u(lat)) catch {
+          let res_axes : Array[(Double, @crystal.Vec3)]? = Some(
+            u.principal_axes(lat),
+          ) catch {
             _ => None
           }
-          match res_u {
-            Some((u0, u1, u2)) => {
-              // 50% probability ellipsoid semi-axes = 1.5382 * sqrt(U_i) (scaled x3 for visibility)
-              let k50 = 1.5382 * 2.5
-              let r0 = (if u0 > 0.0 { u0.sqrt() } else { 0.02 }) * k50
-              let r1 = (if u1 > 0.0 { u1.sqrt() } else { 0.02 }) * k50
-              let r2 = (if u2 > 0.0 { u2.sqrt() } else { 0.02 }) * k50
+          match res_axes {
+            Some(axes) => {
+              // Probability-p ellipsoid semi-axes = k(p) * sqrt(U_i) along the Cartesian
+              // eigenvectors e_i of U_cart (k = 1.5382 for p = 0.5).
+              let semi = Array::makei(3, fn(i) {
+                let (ui, ei) = axes[i]
+                ei.scale(
+                  (if ui > 0.0 { ui.sqrt() } else { 0.02 }) * ellipsoid_k,
+                )
+              })
               let axes_pairs : Array[(@crystal.Vec3, @crystal.Vec3)] = [
-                (
-                  @crystal.Vec3::new(r0, 0.0, 0.0),
-                  @crystal.Vec3::new(0.0, r1, 0.0),
-                ),
-                (
-                  @crystal.Vec3::new(r0, 0.0, 0.0),
-                  @crystal.Vec3::new(0.0, 0.0, r2),
-                ),
-                (
-                  @crystal.Vec3::new(0.0, r1, 0.0),
-                  @crystal.Vec3::new(0.0, 0.0, r2),
-                ),
+                (semi[0], semi[1]),
+                (semi[0], semi[2]),
+                (semi[1], semi[2]),
               ]
               for pair in axes_pairs {
                 let pts : Array[(Double, Double)] = []
@@ -1037,4 +1041,46 @@ pub fn render_crystal_structure_svg(
 
   buf.write_string("</svg>\n")
   buf.to_string()
+}
+
+///|
+/// Radius `k` (in standard deviations) of the ellipsoid that encloses probability `p` of a
+/// 3-D Gaussian: solves `P(3/2, k^2/2) = p` (regularized lower incomplete gamma) by bisection.
+/// `p` is clamped to `[0.01, 0.999]`; `p = 0.5` gives the ORTEP value 1.5382.
+fn ellipsoid_scale_factor(p : Double) -> Double {
+  let target = if p.is_nan() {
+    0.5
+  } else if p < 0.01 {
+    0.01
+  } else if p > 0.999 {
+    0.999
+  } else {
+    p
+  }
+  // P(3/2, x) = e^-x x^(3/2) / Gamma(5/2) * sum_n x^n / ((5/2)(7/2)...(3/2 + n))
+  let gamma_5_2 = 1.329340388179137
+  let cdf = fn(k : Double) -> Double {
+    let x = 0.5 * k * k
+    let mut term = 1.0
+    let mut sum = 1.0
+    for n = 1; n < 400; n = n + 1 {
+      term = term * x / (1.5 + n.to_double())
+      sum = sum + term
+      if term < sum * 1.0e-16 {
+        break
+      }
+    }
+    @math.exp(-x) * @math.pow(x, 1.5) / gamma_5_2 * sum
+  }
+  let mut lo = 0.0
+  let mut hi = 10.0
+  for _it = 0; _it < 100; _it = _it + 1 {
+    let mid = 0.5 * (lo + hi)
+    if cdf(mid) < target {
+      lo = mid
+    } else {
+      hi = mid
+    }
+  }
+  0.5 * (lo + hi)
 }

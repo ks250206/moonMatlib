@@ -95,8 +95,9 @@ fn RasterCanvas::fill_rect(
   let (cx0, cy0, cx1, cy1) = self.clip_bounds()
   let mut ix0 = x.floor().to_int()
   let mut iy0 = y.floor().to_int()
-  let mut ix1 = (x + w).ceil().to_int()
-  let mut iy1 = (y + h).ceil().to_int()
+  // Inclusive last pixel: a rect covering [x, x + w) ends at ceil(x + w) - 1.
+  let mut ix1 = (x + w).ceil().to_int() - 1
+  let mut iy1 = (y + h).ceil().to_int() - 1
   if ix0 < cx0 {
     ix0 = cx0
   }
@@ -1160,31 +1161,334 @@ fn encode_raster_format(
   dpi : Int32,
 ) -> Bytes raise ExportError {
   let img = rasterize_svg(svg, dpi~)
-  @img.encode(img, fmt) catch {
+  let raw = @img.encode(img, fmt) catch {
     _ => raise EncodeFailed("moonbit_image failed to encode raster image")
+  }
+  match fmt {
+    PNG => png_with_dpi(raw, dpi)
+    JPEG => jpeg_with_dpi(raw, dpi)
+    TIFF => tiff_with_dpi(raw, dpi)
+    BMP => bmp_with_dpi(raw, dpi)
+    _ => raw
   }
 }
 
 ///|
-/// Exports any `plot`-generated SVG to a high-DPI **PNG** image (default 300 DPI).
+/// Pixels per metre for `dpi` (PNG pHYs / BMP header unit).
+fn dpi_to_ppm(dpi : Int32) -> Int32 {
+  (dpi.to_double() / 0.0254).round().to_int()
+}
+
+///|
+fn push_u32_be(out : Array[Byte], v : Int32) -> Unit {
+  out.push(((v >> 24) & 0xFF).to_byte())
+  out.push(((v >> 16) & 0xFF).to_byte())
+  out.push(((v >> 8) & 0xFF).to_byte())
+  out.push((v & 0xFF).to_byte())
+}
+
+///|
+/// CRC-32 (ISO-HDLC, as used by PNG chunks) of `data`.
+fn crc32(data : Array[Byte]) -> Int32 {
+  let mut c = 0xFFFFFFFFU
+  for b in data {
+    c = c ^ b.to_uint()
+    for _k = 0; _k < 8; _k = _k + 1 {
+      c = if (c & 1U) != 0U { 0xEDB88320U ^ (c >> 1) } else { c >> 1 }
+    }
+  }
+  (c ^ 0xFFFFFFFFU).reinterpret_as_int()
+}
+
+///|
+/// Inserts (or replaces) a `pHYs` chunk after `IHDR` so viewers and layout tools see `dpi`.
+fn png_with_dpi(png : Bytes, dpi : Int32) -> Bytes {
+  let sig = [b'\x89', b'P', b'N', b'G', b'\r', b'\n', b'\x1A', b'\n']
+  if png.length() < 33 {
+    return png
+  }
+  for i = 0; i < 8; i = i + 1 {
+    if png[i] != sig[i] {
+      return png
+    }
+  }
+  if png[12] != b'I' || png[13] != b'H' || png[14] != b'D' || png[15] != b'R' {
+    return png
+  }
+  let ppm = dpi_to_ppm(dpi)
+  let chunk_body : Array[Byte] = [b'p', b'H', b'Y', b's']
+  push_u32_be(chunk_body, ppm)
+  push_u32_be(chunk_body, ppm)
+  chunk_body.push(b'\x01') // unit: metre
+  let out : Array[Byte] = []
+  for i = 0; i < 33; i = i + 1 {
+    out.push(png[i])
+  }
+  push_u32_be(out, 9)
+  for b in chunk_body {
+    out.push(b)
+  }
+  push_u32_be(out, crc32(chunk_body))
+  // Copy the remaining chunks, dropping any pHYs the encoder may already have written.
+  let mut pos = 33
+  while pos + 12 <= png.length() {
+    let len = (png[pos].to_int() << 24) |
+      (png[pos + 1].to_int() << 16) |
+      (png[pos + 2].to_int() << 8) |
+      png[pos + 3].to_int()
+    let end_pos = pos + 12 + len
+    if len < 0 || end_pos > png.length() {
+      return png
+    }
+    let is_phys = png[pos + 4] == b'p' &&
+      png[pos + 5] == b'H' &&
+      png[pos + 6] == b'Y' &&
+      png[pos + 7] == b's'
+    if !is_phys {
+      for i = pos; i < end_pos; i = i + 1 {
+        out.push(png[i])
+      }
+    }
+    pos = end_pos
+  }
+  Bytes::from_array(out)
+}
+
+///|
+/// Sets the JFIF `APP0` density to `dpi` dots per inch (inserting a JFIF header if missing).
+fn jpeg_with_dpi(jpg : Bytes, dpi : Int32) -> Bytes {
+  if jpg.length() < 4 || jpg[0] != b'\xFF' || jpg[1] != b'\xD8' {
+    return jpg
+  }
+  let out : Array[Byte] = []
+  for i = 0; i < jpg.length(); i = i + 1 {
+    out.push(jpg[i])
+  }
+  let d_hi = ((dpi >> 8) & 0xFF).to_byte()
+  let d_lo = (dpi & 0xFF).to_byte()
+  let has_jfif = jpg.length() >= 18 &&
+    jpg[2] == b'\xFF' &&
+    jpg[3] == b'\xE0' &&
+    jpg[6] == b'J' &&
+    jpg[7] == b'F' &&
+    jpg[8] == b'I' &&
+    jpg[9] == b'F' &&
+    jpg[10] == b'\x00'
+  if has_jfif {
+    out[13] = b'\x01' // units: dots per inch
+    out[14] = d_hi
+    out[15] = d_lo
+    out[16] = d_hi
+    out[17] = d_lo
+    Bytes::from_array(out)
+  } else {
+    let app0 : Array[Byte] = [
+      b'\xFF', b'\xE0', b'\x00', b'\x10', b'J', b'F', b'I', b'F', b'\x00', b'\x01',
+      b'\x01', b'\x01', d_hi, d_lo, d_hi, d_lo, b'\x00', b'\x00',
+    ]
+    let res : Array[Byte] = [out[0], out[1]]
+    for b in app0 {
+      res.push(b)
+    }
+    for i = 2; i < out.length(); i = i + 1 {
+      res.push(out[i])
+    }
+    Bytes::from_array(res)
+  }
+}
+
+///|
+/// Writes `biXPelsPerMeter` / `biYPelsPerMeter` of a BMP with a BITMAPINFOHEADER (or larger).
+fn bmp_with_dpi(bmp : Bytes, dpi : Int32) -> Bytes {
+  if bmp.length() < 54 || bmp[0] != b'B' || bmp[1] != b'M' {
+    return bmp
+  }
+  let dib_size = bmp[14].to_int() |
+    (bmp[15].to_int() << 8) |
+    (bmp[16].to_int() << 16) |
+    (bmp[17].to_int() << 24)
+  if dib_size < 40 {
+    return bmp
+  }
+  let out : Array[Byte] = []
+  for i = 0; i < bmp.length(); i = i + 1 {
+    out.push(bmp[i])
+  }
+  let ppm = dpi_to_ppm(dpi)
+  for k = 0; k < 4; k = k + 1 {
+    let b = ((ppm >> (8 * k)) & 0xFF).to_byte()
+    out[38 + k] = b
+    out[42 + k] = b
+  }
+  Bytes::from_array(out)
+}
+
+///|
+/// Adds `XResolution` / `YResolution` (= `dpi`/1) and `ResolutionUnit` (= inch) to the first IFD
+/// of a TIFF. The rewritten IFD is appended to the file and the header points at it; the
+/// original entries keep their values and offsets.
+fn tiff_with_dpi(tiff : Bytes, dpi : Int32) -> Bytes {
+  if tiff.length() < 8 {
+    return tiff
+  }
+  let le = if tiff[0] == b'I' && tiff[1] == b'I' {
+    true
+  } else if tiff[0] == b'M' && tiff[1] == b'M' {
+    false
+  } else {
+    return tiff
+  }
+  let rd16 = fn(p : Int32) -> Int32 {
+    if le {
+      tiff[p].to_int() | (tiff[p + 1].to_int() << 8)
+    } else {
+      (tiff[p].to_int() << 8) | tiff[p + 1].to_int()
+    }
+  }
+  let rd32 = fn(p : Int32) -> Int32 {
+    if le {
+      rd16(p) | (rd16(p + 2) << 16)
+    } else {
+      (rd16(p) << 16) | rd16(p + 2)
+    }
+  }
+  let ifd = rd32(4)
+  if ifd < 8 || ifd + 2 > tiff.length() {
+    return tiff
+  }
+  let n = rd16(ifd)
+  let next_ifd_pos = ifd + 2 + 12 * n
+  if next_ifd_pos + 4 > tiff.length() {
+    return tiff
+  }
+  let out : Array[Byte] = []
+  for i = 0; i < tiff.length(); i = i + 1 {
+    out.push(tiff[i])
+  }
+  let w16 = fn(v : Int32) {
+    if le {
+      out.push((v & 0xFF).to_byte())
+      out.push(((v >> 8) & 0xFF).to_byte())
+    } else {
+      out.push(((v >> 8) & 0xFF).to_byte())
+      out.push((v & 0xFF).to_byte())
+    }
+  }
+  let w32 = fn(v : Int32) {
+    if le {
+      w16(v & 0xFFFF)
+      w16((v >> 16) & 0xFFFF)
+    } else {
+      w16((v >> 16) & 0xFFFF)
+      w16(v & 0xFFFF)
+    }
+  }
+  if out.length() % 2 == 1 {
+    out.push(b'\x00')
+  }
+  // XResolution and YResolution values: two RATIONALs dpi/1.
+  let rational_pos = out.length()
+  w32(dpi)
+  w32(1)
+  w32(dpi)
+  w32(1)
+  // Entries: (tag, raw 12-byte entry). Existing resolution tags are replaced.
+  let entries : Array[(Int32, Array[Byte])] = []
+  for k = 0; k < n; k = k + 1 {
+    let p = ifd + 2 + 12 * k
+    let tag = rd16(p)
+    if tag != 282 && tag != 283 && tag != 296 {
+      entries.push((tag, Array::makei(12, fn(j) { tiff[p + j] })))
+    }
+  }
+  let new_entry = fn(
+    tag : Int32,
+    typ : Int32,
+    value : Int32,
+    inline_short : Bool,
+  ) -> (Int32, Array[Byte]) {
+    let e : Array[Byte] = []
+    let put16 = fn(v : Int32) {
+      if le {
+        e.push((v & 0xFF).to_byte())
+        e.push(((v >> 8) & 0xFF).to_byte())
+      } else {
+        e.push(((v >> 8) & 0xFF).to_byte())
+        e.push((v & 0xFF).to_byte())
+      }
+    }
+    put16(tag)
+    put16(typ)
+    if le {
+      put16(1)
+      put16(0)
+    } else {
+      put16(0)
+      put16(1)
+    }
+    if inline_short {
+      // A SHORT value is left-justified in the 4-byte slot.
+      put16(value)
+      put16(0)
+    } else if le {
+      put16(value & 0xFFFF)
+      put16((value >> 16) & 0xFFFF)
+    } else {
+      put16((value >> 16) & 0xFFFF)
+      put16(value & 0xFFFF)
+    }
+    (tag, e)
+  }
+  entries.push(new_entry(282, 5, rational_pos, false))
+  entries.push(new_entry(283, 5, rational_pos + 8, false))
+  entries.push(new_entry(296, 3, 2, true))
+  entries.sort_by(fn(a, b) { a.0.compare(b.0) })
+  let new_ifd = out.length()
+  w16(entries.length())
+  for e in entries {
+    for b in e.1 {
+      out.push(b)
+    }
+  }
+  w32(rd32(next_ifd_pos))
+  // Point the header at the new IFD.
+  let hdr : Array[Byte] = []
+  if le {
+    for k = 0; k < 4; k = k + 1 {
+      hdr.push(((new_ifd >> (8 * k)) & 0xFF).to_byte())
+    }
+  } else {
+    for k = 3; k >= 0; k = k - 1 {
+      hdr.push(((new_ifd >> (8 * k)) & 0xFF).to_byte())
+    }
+  }
+  for k = 0; k < 4; k = k + 1 {
+    out[4 + k] = hdr[k]
+  }
+  Bytes::from_array(out)
+}
+
+///|
+/// Exports any `plot`-generated SVG to a high-DPI **PNG** image (default 300 DPI, recorded in `pHYs`).
 pub fn export_png(svg : String, dpi~ : Int32 = 300) -> Bytes raise ExportError {
   encode_raster_format(svg, @img.ImageFormat::PNG, dpi)
 }
 
 ///|
-/// Exports any `plot`-generated SVG to a publication-grade **TIFF** image (default 300 DPI).
+/// Exports any `plot`-generated SVG to a publication-grade **TIFF** image (default 300 DPI,
+/// recorded in `XResolution` / `YResolution` / `ResolutionUnit`).
 pub fn export_tiff(svg : String, dpi~ : Int32 = 300) -> Bytes raise ExportError {
   encode_raster_format(svg, @img.ImageFormat::TIFF, dpi)
 }
 
 ///|
-/// Exports any `plot`-generated SVG to a **JPEG** image (default 300 DPI).
+/// Exports any `plot`-generated SVG to a **JPEG** image (default 300 DPI, recorded in the JFIF header).
 pub fn export_jpeg(svg : String, dpi~ : Int32 = 300) -> Bytes raise ExportError {
   encode_raster_format(svg, @img.ImageFormat::JPEG, dpi)
 }
 
 ///|
-/// Exports any `plot`-generated SVG to a **BMP** image (default 300 DPI).
+/// Exports any `plot`-generated SVG to a **BMP** image (default 300 DPI, recorded as pixels per metre).
 pub fn export_bmp(svg : String, dpi~ : Int32 = 300) -> Bytes raise ExportError {
   encode_raster_format(svg, @img.ImageFormat::BMP, dpi)
 }

@@ -63,16 +63,75 @@ fn pdf_rgb(c : Rgba) -> String {
 }
 
 ///|
-fn pdf_escape_char(ch : Char) -> String {
+/// WinAnsiEncoding code of `ch` (PDF `/WinAnsiEncoding`; the EPS prolog builds the same
+/// vector from `ISOLatin1Encoding`), or `None` when the text fonts cannot show it.
+fn winansi_code(ch : Char) -> Int32? {
+  let cp = ch.to_int()
+  if (cp >= 0x20 && cp <= 0x7E) || (cp >= 0xA0 && cp <= 0xFF) {
+    return Some(cp)
+  }
   match ch {
-    '(' => "\\("
-    ')' => "\\)"
-    '\\' => "\\\\"
-    _ => {
-      let b = StringBuilder()
-      b.write_char(ch)
-      b.to_string()
-    }
+    '\u212B' => Some(0xC5) // Angstrom sign -> Å
+    '\u20AC' => Some(0x80) // €
+    '\u201A' => Some(0x82)
+    '\u0192' => Some(0x83)
+    '\u201E' => Some(0x84)
+    '\u2026' => Some(0x85) // …
+    '\u2020' => Some(0x86)
+    '\u2021' => Some(0x87)
+    '\u02C6' => Some(0x88)
+    '\u2030' => Some(0x89) // ‰
+    '\u0160' => Some(0x8A)
+    '\u2039' => Some(0x8B)
+    '\u0152' => Some(0x8C)
+    '\u017D' => Some(0x8E)
+    '\u2018' => Some(0x91)
+    '\u2019' => Some(0x92)
+    '\u201C' => Some(0x93)
+    '\u201D' => Some(0x94)
+    '\u2022' => Some(0x95) // •
+    '\u2013' => Some(0x96) // –
+    '\u2014' => Some(0x97) // —
+    '\u02DC' => Some(0x98)
+    '\u2122' => Some(0x99)
+    '\u0161' => Some(0x9A)
+    '\u203A' => Some(0x9B)
+    '\u0153' => Some(0x9C)
+    '\u017E' => Some(0x9E)
+    '\u0178' => Some(0x9F)
+    _ => None
+  }
+}
+
+///|
+/// PDF / PostScript literal-string token for one 8-bit code: printable ASCII as-is (with
+/// `(`, `)`, `\` escaped), everything else as a 3-digit octal escape so the output stays 7-bit.
+fn ps_code_token(code : Int32) -> String {
+  match code {
+    0x28 => "\\("
+    0x29 => "\\)"
+    0x5C => "\\\\"
+    _ =>
+      if code >= 0x20 && code <= 0x7E {
+        code.unsafe_to_char().to_string()
+      } else {
+        let c = code & 0xFF
+        "\\\{(c >> 6) & 7}\{(c >> 3) & 7}\{c & 7}"
+      }
+  }
+}
+
+///|
+/// Font choice and string token for one character: `(true, tok)` for the Symbol font,
+/// `(false, tok)` for the WinAnsi / Latin-1 text fonts (unsupported characters become `?`).
+fn encode_text_char(ch : Char) -> (Bool, String) {
+  match symbol_font_code(ch) {
+    Some(sym) => (true, sym)
+    None =>
+      match winansi_code(ch) {
+        Some(code) => (false, ps_code_token(code))
+        None => (false, "?")
+      }
   }
 }
 
@@ -83,6 +142,57 @@ fn symbol_font_code(ch : Char) -> String? {
     '\u03b8' => Some("q") // theta
     '\u03b1' => Some("a") // alpha
     '\u03c7' => Some("c") // chi
+    '\u03b2' => Some("b") // beta
+    '\u03b3' => Some("g") // gamma
+    '\u03b4' => Some("d") // delta
+    '\u03b5' => Some("e") // epsilon
+    '\u03b7' => Some("h") // eta
+    '\u03bb' => Some("l") // lambda
+    '\u03bc' => Some("m") // mu
+    '\u03bd' => Some("n") // nu
+    '\u03c0' => Some("p") // pi
+    '\u03c1' => Some("r") // rho
+    '\u03c3' => Some("s") // sigma
+    '\u03c4' => Some("t") // tau
+    '\u03c6' => Some("f") // phi
+    '\u03c8' => Some("y") // psi
+    '\u03c9' => Some("w") // omega
+    '\u0394' => Some("D") // Delta
+    '\u03a3' => Some("S") // Sigma
+    '\u03a6' => Some("F") // Phi
+    '\u03a9' | '\u2126' => Some("W") // Omega / Ohm sign
+    '\u03b6' => Some("z") // zeta
+    '\u03b9' => Some("i") // iota
+    '\u03ba' => Some("k") // kappa
+    '\u03be' => Some("x") // xi
+    '\u03bf' => Some("o") // omicron
+    '\u03c5' => Some("u") // upsilon
+    '\u03d5' => Some("j") // phi symbol
+    '\u0393' => Some("G") // Gamma
+    '\u0398' => Some("Q") // Theta
+    '\u039b' => Some("L") // Lambda
+    '\u039e' => Some("X") // Xi
+    '\u03a0' => Some("P") // Pi
+    '\u03a8' => Some("Y") // Psi
+    '\u2206' => Some("D") // increment ∆
+    '\u2032' => Some("\\242") // prime ′
+    '\u2033' => Some("\\262") // double prime ″
+    '\u2264' => Some("\\243") // ≤
+    '\u2265' => Some("\\263") // ≥
+    '\u2260' => Some("\\271") // ≠
+    '\u2248' => Some("\\273") // ≈
+    '\u221e' => Some("\\245") // ∞
+    '\u221d' => Some("\\265") // ∝
+    '\u2202' => Some("\\266") // ∂
+    '\u2207' => Some("\\321") // ∇
+    '\u221a' => Some("\\326") // √
+    '\u222b' => Some("\\362") // ∫
+    '\u2211' => Some("\\345") // ∑
+    '\u22c5' => Some("\\327") // dot operator ⋅
+    '\u2190' => Some("\\254") // ←
+    '\u2191' => Some("\\255") // ↑
+    '\u2192' => Some("\\256") // →
+    '\u2193' => Some("\\257") // ↓
     '\u00d7' => Some("\\264") // multiplication sign ×
     '\u2212' => Some("-") // minus sign −
     '\u00b0' => Some("\\260") // degree sign °
@@ -91,18 +201,56 @@ fn symbol_font_code(ch : Char) -> String? {
 }
 
 ///|
-fn pdf_gs_name(alpha : Double) -> String {
-  if alpha >= 0.95 {
-    "/GS100"
-  } else if alpha >= 0.70 {
-    "/GS85"
-  } else if alpha >= 0.30 {
-    "/GS35"
-  } else if alpha >= 0.21 {
-    "/GS24"
+/// Registry of the PDF `ExtGState` resources a page needs: one per distinct
+/// (fill alpha `ca`, stroke alpha `CA`) pair, rounded to 1/1000.
+priv struct PdfAlphaStates {
+  states : Map[String, (Int32, Int32)]
+}
+
+///|
+fn PdfAlphaStates::new() -> PdfAlphaStates {
+  { states: Map([]), }
+}
+
+///|
+fn alpha_milli(a : Double) -> Int32 {
+  if a.is_nan() || a <= 0.0 {
+    0
+  } else if a >= 1.0 {
+    1000
   } else {
-    "/GS18"
+    (a * 1000.0).round().to_int()
   }
+}
+
+///|
+/// Name of the graphics state with fill alpha `fill_a` and stroke alpha `stroke_a`.
+fn PdfAlphaStates::name(
+  self : PdfAlphaStates,
+  fill_a : Double,
+  stroke_a : Double,
+) -> String {
+  let f = alpha_milli(fill_a)
+  let st = alpha_milli(stroke_a)
+  let name = "/GSf\{f}s\{st}"
+  if !self.states.contains(name) {
+    self.states.set(name, (f, st))
+  }
+  name
+}
+
+///|
+fn PdfAlphaStates::resources(self : PdfAlphaStates) -> String {
+  let sb = StringBuilder()
+  sb.write_string("<<")
+  for name, fs in self.states {
+    let (f, st) = fs
+    sb.write_string(
+      " \{name} << /Type /ExtGState /ca \{fmt_fixed(f.to_double() / 1000.0, 3)} /CA \{fmt_fixed(st.to_double() / 1000.0, 3)} >>",
+    )
+  }
+  sb.write_string(" >>")
+  sb.to_string()
 }
 
 ///|
@@ -138,6 +286,7 @@ fn pdf_emit_circle_path(
 ///|
 fn pdf_emit_text(
   out : StringBuilder,
+  gs : PdfAlphaStates,
   tx : Double,
   ty : Double,
   h_pt : Double,
@@ -157,7 +306,7 @@ fn pdf_emit_text(
   } else {
     0.0
   }
-  out.write_string("q /GS100 gs \{pdf_rgb(col)} rg\n")
+  out.write_string("q \{gs.name(col.a, 1.0)} gs \{pdf_rgb(col)} rg\n")
   // Convert SVG (top-down) to PDF (bottom-up)
   if rot_deg.abs() > 1.0e-3 {
     // Rotate around (rot_cx, h_pt - rot_cy) by -rot_deg in PDF coords (SVG -90 deg CW -> PDF +90 deg CCW)
@@ -184,10 +333,8 @@ fn pdf_emit_text(
       let py = base_y - run.dy
       let bold_mul = if run.bold { 1.04 } else { 1.0 }
       for ch in run.text {
-        let (fid, tok) = match symbol_font_code(ch) {
-          Some(sym) => ("/F4", sym)
-          None => (font_id, pdf_escape_char(ch))
-        }
+        let (is_sym, tok) = encode_text_char(ch)
+        let fid = if is_sym { "/F4" } else { font_id }
         out.write_string(
           "BT \{fid} \{fmt_fixed(fs, 2)} Tf 1 0 0 1 \{fmt_fixed(cur_x, 2)} \{fmt_fixed(py, 2)} Tm (\{tok}) Tj ET\n",
         )
@@ -209,10 +356,8 @@ fn pdf_emit_text(
       let py = base_y - run.dy
       let bold_mul = if run.bold { 1.04 } else { 1.0 }
       for ch in run.text {
-        let (fid, tok) = match symbol_font_code(ch) {
-          Some(sym) => ("/F4", sym)
-          None => (font_id, pdf_escape_char(ch))
-        }
+        let (is_sym, tok) = encode_text_char(ch)
+        let fid = if is_sym { "/F4" } else { font_id }
         out.write_string(
           "BT \{fid} \{fmt_fixed(fs, 2)} Tf 1 0 0 1 \{fmt_fixed(cur_x, 2)} \{fmt_fixed(py, 2)} Tm (\{tok}) Tj ET\n",
         )
@@ -242,6 +387,7 @@ pub fn export_pdf(svg : String) -> Bytes raise ExportError {
   let w = scene.width_pt
   let h = scene.height_pt
   let stream = StringBuilder()
+  let gs = PdfAlphaStates::new()
   stream.write_string("1 J 1 j\n") // round cap & join
   for cmd in scene.cmds {
     match cmd {
@@ -255,18 +401,18 @@ pub fn export_pdf(svg : String) -> Bytes raise ExportError {
       FillRect(rx, ry, rw, rh, col) => {
         let py = h - (ry + rh)
         stream.write_string(
-          "q \{pdf_gs_name(col.a)} gs \{pdf_rgb(col)} rg \{fmt_fixed(rx, 2)} \{fmt_fixed(py, 2)} \{fmt_fixed(rw, 2)} \{fmt_fixed(rh, 2)} re f Q\n",
+          "q \{gs.name(col.a, 1.0)} gs \{pdf_rgb(col)} rg \{fmt_fixed(rx, 2)} \{fmt_fixed(py, 2)} \{fmt_fixed(rw, 2)} \{fmt_fixed(rh, 2)} re f Q\n",
         )
       }
       StrokeRect(rx, ry, rw, rh, col, sw) => {
         let py = h - (ry + rh)
         stream.write_string(
-          "q \{pdf_gs_name(col.a)} gs \{pdf_rgb(col)} RG \{fmt_fixed(sw, 2)} w \{fmt_fixed(rx, 2)} \{fmt_fixed(py, 2)} \{fmt_fixed(rw, 2)} \{fmt_fixed(rh, 2)} re S Q\n",
+          "q \{gs.name(1.0, col.a)} gs \{pdf_rgb(col)} RG \{fmt_fixed(sw, 2)} w \{fmt_fixed(rx, 2)} \{fmt_fixed(py, 2)} \{fmt_fixed(rw, 2)} \{fmt_fixed(rh, 2)} re S Q\n",
         )
       }
       Line(x1, y1, x2, y2, col, sw, dash) => {
         stream.write_string(
-          "q \{pdf_gs_name(col.a)} gs \{pdf_rgb(col)} RG \{fmt_fixed(sw, 2)} w ",
+          "q \{gs.name(1.0, col.a)} gs \{pdf_rgb(col)} RG \{fmt_fixed(sw, 2)} w ",
         )
         if !dash.is_empty() {
           stream.write_char('[')
@@ -283,7 +429,9 @@ pub fn export_pdf(svg : String) -> Bytes raise ExportError {
         let py = h - cy
         match fill_c {
           Some(fc) => {
-            stream.write_string("q \{pdf_gs_name(fc.a)} gs \{pdf_rgb(fc)} rg\n")
+            stream.write_string(
+              "q \{gs.name(fc.a, 1.0)} gs \{pdf_rgb(fc)} rg\n",
+            )
             pdf_emit_circle_path(stream, cx, py, r)
             stream.write_string("f Q\n")
           }
@@ -292,7 +440,7 @@ pub fn export_pdf(svg : String) -> Bytes raise ExportError {
         match stroke_c {
           Some(sc) => {
             stream.write_string(
-              "q \{pdf_gs_name(sc.a)} gs \{pdf_rgb(sc)} RG \{fmt_fixed(sw, 2)} w\n",
+              "q \{gs.name(1.0, sc.a)} gs \{pdf_rgb(sc)} RG \{fmt_fixed(sw, 2)} w\n",
             )
             pdf_emit_circle_path(stream, cx, py, r)
             stream.write_string("S Q\n")
@@ -305,7 +453,7 @@ pub fn export_pdf(svg : String) -> Bytes raise ExportError {
           match fill_c {
             Some(fc) => {
               stream.write_string(
-                "q \{pdf_gs_name(fc.a)} gs \{pdf_rgb(fc)} rg\n",
+                "q \{gs.name(fc.a, 1.0)} gs \{pdf_rgb(fc)} rg\n",
               )
               for i = 0; i < pts.length(); i = i + 1 {
                 let op = if i == 0 { "m" } else { "l" }
@@ -323,7 +471,7 @@ pub fn export_pdf(svg : String) -> Bytes raise ExportError {
           match stroke_c {
             Some(sc) => {
               stream.write_string(
-                "q \{pdf_gs_name(sc.a)} gs \{pdf_rgb(sc)} RG \{fmt_fixed(sw, 2)} w ",
+                "q \{gs.name(1.0, sc.a)} gs \{pdf_rgb(sc)} RG \{fmt_fixed(sw, 2)} w ",
               )
               if !dash.is_empty() {
                 stream.write_char('[')
@@ -349,7 +497,7 @@ pub fn export_pdf(svg : String) -> Bytes raise ExportError {
         }
       Text(tx, ty, runs, fsize, col, anchor, rot, rcx, rcy) =>
         pdf_emit_text(
-          stream, tx, ty, h, runs, fsize, col, anchor, rot, rcx, rcy,
+          stream, gs, tx, ty, h, runs, fsize, col, anchor, rot, rcx, rcy,
         )
     }
   }
@@ -368,7 +516,7 @@ pub fn export_pdf(svg : String) -> Bytes raise ExportError {
   add_obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
   add_obj(
     3,
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 \{fmt_fixed(w, 2)} \{fmt_fixed(h, 2)}] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R /F4 7 0 R >> /ExtGState << /GS100 << /Type /ExtGState /ca 1.0 /CA 1.0 >> /GS85 << /Type /ExtGState /ca 0.85 /CA 0.85 >> /GS35 << /Type /ExtGState /ca 0.35 /CA 1.0 >> /GS24 << /Type /ExtGState /ca 0.24 /CA 1.0 >> /GS18 << /Type /ExtGState /ca 0.18 /CA 1.0 >> >> >> /Contents 8 0 R >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 \{fmt_fixed(w, 2)} \{fmt_fixed(h, 2)}] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R /F4 7 0 R >> /ExtGState \{gs.resources()} >> /Contents 8 0 R >>",
   )
   add_obj(
     4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
@@ -399,8 +547,32 @@ pub fn export_pdf(svg : String) -> Bytes raise ExportError {
 }
 
 ///|
+/// EPS prolog: re-encodes Helvetica / Helvetica-Bold / Helvetica-Oblique to the same
+/// WinAnsi vector the PDF fonts use (ISOLatin1Encoding with ASCII `-`, `'`, `` ` `` and the
+/// 0x80-0x9F WinAnsi glyphs), so Latin-1 text such as `Å` or `·` shows the right glyphs.
+const EPS_PROLOG : String =
+  #|%%BeginProlog
+  #|/WinAnsiEnc ISOLatin1Encoding 256 array copy def
+  #|WinAnsiEnc 8#055 /hyphen put WinAnsiEnc 8#047 /quotesingle put WinAnsiEnc 8#140 /grave put
+  #|[ 8#200 /Euro 8#202 /quotesinglbase 8#203 /florin 8#204 /quotedblbase 8#205 /ellipsis
+  #|  8#206 /dagger 8#207 /daggerdbl 8#210 /circumflex 8#211 /perthousand 8#212 /Scaron
+  #|  8#213 /guilsinglleft 8#214 /OE 8#216 /Zcaron 8#221 /quoteleft 8#222 /quoteright
+  #|  8#223 /quotedblleft 8#224 /quotedblright 8#225 /bullet 8#226 /endash 8#227 /emdash
+  #|  8#230 /tilde 8#231 /trademark 8#232 /scaron 8#233 /guilsinglright 8#234 /oe
+  #|  8#236 /zcaron 8#237 /Ydieresis ]
+  #|aload length 2 idiv { WinAnsiEnc 3 1 roll put } repeat
+  #|/ReEncodeWinAnsi { findfont dup length dict begin
+  #|  { 1 index /FID ne { def } { pop pop } ifelse } forall
+  #|  /Encoding WinAnsiEnc def currentdict end definefont pop } bind def
+  #|/Helvetica-WinAnsi /Helvetica ReEncodeWinAnsi
+  #|/Helvetica-Bold-WinAnsi /Helvetica-Bold ReEncodeWinAnsi
+  #|/Helvetica-Oblique-WinAnsi /Helvetica-Oblique ReEncodeWinAnsi
+  #|%%EndProlog
+  #|
+
+///|
 fn blend_white(c : Rgba) -> Rgba {
-  // EPS Level 2 lacks native alpha transparency; pre-blend translucent fills against white cleanly.
+  // EPS Level 2 lacks native alpha transparency; pre-blend translucent paint against white.
   let a = c.a
   {
     r: (c.r.to_double() * a + 255.0 * (1.0 - a)).round().to_int(),
@@ -426,7 +598,11 @@ pub fn export_eps(svg : String) -> String raise ExportError {
     "%%HiResBoundingBox: 0.00 0.00 \{fmt_fixed(w, 2)} \{fmt_fixed(h, 2)}\n",
   )
   out.write_string("%%Creator: moonMatlib\n")
+  out.write_string(
+    "%%DocumentNeededResources: font Helvetica Helvetica-Bold Helvetica-Oblique Symbol\n",
+  )
   out.write_string("%%EndComments\n")
+  out.write_string(EPS_PROLOG)
   out.write_string("1 setlinecap 1 setlinejoin\n")
   for cmd in scene.cmds {
     match cmd {
@@ -447,12 +623,12 @@ pub fn export_eps(svg : String) -> String raise ExportError {
       StrokeRect(rx, ry, rw, rh, col, sw) => {
         let py = h - (ry + rh)
         out.write_string(
-          "gsave \{pdf_rgb(col)} setrgbcolor \{fmt_fixed(sw, 2)} setlinewidth newpath \{fmt_fixed(rx, 2)} \{fmt_fixed(py, 2)} moveto \{fmt_fixed(rw, 2)} 0 rlineto 0 \{fmt_fixed(rh, 2)} rlineto \{fmt_fixed(-rw, 2)} 0 rlineto closepath stroke grestore\n",
+          "gsave \{pdf_rgb(blend_white(col))} setrgbcolor \{fmt_fixed(sw, 2)} setlinewidth newpath \{fmt_fixed(rx, 2)} \{fmt_fixed(py, 2)} moveto \{fmt_fixed(rw, 2)} 0 rlineto 0 \{fmt_fixed(rh, 2)} rlineto \{fmt_fixed(-rw, 2)} 0 rlineto closepath stroke grestore\n",
         )
       }
       Line(x1, y1, x2, y2, col, sw, dash) => {
         out.write_string(
-          "gsave \{pdf_rgb(col)} setrgbcolor \{fmt_fixed(sw, 2)} setlinewidth ",
+          "gsave \{pdf_rgb(blend_white(col))} setrgbcolor \{fmt_fixed(sw, 2)} setlinewidth ",
         )
         if !dash.is_empty() {
           out.write_char('[')
@@ -479,7 +655,7 @@ pub fn export_eps(svg : String) -> String raise ExportError {
         match stroke_c {
           Some(sc) =>
             out.write_string(
-              "gsave \{pdf_rgb(sc)} setrgbcolor \{fmt_fixed(sw, 2)} setlinewidth newpath \{fmt_fixed(cx, 2)} \{fmt_fixed(py, 2)} \{fmt_fixed(r, 2)} 0 360 arc stroke grestore\n",
+              "gsave \{pdf_rgb(blend_white(sc))} setrgbcolor \{fmt_fixed(sw, 2)} setlinewidth newpath \{fmt_fixed(cx, 2)} \{fmt_fixed(py, 2)} \{fmt_fixed(r, 2)} 0 360 arc stroke grestore\n",
             )
           None => ()
         }
@@ -506,7 +682,7 @@ pub fn export_eps(svg : String) -> String raise ExportError {
           match stroke_c {
             Some(sc) => {
               out.write_string(
-                "gsave \{pdf_rgb(sc)} setrgbcolor \{fmt_fixed(sw, 2)} setlinewidth ",
+                "gsave \{pdf_rgb(blend_white(sc))} setrgbcolor \{fmt_fixed(sw, 2)} setlinewidth ",
               )
               if !dash.is_empty() {
                 out.write_char('[')
@@ -539,7 +715,7 @@ pub fn export_eps(svg : String) -> String raise ExportError {
         } else {
           0.0
         }
-        out.write_string("gsave \{pdf_rgb(col)} setrgbcolor\n")
+        out.write_string("gsave \{pdf_rgb(blend_white(col))} setrgbcolor\n")
         let (init_x, base_y) = if rot.abs() > 1.0e-3 {
           out.write_string(
             "\{fmt_fixed(rcx, 2)} \{fmt_fixed(h - rcy, 2)} translate \{fmt_fixed(-rot, 2)} rotate\n",
@@ -552,19 +728,17 @@ pub fn export_eps(svg : String) -> String raise ExportError {
         for run in runs {
           let fs = fsize * run.font_scale
           let fname = if run.italic {
-            "/Helvetica-Oblique"
+            "/Helvetica-Oblique-WinAnsi"
           } else if run.bold {
-            "/Helvetica-Bold"
+            "/Helvetica-Bold-WinAnsi"
           } else {
-            "/Helvetica"
+            "/Helvetica-WinAnsi"
           }
           let py = base_y - run.dy
           let bold_mul = if run.bold { 1.04 } else { 1.0 }
           for ch in run.text {
-            let (fn_use, tok) = match symbol_font_code(ch) {
-              Some(sym) => ("/Symbol", sym)
-              None => (fname, pdf_escape_char(ch))
-            }
+            let (is_sym, tok) = encode_text_char(ch)
+            let fn_use = if is_sym { "/Symbol" } else { fname }
             out.write_string(
               "\{fn_use} findfont \{fmt_fixed(fs, 2)} scalefont setfont \{fmt_fixed(cur_x, 2)} \{fmt_fixed(py, 2)} moveto (\{tok}) show\n",
             )

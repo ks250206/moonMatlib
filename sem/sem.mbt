@@ -475,12 +475,22 @@ fn decode_sem_tiff(
           samples_per_pixel = v[0]
         }
       }
-      278 => {
-        let v = tiff_resolve_int_values(bytes, typ, cnt, val_off, is_le)
-        if v.length() > 0 {
-          rows_per_strip = v[0]
+      278 =>
+        // RowsPerStrip may legally be 2^32-1 ("all rows in one strip", the TIFF 6.0
+        // default); treat any value beyond Int32 range as a single strip.
+        if typ == 4 && cnt == 1 {
+          let u = tiff_read_u32(bytes, val_off, is_le)
+          rows_per_strip = if u > 0x7FFFFFFFU {
+            0
+          } else {
+            u.reinterpret_as_int()
+          }
+        } else {
+          let v = tiff_resolve_int_values(bytes, typ, cnt, val_off, is_le)
+          if v.length() > 0 {
+            rows_per_strip = v[0]
+          }
         }
-      }
       279 =>
         strip_byte_counts = tiff_resolve_int_values(
           bytes, typ, cnt, val_off, is_le,
@@ -569,7 +579,11 @@ fn decode_sem_tiff(
     raise DecodeFailed("TIFF: missing StripOffsets")
   }
   let row_bytes = (width * samples_per_pixel * bits + 7) / 8
-  let rps = if rows_per_strip <= 0 { height } else { rows_per_strip }
+  let rps = if rows_per_strip <= 0 || rows_per_strip > height {
+    height
+  } else {
+    rows_per_strip
+  }
   if strip_byte_counts.length() == 0 &&
     compression == 1 &&
     strip_offsets.length() == 1 {
@@ -614,6 +628,9 @@ fn decode_sem_tiff(
     for i = 0; i < expected; i = i + 1 {
       raw.push(strip_bytes[i])
     }
+  }
+  if raw.length() < row_bytes * height {
+    raise DecodeFailed("TIFF: strips cover fewer rows than ImageLength")
   }
 
   // Undo 8-bit horizontal differencing predictor in-place on raw bytes
@@ -1109,7 +1126,8 @@ pub fn otsu_threshold(img : SemImage) -> Double {
   }
   let span = v_max - v_min
   if span <= 1.0e-12 {
-    return v_min
+    // Uniform image: no foreground (threshold_binary uses `>=`).
+    return v_max + 1.0
   }
   let bins = 256
   let hist : Array[Int32] = Array::make(bins, 0)
