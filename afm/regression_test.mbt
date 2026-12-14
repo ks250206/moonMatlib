@@ -51,3 +51,28 @@ test "HHCF with non-square pixels does not mix X and Y distances" {
     assert_true((h.h_r[i] - exact).abs() < 0.05 * exact)
   }
 }
+
+///|
+test "GSF unit A is read as Angstrom" {
+  let hdr = "Gwyddion Simple Field 1.0\nXRes = 2\nYRes = 1\nXReal = 50\nYReal = 25\nXYUnits = A\nZUnits = A\n"
+  let out : Array[Byte] = []
+  for ch in hdr {
+    out.push(ch.to_int().to_byte())
+  }
+  let pad = 4 - out.length() % 4
+  for _k = 0; _k < pad; _k = _k + 1 {
+    out.push(b'\x00')
+  }
+  // float32 LE: 10.0 = 0x41200000, 20.0 = 0x41A00000
+  for
+    b in [
+      b'\x00', b'\x00', b'\x20', b'\x41', b'\x00', b'\x00', b'\xA0', b'\x41',
+    ] {
+    out.push(b)
+  }
+  let img = @afm.parse_gsf_bytes(Bytes::from_array(out))
+  assert_true((img.width_nm - 5.0).abs() < 1.0e-12)
+  assert_true((img.height_nm - 2.5).abs() < 1.0e-12)
+  assert_true((img.z_nm[0] - 1.0).abs() < 1.0e-6)
+  assert_true((img.z_nm[1] - 2.0).abs() < 1.0e-6)
+}

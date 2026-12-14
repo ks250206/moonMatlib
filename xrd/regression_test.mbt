@@ -159,3 +159,51 @@ test "regular grids include the stop value despite floating-point rounding" {
   assert_eq(p.r.length(), 8)
   assert_true((p.r[7] - 1.7).abs() < 1.0e-9)
 }
+
+///|
+fn reg_xrdml(intended_attr : String) -> String {
+  let head =
+    #|<?xml version="1.0" encoding="UTF-8"?>
+    #|<xrdMeasurements><xrdMeasurement>
+  let wl =
+    #|  <kAlpha1 unit="Angstrom">1.540598</kAlpha1>
+    #|  <kAlpha2 unit="Angstrom">1.544426</kAlpha2>
+    #|  <kBeta unit="Angstrom">1.392250</kBeta>
+    #|  <ratioKAlpha2KAlpha1>0.5</ratioKAlpha2KAlpha1>
+    #|</usedWavelength>
+    #|<scan><dataPoints>
+    #|  <positions axis="2Theta" unit="deg"><startPosition>20.0</startPosition><endPosition>20.2</endPosition></positions>
+    #|  <counts unit="counts">1 2 3</counts>
+    #|</dataPoints></scan>
+    #|</xrdMeasurement></xrdMeasurements>
+  "\{head}<usedWavelength\{intended_attr}>\n\{wl}"
+}
+
+///|
+test "XRDML radiation follows usedWavelength intended, with overrides" {
+  let lambda_of = fn(r : @xrd.Radiation?) -> (String, Double) {
+    match r {
+      Some(@xrd.Custom(l)) => ("mono", l)
+      Some(@xrd.Doublet(l1, l2, ratio)) => ("doublet", l1 + l2 + ratio)
+      _ => ("other", 0.0)
+    }
+  }
+  let k_a1 = @xrd.parse_xrdml(reg_xrdml(" intended=\"K-Alpha 1\""))
+  assert_eq(lambda_of(k_a1.radiation), ("mono", 1.540598))
+  let k_a = @xrd.parse_xrdml(reg_xrdml(" intended=\"K-Alpha\""))
+  assert_eq(lambda_of(k_a.radiation), ("doublet", 1.540598 + 1.544426 + 0.5))
+  let none = @xrd.parse_xrdml(reg_xrdml(""))
+  assert_eq(lambda_of(none.radiation).0, "doublet")
+  let k_b = @xrd.parse_xrdml(reg_xrdml(" intended='K-Beta'"))
+  assert_eq(lambda_of(k_b.radiation), ("mono", 1.39225))
+  let forced_mono = @xrd.parse_xrdml(
+    reg_xrdml(" intended=\"K-Alpha\""),
+    radiation=ForceMonochromatic,
+  )
+  assert_eq(lambda_of(forced_mono.radiation), ("mono", 1.540598))
+  let forced_dbl = @xrd.parse_xrdml(
+    reg_xrdml(" intended=\"K-Alpha 1\""),
+    radiation=ForceDoublet,
+  )
+  assert_eq(lambda_of(forced_dbl.radiation).0, "doublet")
+}

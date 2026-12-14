@@ -165,9 +165,10 @@ pub struct CrystalPlotConfig {
   show_axes_triad : Bool
   show_legend : Bool
   show_ellipsoids : Bool
+  ellipsoid_probability : Double
   element_colors : Map[String, String]
 }
-pub fn CrystalPlotConfig::default(preset? : JournalPreset, title? : String, azimuth_deg? : Double, elevation_deg? : Double, view_along? : (Int32, Int32, Int32)?, up_along? : (Int32, Int32, Int32)?, repeat? : (Int32, Int32, Int32), bounds? : FractionalBounds?, bond_cutoff? : Double, hetero_bonds_only? : Bool, polyhedra? : Array[PolyhedronSpec], atom_radius_scale? : Double, show_unit_cell? : Bool, unit_cell_box? : UnitCellBox, show_axes_triad? : Bool, show_legend? : Bool, show_ellipsoids? : Bool) -> Self
+pub fn CrystalPlotConfig::default(preset? : JournalPreset, title? : String, azimuth_deg? : Double, elevation_deg? : Double, view_along? : (Int32, Int32, Int32)?, up_along? : (Int32, Int32, Int32)?, repeat? : (Int32, Int32, Int32), bounds? : FractionalBounds?, bond_cutoff? : Double, hetero_bonds_only? : Bool, polyhedra? : Array[PolyhedronSpec], atom_radius_scale? : Double, show_unit_cell? : Bool, unit_cell_box? : UnitCellBox, show_axes_triad? : Bool, show_legend? : Bool, show_ellipsoids? : Bool, ellipsoid_probability? : Double) -> Self
 
 #derive(@debug.Debug)
 pub struct EisPlotConfig {

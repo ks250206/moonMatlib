@@ -61,7 +61,7 @@ All figures below are generated verbatim by `examples/pub_figure` using `compose
 
 ## VESTA-Style 3D→2D Crystal Renderer (`render_crystal_structure_svg`)
 
-Render any `@crystal.CrystalStructure` with painter's-algorithm depth sorting, specular shaded spheres, bond cylinders, translucent 3D convex-hull coordination polyhedra, **ORTEP 50%-probability thermal ellipsoids** (when `AnisoU` is present), crystallographic `(a, b, c)` orientation triad, and customizable unit-cell / supercell wireframes:
+Render any `@crystal.CrystalStructure` with painter's-algorithm depth sorting, specular shaded spheres, bond cylinders, translucent 3D convex-hull coordination polyhedra, **ORTEP thermal ellipsoids** along the principal axes of `AnisoU` (50% probability by default; set `ellipsoid_probability` for another level, and a smaller `atom_radius_scale` to keep true-size ellipsoids visible), crystallographic `(a, b, c)` orientation triad, and customizable unit-cell / supercell wireframes:
 
 - **Camera control**: spherical angles (`azimuth_deg`, `elevation_deg`) or exact crystallographic viewing directions `view_along=Some((u, v, w))` with optional `up_along=Some((u2, v2, w2))`
 - **Supercell &amp; arbitrary cropping**: `repeat=(nx, ny, nz)` or arbitrary `bounds=Some(FractionalBounds::new(x_min, x_max, y_min, y_max, z_min, z_max))` (or `FractionalBounds::uniform(min, max)`)
@@ -130,9 +130,9 @@ Every SVG string produced by `plot` can be converted directly into vector or ras
 
 | Function | Output | Notes |
 | --- | --- | --- |
-| `export_pdf(svg) -> Bytes raise ExportError` | **PDF 1.4** | True vector graphics, Helvetica/Symbol metrics, direct manuscript submission |
-| `export_eps(svg) -> String raise ExportError` | **EPS 3.0** | Encapsulated PostScript with exact `%%BoundingBox` |
-| `export_png(svg, dpi?) -> Bytes raise ExportError` | **PNG** | Antialiased rasterization at arbitrary DPI (e.g., `dpi=300` or `600`) |
+| `export_pdf(svg) -> Bytes raise ExportError` | **PDF 1.4** | True vector graphics, Helvetica/Symbol metrics, exact per-element fill and stroke opacity, direct manuscript submission |
+| `export_eps(svg) -> String raise ExportError` | **EPS 3.0** | Encapsulated PostScript with exact `%%BoundingBox`; 7-bit ASCII output with WinAnsi-re-encoded Helvetica, so Latin-1 text such as `Å`, `µ`, `·` prints correctly (EPS has no transparency, so translucent paint is pre-blended on white) |
+| `export_png(svg, dpi?) -> Bytes raise ExportError` | **PNG** | Antialiased rasterization at arbitrary DPI (e.g., `dpi=300` or `600`); the DPI is recorded in every raster format (PNG `pHYs`, TIFF resolution tags, JPEG JFIF density, BMP pixels per metre) |
 | `export_tiff(svg, dpi?) -> Bytes raise ExportError` | **TIFF** | High-DPI lossless TIFF required by Nature / ACS / Science |
 | `export_jpeg(svg, dpi?) -> Bytes raise ExportError` | **JPEG** | Compact raster output |
 | `export_bmp(svg, dpi?) -> Bytes raise ExportError` | **BMP** | Uncompressed bitmap |

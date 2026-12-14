@@ -197,6 +197,9 @@ fn split_key_val(line : String, sep : Char) -> (String, String)? {
 }
 
 ///|
+/// Converts a physical length unit to its factor in nm.
+/// `A` is read as Ångström (0.1 nm), as AFM exports use it, not as the SI ampere: these
+/// header fields (`XYUnits`, `ZUnits`, ASCII `# ... Unit`) always describe lengths here.
 fn unit_scale_to_nm(unit_str : String) -> Double raise AfmError {
   let u = to_lower_ascii(trim_ascii(unit_str))
   if u == "m" || u == "meter" || u == "meters" {
@@ -293,8 +296,8 @@ pub fn AfmImage::to_gsf_bytes(self : AfmImage) -> Bytes {
 ///|
 /// Parses a genuine Gwyddion Simple Field (GSF 1.0) binary file into an `AfmImage`.
 /// Validates the `Gwyddion Simple Field 1.0\n` magic line, 1..4 NUL alignment bytes,
-/// strict physical length units (`m`, `mm`, `um`, `µm`, `μm`, `nm`, `pm`, `A`, `Å`, `angstrom`),
-/// and exact IEEE-754 little-endian `float32` payload size.
+/// strict physical length units (`m`, `mm`, `um`, `µm`, `μm`, `nm`, `pm`, `A`, `Å`, `angstrom`;
+/// `A` means Ångström, not ampere), and exact IEEE-754 little-endian `float32` payload size.
 pub fn parse_gsf_bytes(data : Bytes) -> AfmImage raise AfmError {
   let magic_bytes = @utf8.encode(GSF_MAGIC)
   let magic_len = magic_bytes.length()

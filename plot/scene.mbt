@@ -572,6 +572,37 @@ priv struct GState {
 }
 
 ///|
+/// Opacity of one element: its own `opacity` attribute times the enclosing groups' opacity.
+fn element_opacity(
+  attrs : Map[String, String],
+  group_opacity : Double,
+) -> Double {
+  clamp_unit(attrs.get("opacity").bind(parse_f64_opt).unwrap_or(1.0)) *
+  group_opacity
+}
+
+///|
+/// `fill-opacity` / `stroke-opacity` (`key`) of an element times its overall opacity `base`.
+fn channel_opacity(
+  attrs : Map[String, String],
+  key : String,
+  base : Double,
+) -> Double {
+  clamp_unit(attrs.get(key).bind(parse_f64_opt).unwrap_or(1.0)) * base
+}
+
+///|
+fn clamp_unit(v : Double) -> Double {
+  if v.is_nan() || v < 0.0 {
+    0.0
+  } else if v > 1.0 {
+    1.0
+  } else {
+    v
+  }
+}
+
+///|
 fn parse_svg_scene(svg : String) -> Scene raise ExportError {
   let svg_open = find_str(svg, "<svg", 0)
   if svg_open < 0 {
@@ -725,8 +756,7 @@ fn parse_svg_scene(svg : String) -> Scene raise ExportError {
         }
         None => ()
       }
-      let op = attrs.get("opacity").bind(parse_f64_opt).unwrap_or(1.0) *
-        cur.opacity
+      let op = element_opacity(attrs, cur.opacity)
       let st = match attrs.get("stroke") {
         Some(s) => Some(s)
         None => cur.stroke
@@ -766,10 +796,11 @@ fn parse_svg_scene(svg : String) -> Scene raise ExportError {
       let ry = attrs.get("y").bind(parse_f64_opt).unwrap_or(0.0) + cur.ty
       let rw = attrs.get("width").bind(parse_f64_opt).unwrap_or(0.0)
       let rh = attrs.get("height").bind(parse_f64_opt).unwrap_or(0.0)
-      let fop = attrs.get("fill-opacity").bind(parse_f64_opt).unwrap_or(1.0) *
-        cur.opacity
+      let el_op = element_opacity(attrs, cur.opacity)
+      let fop = channel_opacity(attrs, "fill-opacity", el_op)
+      let sop = channel_opacity(attrs, "stroke-opacity", el_op)
       if cls == "axis-frame" {
-        match parse_hex_color(rules.frame_color, cur.opacity) {
+        match parse_hex_color(rules.frame_color, el_op) {
           Some(c) => cmds.push(StrokeRect(rx, ry, rw, rh, c, rules.frame_sw))
           None => ()
         }
@@ -784,7 +815,7 @@ fn parse_svg_scene(svg : String) -> Scene raise ExportError {
         }
         match attrs.get("stroke") {
           Some(ss) =>
-            match parse_hex_color(ss, cur.opacity) {
+            match parse_hex_color(ss, sop) {
               Some(c) => {
                 let sw = attrs
                   .get("stroke-width")
@@ -825,7 +856,12 @@ fn parse_svg_scene(svg : String) -> Scene raise ExportError {
         Some(ds) => parse_dash_array(ds)
         None => []
       }
-      match parse_hex_color(col_str, cur.opacity) {
+      let sop = channel_opacity(
+        attrs,
+        "stroke-opacity",
+        element_opacity(attrs, cur.opacity),
+      )
+      match parse_hex_color(col_str, sop) {
         Some(c) => cmds.push(Line(x1, y1, x2, y2, c, sw, dash))
         None => ()
       }
@@ -842,10 +878,9 @@ fn parse_svg_scene(svg : String) -> Scene raise ExportError {
         .get("stroke-width")
         .bind(parse_f64_opt)
         .unwrap_or(cur.stroke_width.unwrap_or(0.6))
-      let fop = attrs.get("fill-opacity").bind(parse_f64_opt).unwrap_or(1.0) *
-        cur.opacity
-      let sop = attrs.get("stroke-opacity").bind(parse_f64_opt).unwrap_or(1.0) *
-        cur.opacity
+      let el_op = element_opacity(attrs, cur.opacity)
+      let fop = channel_opacity(attrs, "fill-opacity", el_op)
+      let sop = channel_opacity(attrs, "stroke-opacity", el_op)
       let fill_c = parse_hex_color(f_str, fop)
       let stroke_c = parse_hex_color(s_str, sop)
       cmds.push(Circle(cx, cy, r, fill_c, stroke_c, sw))
@@ -860,10 +895,9 @@ fn parse_svg_scene(svg : String) -> Scene raise ExportError {
         let pts = Array::makei(n_pts, fn(k) {
           (vals[k * 2] + cur.tx, vals[k * 2 + 1] + cur.ty)
         })
-        let fop = attrs.get("fill-opacity").bind(parse_f64_opt).unwrap_or(1.0) *
-          cur.opacity
-        let sop = attrs.get("stroke-opacity").bind(parse_f64_opt).unwrap_or(1.0) *
-          cur.opacity
+        let el_op = element_opacity(attrs, cur.opacity)
+        let fop = channel_opacity(attrs, "fill-opacity", el_op)
+        let sop = channel_opacity(attrs, "stroke-opacity", el_op)
         let fill_c = parse_hex_color(attrs.get("fill").unwrap_or("none"), fop)
         let stroke_c = parse_hex_color(
           attrs.get("stroke").unwrap_or("none"),
@@ -886,12 +920,13 @@ fn parse_svg_scene(svg : String) -> Scene raise ExportError {
         let pts = Array::makei(pts_raw.length(), fn(k) {
           (pts_raw[k].0 + cur.tx, pts_raw[k].1 + cur.ty)
         })
-        let fop = attrs.get("fill-opacity").bind(parse_f64_opt).unwrap_or(1.0) *
-          cur.opacity
+        let el_op = element_opacity(attrs, cur.opacity)
+        let fop = channel_opacity(attrs, "fill-opacity", el_op)
+        let sop = channel_opacity(attrs, "stroke-opacity", el_op)
         let fill_c = parse_hex_color(attrs.get("fill").unwrap_or("none"), fop)
         let stroke_c = parse_hex_color(
           attrs.get("stroke").unwrap_or("none"),
-          cur.opacity,
+          sop,
         )
         let sw = attrs.get("stroke-width").bind(parse_f64_opt).unwrap_or(1.0)
         let dash = match attrs.get("stroke-dasharray") {
@@ -936,7 +971,25 @@ fn parse_svg_scene(svg : String) -> Scene raise ExportError {
       let col_str = inline_st
         .get("fill")
         .unwrap_or(attrs.get("fill").unwrap_or(rules.text_color))
-      let col = parse_hex_color(col_str, cur.opacity).unwrap_or({
+      let text_op = {
+        let el_op = clamp_unit(
+            inline_st
+            .get("opacity")
+            .bind(parse_f64_opt)
+            .unwrap_or(attrs.get("opacity").bind(parse_f64_opt).unwrap_or(1.0)),
+          ) *
+          cur.opacity
+        clamp_unit(
+          inline_st
+          .get("fill-opacity")
+          .bind(parse_f64_opt)
+          .unwrap_or(
+            attrs.get("fill-opacity").bind(parse_f64_opt).unwrap_or(1.0),
+          ),
+        ) *
+        el_op
+      }
+      let col = parse_hex_color(col_str, text_op).unwrap_or({
         r: 26,
         g: 26,
         b: 26,

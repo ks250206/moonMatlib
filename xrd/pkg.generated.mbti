@@ -39,7 +39,7 @@ pub fn omega_2theta_to_q(Double, Double, Double) -> (Double, Double) raise XrdEr
 
 pub fn parse_xrd_xy(String) -> ObservedPattern raise XrdError
 
-pub fn parse_xrdml(String) -> ObservedPattern raise XrdError
+pub fn parse_xrdml(String, radiation? : XrdmlRadiation) -> ObservedPattern raise XrdError
 
 pub fn pseudo_voigt_profile(Double, Double, Double) -> Double
 
@@ -463,6 +463,13 @@ pub struct WilliamsonHallResult {
   r_squared : Double
   points : Array[WilliamsonHallPoint]
   fit_y : Array[Double]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum XrdmlRadiation {
+  FollowIntended
+  ForceMonochromatic
+  ForceDoublet
 }
 
 // Type aliases
