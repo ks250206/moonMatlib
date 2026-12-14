@@ -170,7 +170,7 @@ let pdf = @xrd.simulate_pdf(
 ## Experimental Data Parsers
 
 - `parse_xrd_xy(text) -> ObservedPattern` — Parses 2-column `(2theta, I)` or 3-column `(2theta, I, sigma)` delimited XY, XYE, CSV, or TSV files, skipping comment/header lines automatically.
-- `parse_xrdml(xml_text) -> ObservedPattern` — Parses Malvern PANalytical `.xrdml` XML files including scan start/end positions, radiation wavelength, and intensity arrays.
+- `parse_xrdml(xml_text, radiation?) -> ObservedPattern` — Parses Malvern PANalytical `.xrdml` XML files including scan start/end positions, radiation wavelength, and intensity arrays. By default the radiation follows `<usedWavelength intended="...">`: `K-Alpha 1` (Kα1 monochromator) gives a monochromatic `Custom(kAlpha1)`, `K-Alpha` (or no attribute) the Kα1/Kα2 `Doublet`, and `K-Beta` a monochromatic Kβ. Pass `radiation=ForceMonochromatic` or `radiation=ForceDoublet` (`XrdmlRadiation`) to override it.
 
 <Aside type="tip">
   Visualize single-phase Rietveld, multi-phase Rietveld, 2D RSM heatmaps, PDF $G(r)$, and Williamson–Hall plots directly via `ks250206/moonMatlib/plot`.

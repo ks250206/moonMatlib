@@ -411,7 +411,8 @@ test "XPS XY/CSV and VAMAS ISO 14976 (.vms) parsers: work function, inclusion li
   // 1. ISO 14976 NORM VAMAS with Kinetic Energy axis:
   // Al Ka = 1486.6 eV, work_function = 4.5 eV, KE = [1196.8, 1197.3, 1197.8, 1198.3]
   // -> BE = h*nu - KE - phi = [285.3, 284.8, 284.3, 283.8] -> ascending [283.8, 284.3, 284.8, 285.3]
-  // Plus a 2nd block using an ISO 14976 parameter inclusion list (only param 29, 30, 32 included in block 2!)
+  // Plus a 2nd block using an ISO 14976 parameter inclusion list (only params 29 species, 30 transition +
+  // charge, and 31 abscissa included in block 2)
   let vms_norm =
     #|VAMAS Surface Chemical Analysis Standard Data Transfer Format 1988 May 4
     #|MoonMatlib Lab
@@ -426,7 +427,7 @@ test "XPS XY/CSV and VAMAS ISO 14976 (.vms) parsers: work function, inclusion li
     #|3
     #|29
     #|30
-    #|32
+    #|31
     #|0
     #|0
     #|0
@@ -487,6 +488,7 @@ test "XPS XY/CSV and VAMAS ISO 14976 (.vms) parsers: work function, inclusion li
     #|TiO2_Sample
     #|O
     #|1s
+    #|-1
     #|Binding Energy
     #|eV
     #|530.0
@@ -510,7 +512,7 @@ test "XPS XY/CSV and VAMAS ISO 14976 (.vms) parsers: work function, inclusion li
   assert_true(approx(blocks[0].spectrum.binding_energy[2], 284.8, 1.0e-6))
   assert_true(approx(blocks[0].spectrum.binding_energy[3], 285.3, 1.0e-6))
   assert_true(approx(blocks[0].spectrum.intensity[2], 950.0, 1.0e-6))
-  // Block 2 parsed via inclusion list [29, 30, 32], Binding Energy axis preserved without work-function subtraction
+  // Block 2 parsed via inclusion list [29, 30, 31], Binding Energy axis preserved without work-function subtraction
   assert_eq(blocks[1].block_id, "O 1s")
   assert_eq(blocks[1].species, "O")
   assert_eq(blocks[1].transition, "1s")

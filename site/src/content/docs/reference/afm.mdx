@@ -24,7 +24,7 @@ The `afm` package provides Gwyddion-style **Atomic Force Microscopy (AFM)** topo
 
 - `AfmImage::new(nx, ny, width_nm, height_nm, z_nm) -> AfmImage raise AfmError`
 - `img.dx_nm()` / `img.dy_nm()` / `img.get(x, y)`
-- **Gwyddion GSF 1.0 binary I/O**: `parse_gsf_bytes(data)` / `AfmImage::from_gsf_bytes(data)` and `to_gsf_bytes(img)` / `img.to_gsf_bytes()` implement the exact Gwyddion Simple Field 1.0 specification (header, 4-byte NUL alignment, IEEE-754 little-endian `float32` payload) with strict physical length-unit validation (`m`, `mm`, `um`, `µm`, `nm`, `pm`, `Å`).
+- **Gwyddion GSF 1.0 binary I/O**: `parse_gsf_bytes(data)` / `AfmImage::from_gsf_bytes(data)` and `to_gsf_bytes(img)` / `img.to_gsf_bytes()` implement the exact Gwyddion Simple Field 1.0 specification (header, 4-byte NUL alignment, IEEE-754 little-endian `float32` payload) with strict physical length-unit validation (`m`, `mm`, `um`, `µm`, `nm`, `pm`, `Å`; the unit `A` is read as Ångström, not ampere).
 - **ASCII grid serialization**: `from_ascii_grid(text)` / `to_ascii_grid(img)` for plain-text metadata + height matrices.
 
 ## Gwyddion-Style Leveling & Artifact Removal

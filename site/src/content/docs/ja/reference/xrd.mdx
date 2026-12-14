@@ -150,7 +150,7 @@ let pdf = @xrd.simulate_pdf(
 ## 7. 実験データパーサ（XY / XRDML）
 
 - `parse_xrd_xy(text)` — 2 列（$2\theta, I$）または 3 列（$2\theta, I, \sigma$）の XY / XYE / CSV / TSV テキストを `ObservedPattern` へ変換
-- `parse_xrdml(xml_text)` — Malvern PANalytical の `.xrdml` XML 形式（`startPosition` / `endPosition` 走査範囲・線源波長・強度列）を直接パース
+- `parse_xrdml(xml_text, radiation?)` — Malvern PANalytical の `.xrdml` XML 形式（`startPosition` / `endPosition` 走査範囲・線源波長・強度列）を直接パース。線源は既定で `<usedWavelength intended="...">` に従い、`K-Alpha 1`（Kα1 モノクロメータ）は単色 `Custom(kAlpha1)`、`K-Alpha`（または属性なし）は Kα1/Kα2 の `Doublet`、`K-Beta` は単色 Kβ になります。`radiation=ForceMonochromatic` / `radiation=ForceDoublet`（`XrdmlRadiation`）で明示的に切り替えられます。
 
 <Aside type="note" title="単体プロットとマルチパネル連携">
   `RietveldResult`, `MultiPhaseRietveldResult`, `RsmMap`, `PdfPattern`, `WilliamsonHallResult` は、そのまま `@plot` パッケージの専用プロッタ（`plot_rietveld_svg`, `render_rsm_svg`, `render_pdf_svg`, `render_williamson_hall_svg` 等）へ渡すことができます。

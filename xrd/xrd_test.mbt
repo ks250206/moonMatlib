@@ -387,7 +387,14 @@ test "XY/CSV/XYE and Malvern PANalytical XRDML experimental parsers" {
   assert_true(approx(pat_xml.two_theta[2], 20.2, 1.0e-9))
   assert_true(approx(pat_xml.two_theta[4], 20.4, 1.0e-9))
   assert_true(approx(pat_xml.intensity[2], 350.0, 1.0e-9))
+  // intended="K-Alpha 1" (Ka1 monochromator) -> monochromatic Ka1 by default
   match pat_xml.radiation {
+    Some(@xrd.Custom(l1)) => assert_true(approx(l1, 1.540598, 1.0e-6))
+    _ => assert_true(false)
+  }
+  // ... and the Ka1/Ka2 doublet on request
+  let pat_dbl = @xrd.parse_xrdml(xrdml_text, radiation=ForceDoublet)
+  match pat_dbl.radiation {
     Some(@xrd.Doublet(l1, _, r)) => {
       assert_true(approx(l1, 1.540598, 1.0e-6))
       assert_true(approx(r, 0.5, 1.0e-6))

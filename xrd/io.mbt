@@ -256,26 +256,107 @@ fn parse_xml_number_list(inner : String) -> Array[Double] raise XrdError {
 }
 
 ///|
+/// How `parse_xrdml` turns the file's `<usedWavelength>` element into a `Radiation`.
+#derive(Eq, Debug)
+pub(all) enum XrdmlRadiation {
+  /// Follow the `intended` attribute of `<usedWavelength>` (default):
+  /// `"K-Alpha 1"` (Kα1 monochromator) → monochromatic `Custom(kAlpha1)`,
+  /// `"K-Alpha 2"` → `Custom(kAlpha2)`, `"K-Beta"` → `Custom(kBeta)`,
+  /// `"K-Alpha"` or no attribute → `Doublet(kAlpha1, kAlpha2, ratio)`.
+  FollowIntended
+  /// Always monochromatic Kα1: `Custom(kAlpha1)`.
+  ForceMonochromatic
+  /// Always the Kα1/Kα2 doublet when both wavelengths are given (falls back to `Custom(kAlpha1)`).
+  ForceDoublet
+}
+
+///|
+/// Value of attribute `name` in an XML start-tag `header` (`name="v"` or `name='v'`).
+fn xml_attr_value(header : String, name : String) -> String? {
+  for quote in ["\"", "'"] {
+    let key = "\{name}=\{quote}"
+    let p = find_substring(header, key, 0)
+    if p >= 0 {
+      let v0 = p + key.to_array().length()
+      let v1 = find_substring(header, quote, v0)
+      if v1 >= v0 {
+        return Some(slice_chars(header, v0, v1))
+      }
+    }
+  }
+  None
+}
+
+///|
+fn xrdml_radiation(xml : String, mode : XrdmlRadiation) -> Radiation? {
+  let (intended, wl_xml) = match
+    extract_xml_tag_with_header(xml, "usedWavelength") {
+    Some((header, inner, _)) => (xml_attr_value(header, "intended"), inner)
+    None => (None, xml)
+  }
+  let ka1 = parse_xml_double_tag(wl_xml, "kAlpha1")
+  let ka2 = parse_xml_double_tag(wl_xml, "kAlpha2")
+  let doublet = fn() -> Radiation? {
+    match (ka1, ka2) {
+      (Some(l1), Some(l2)) => {
+        let ratio = parse_xml_double_tag(wl_xml, "ratioKAlpha2KAlpha1").unwrap_or(
+          0.5,
+        )
+        if ratio > 0.0 {
+          Some(Doublet(l1, l2, ratio))
+        } else {
+          Some(Custom(l1))
+        }
+      }
+      (Some(l1), None) => Some(Custom(l1))
+      _ => None
+    }
+  }
+  let mono = fn(l : Double?) -> Radiation? {
+    match l {
+      Some(v) => Some(Custom(v))
+      None => ka1.map(fn(v) { Custom(v) })
+    }
+  }
+  match mode {
+    ForceMonochromatic => mono(ka1)
+    ForceDoublet => doublet()
+    FollowIntended => {
+      // Normalize e.g. "K-Alpha 1" / "K-Alpha1" / "Kalpha 1" to "kalpha1".
+      let key = StringBuilder()
+      for ch in intended.unwrap_or("") {
+        if ch != ' ' && ch != '-' && ch != '_' {
+          key.write_char(
+            if ch >= 'A' && ch <= 'Z' {
+              (ch.to_int() + 32).unsafe_to_char()
+            } else {
+              ch
+            },
+          )
+        }
+      }
+      match key.to_string() {
+        "kalpha1" => mono(ka1)
+        "kalpha2" => mono(ka2)
+        "kbeta" => mono(parse_xml_double_tag(wl_xml, "kBeta"))
+        _ => doublet()
+      }
+    }
+  }
+}
+
+///|
 /// Parses a Malvern PANalytical `.xrdml` XML powder diffraction file.
 /// Supports `<usedWavelength>`, `<positions axis="2Theta">` (`startPosition`/`endPosition` or `listPositions`),
 /// `<intensities>` or `<counts>`, and returns the first scan's `ObservedPattern`.
-pub fn parse_xrdml(xml : String) -> ObservedPattern raise XrdError {
-  // Optional wavelength extraction
-  let radiation : Radiation? = match
-    (parse_xml_double_tag(xml, "kAlpha1"), parse_xml_double_tag(xml, "kAlpha2")) {
-    (Some(l1), Some(l2)) => {
-      let ratio = parse_xml_double_tag(xml, "ratioKAlpha2KAlpha1").unwrap_or(
-        0.5,
-      )
-      if ratio > 0.0 {
-        Some(Doublet(l1, l2, ratio))
-      } else {
-        Some(Custom(l1))
-      }
-    }
-    (Some(l1), None) => Some(Custom(l1))
-    _ => None
-  }
+/// The radiation follows `<usedWavelength intended="...">` by default (`K-Alpha 1` = monochromatic
+/// Kα1, `K-Alpha` = Kα1/Kα2 doublet); pass `radiation=ForceMonochromatic` or
+/// `radiation=ForceDoublet` to override it.
+pub fn parse_xrdml(
+  xml : String,
+  radiation~ : XrdmlRadiation = FollowIntended,
+) -> ObservedPattern raise XrdError {
+  let radiation : Radiation? = xrdml_radiation(xml, radiation)
   let dp_block = match extract_xml_tag_content(xml, "dataPoints") {
     Some((inner, _)) => inner
     None => raise InvalidRange("XRDML file missing <dataPoints> element")

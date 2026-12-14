@@ -22,7 +22,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 - `AfmImage::new(nx, ny, width_nm, height_nm, z_nm)` — バリデーション付きコンストラクタ
 - `AfmImage::get(x, y)` / `dx_nm()` / `dy_nm()` — 画素高さ参照と X/Y 画素ピッチ取得
-- `parse_gsf_bytes(data)` / `to_gsf_bytes(img)` — **Gwyddion Simple Field（GSF 1.0）バイナリ仕様**（ヘッダ・4 バイト NUL パディング・IEEE-754 LE `float32` ペイロード・厳密単位検証 `m/mm/µm/nm/pm/Å`）の読み書き
+- `parse_gsf_bytes(data)` / `to_gsf_bytes(img)` — **Gwyddion Simple Field（GSF 1.0）バイナリ仕様**（ヘッダ・4 バイト NUL パディング・IEEE-754 LE `float32` ペイロード・厳密単位検証 `m/mm/µm/nm/pm/Å`。単位 `A` はアンペアではなく Å として解釈）の読み書き
 - `AfmImage::from_ascii_grid(text)` / `to_ascii_grid(img)` — テキストヘッダ＋ASCII 行列形式の読み書き
 
 ## 2. レベリング・走査線補正・スカー除去

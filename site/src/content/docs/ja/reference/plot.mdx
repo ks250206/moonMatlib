@@ -40,7 +40,7 @@ import { Aside } from '@astrojs/starlight/components';
 - **表示範囲制御**: `repeat=(nx, ny, nz)` によるスーパーセル展開、または `bounds=Some(FractionalBounds::new(...))` / `FractionalBounds::uniform(-0.1, 1.1)` による任意分率座標ボックス切り出し。
 - **単位胞枠線（`UnitCellBox`）**: `SingleUnitCell` / `SupercellBox` / `Both` / `Hidden`。
 - **結晶方位カメラ**: 方位角・仰角（`azimuth_deg`, `elevation_deg`）に加えて、任意の晶帯軸・結晶方向から眺める `view_along=Some((u, v, w))` および上方向指定 `up_along`。
-- **配位多面体と ORTEP 楕円体**: 3D 凸包による半透明配位多面体（`PolyhedronSpec::new(center_el, ligand_el, max_bond, color?, opacity?)`）、鏡面ハイライト付き原子球、異方性温度因子 `AnisoU` からの 50% 確率 ORTEP 熱振動楕円体（`show_ellipsoids=true`）、結晶軸トライアド `(a, b, c)` と凡例。
+- **配位多面体と ORTEP 楕円体**: 3D 凸包による半透明配位多面体（`PolyhedronSpec::new(center_el, ligand_el, max_bond, color?, opacity?)`）、鏡面ハイライト付き原子球、異方性温度因子 `AnisoU` の主軸方向に描く ORTEP 熱振動楕円体（`show_ellipsoids=true`。既定は 50% 確率で、`ellipsoid_probability` で確率を変更可能。実寸で描くため、原子球に隠れる場合は `atom_radius_scale` を小さくしてください）、結晶軸トライアド `(a, b, c)` と凡例。
 
 ```moonbit
 let crystal_svg = @plot.render_crystal_structure_svg(
@@ -85,9 +85,9 @@ let crystal_svg = @plot.render_crystal_structure_svg(
 | API | 出力形式 | 戻り値型 | 備考 |
 | :--- | :--- | :--- | :--- |
 | SVG そのまま | SVG 1.1 | `String` | ブラウザ・Illustrator で直接編集可能 |
-| `export_pdf(svg)` | **PDF 1.4**（ベクタ） | `Bytes` | 論文投稿用ネイティブベクタ PDF |
-| `export_eps(svg)` | **EPS 3.0**（ベクタ） | `String` | LaTeX / 出版社向け Encapsulated PostScript |
-| `export_png(svg, dpi?)` | **PNG**（アンチエイリアス） | `Bytes` | デフォルト高 DPI（例: `dpi=300`） |
+| `export_pdf(svg)` | **PDF 1.4**（ベクタ） | `Bytes` | 論文投稿用ネイティブベクタ PDF。要素ごとの塗り・線の不透明度をそのまま反映 |
+| `export_eps(svg)` | **EPS 3.0**（ベクタ） | `String` | LaTeX / 出版社向け Encapsulated PostScript。7 bit ASCII 出力で Helvetica を WinAnsi に再エンコードし、`Å`・`µ`・`·` などの Latin-1 文字も正しく表示（EPS は透明度を持たないため半透明色は白地に合成） |
+| `export_png(svg, dpi?)` | **PNG**（アンチエイリアス） | `Bytes` | デフォルト高 DPI（例: `dpi=300`）。DPI はすべてのラスタ形式に記録（PNG `pHYs`・TIFF 解像度タグ・JPEG JFIF 密度・BMP ピクセル/メートル） |
 | `export_tiff(svg, dpi?)` | **TIFF** | `Bytes` | 多くのジャーナルが要求する高解像度 TIFF |
 | `export_jpeg(svg, dpi?)` / `export_bmp(svg, dpi?)` | **JPEG / BMP** | `Bytes` | スライド・プレビュー用途 |
 | `export_image(svg, format, dpi?)` | 統一ディスパッチ | `Bytes` | `ExportFormat`: `Svg`, `Pdf`, `Eps`, `Png`, `Tiff`, `Jpeg`, `Bmp` |

@@ -282,7 +282,8 @@ pub fn parse_vamas(text : String) -> Array[VamasBlock] raise XpsError {
   let mut abs_start = 0.0
   let mut abs_step = 1.0
   let mut n_vars = 1
-  // Parse each block sequentially (ISO 14976 block layout with 40 optional parameters)
+  // Parse each block sequentially (ISO 14976 block layout with 40 optional parameters;
+  // numbered as in ISO 14976 / xylib, so inclusion and exclusion lists pick the right lines)
   for b = 0; b < n_blocks; b = b + 1 {
     if idx >= lines.length() {
       break
@@ -359,10 +360,11 @@ pub fn parse_vamas(text : String) -> Array[VamasBlock] raise XpsError {
       ) {
       idx += 2
     }
-    // Param 18: first linescan start x, y, finish x, y (MAPSV / MAPSVDP / SEM)
+    // Param 18: first linescan start x, y, finish x, y and last linescan finish x, y
+    // (6 lines; MAPSV / MAPSVDP / SEM)
     if has_p(18) &&
       (exp_mode == "mapsv" || exp_mode == "mapsvdp" || exp_mode == "sem") {
-      idx += 4
+      idx += 6
     }
     // Param 19: analysis source polar angle
     if has_p(19) {
@@ -410,17 +412,13 @@ pub fn parse_vamas(text : String) -> Array[VamasBlock] raise XpsError {
       species = trim_ascii(lines[idx])
       idx += 1
     }
-    // Param 30: transition/charge state label
+    // Param 30: transition/charge state label + charge of detected particle (-1 for electrons)
     if has_p(30) {
       transition = trim_ascii(lines[idx])
-      idx += 1
+      idx += 2
     }
-    // Param 31: charge of detected particle (-1 for electrons)
-    if has_p(31) {
-      idx += 1
-    }
-    // Param 32: abscissa label, units, start, increment (REGULAR scan mode)
-    if has_p(32) && scan_mode == "regular" {
+    // Param 31: abscissa label, units, start, increment (REGULAR scan mode)
+    if has_p(31) && scan_mode == "regular" {
       abscissa_label = to_lower_ascii(trim_ascii(lines[idx]))
       idx += 1
       idx += 1 // abscissa units (e.g. eV)
@@ -429,19 +427,19 @@ pub fn parse_vamas(text : String) -> Array[VamasBlock] raise XpsError {
       abs_step = parse_double_line(lines, idx)
       idx += 1
     }
-    // Param 33: number of corresponding variables + (label, units) per variable
-    if has_p(33) {
+    // Param 32: number of corresponding variables + (label, units) per variable
+    if has_p(32) {
       n_vars = parse_int_line(lines, idx)
       idx += 1 + 2 * n_vars
     }
-    // Param 34..37: signal mode, collection time, num scans, signal time correction
-    for k = 34; k <= 37; k = k + 1 {
+    // Params 33..36: signal mode, collection time, num scans, signal time correction
+    for k = 33; k <= 36; k = k + 1 {
       if has_p(k) {
         idx += 1
       }
     }
-    // Param 38: sputtering source (7 lines; depth-profile modes for electron/photon techniques)
-    if has_p(38) &&
+    // Param 37: sputtering source (7 lines; depth-profile modes for electron/photon techniques)
+    if has_p(37) &&
       (
         exp_mode == "sdp" ||
         exp_mode == "mapdp" ||
@@ -458,9 +456,13 @@ pub fn parse_vamas(text : String) -> Array[VamasBlock] raise XpsError {
       ) {
       idx += 7
     }
-    // Param 39: sample normal polar tilt, azimuth, sample rotation angle (3 lines)
+    // Param 38: sample normal polar angle of tilt, tilt azimuth (2 lines)
+    if has_p(38) {
+      idx += 2
+    }
+    // Param 39: sample rotation angle
     if has_p(39) {
-      idx += 3
+      idx += 1
     }
     // Param 40: additional numerical parameters
     if has_p(40) {
