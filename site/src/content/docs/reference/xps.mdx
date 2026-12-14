@@ -1,6 +1,6 @@
 ---
 title: xps — X-ray Photoelectron Spectroscopy
-description: Complete API reference for ks250206/moonMatlib/xps covering Linear/Shirley/Tougaard backgrounds, Weideman Faddeeva Voigt/GL/SGL/Doniach-Šunjić lineshapes, spin-orbit doublet fitting, Scofield RSF quantification, and XY/VAMAS ISO 14976 parsers.
+description: Exhaustive API reference for ks250206/moonMatlib/xps covering spectrum preprocessing, Linear/Shirley/Tougaard backgrounds, Weideman Faddeeva Voigt/GL/SGL/Doniach-Šunjić lineshapes, spin-orbit doublet fitting, Scofield Al/Mg Kα RSF quantification, and XY/VAMAS ISO 14976 parsers.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -11,75 +11,42 @@ import { Aside } from '@astrojs/starlight/components';
 
 | Target | Status | Notes |
 | --- | --- | --- |
-| `wasm-gc` | ✅ Supported | Browser / Node / Wasmtime |
+| `wasm-gc` | ✅ Supported | Browser / Node / Wasmtime (pure MoonBit) |
 | `wasm` (linear) | ✅ Supported | Pure MoonBit |
 | `js` | ✅ Supported | Browser / Node.js / Deno / Bun |
 | `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — pure MoonBit, zero external C FFI |
 
-The `xps` package provides laboratory-grade X-ray Photoelectron Spectroscopy (XPS) analysis in pure MoonBit: spectrum normalization &amp; charge calibration, **Linear / iterative Shirley / Tougaard** backgrounds, high-accuracy **Weideman Faddeeva Voigt**, CasaXPS **GL/SGL**, and metallic **Doniach–Šunjić** lineshapes, **spin-orbit doublet-constrained deconvolution**, **Scofield RSF** atomic-% quantification, and **XY / VAMAS ISO 14976** parsers.
+The `xps` package provides a complete, laboratory-grade X-ray Photoelectron Spectroscopy (XPS) analysis suite in pure MoonBit: automatic binding-energy ordering &amp; C 1s charge referencing, **Linear / iterative Shirley (1972) / Tougaard (1989/1997)** backgrounds, high-precision **Weideman Faddeeva Voigt**, CasaXPS **GL/SGL**, and dual-scale Gauss–Legendre convolved **Doniach–Šunjić** lineshapes, **spin-orbit doublet-constrained multi-peak deconvolution**, **Scofield (1976) Al Kα &amp; Mg Kα RSF** atomic-percent quantification with IMFP kinetic-energy scaling, and **XY / VAMAS ISO 14976** experimental parsers.
 
-## Spectrum Model & Preprocessing
+---
 
-`XpsSpectrum` normalizes arbitrary ascending or descending binding-energy grids automatically and supports standard laboratory X-ray sources (`XpsSource::AlKa` $1486.6\;\text{eV}$, `MgKa` $1253.6\;\text{eV}$, `AgLa`, `CrKa`, `Custom(ev)`):
-
-- `XpsSpectrum::new(binding_energy, intensity, source?) -> XpsSpectrum raise XpsError`
-- `binding_energy_grid(start, end, step) -> Array[Double]`
-- `spec.calibrate_c1s(measured_c1s_be, reference_be?)` — Charge-shift calibration (default reference `284.8` eV)
-- `spec.shift_energy(delta_ev)` / `spec.slice(be_min, be_max)` / `spec.kinetic_energy(work_function?)`
-- `spec.smooth_savgol(window?, degree?, derivative?)` — Savitzky–Golay smoothing and derivative evaluation via `Qjoy127/moonspectralprep`
-
-## Background Models
-
-Three inelastic-scattering background models are provided, returning a `BackgroundResult` (`kind`, `baseline`, `corrected`, `iterations`, `converged`):
-
-| Function | Model | Notes |
-| --- | --- | --- |
-| `linear_background(spec, endpoint_avg?)` | Linear chord | Averages `endpoint_avg` points at both ends |
-| `shirley_background(spec, max_iterations?, tolerance?, endpoint_avg?, smart?)` | Iterative Shirley (1972) | `smart=true` prevents the baseline from exceeding the measured spectrum |
-| `tougaard_background(spec, params?, endpoint_avg?)` | Tougaard (1989/1997) universal cross-section | Supports `TougaardParams::universal(b?, c?, d?, auto_scale_b?)` and `TougaardParams::polymer(auto_scale_b?)` |
-
-The universal Tougaard loss function uses:
-
-$$
-K(T) = \frac{B \, T}{(C - T^2)^2 + D \, T^2}, \qquad B_{\text{bg}}(E) = B_{\text{end}} + \int_{E_{\min}}^{E} K(E - E') \, \left[I(E') - B_{\text{end}}\right] dE'
-$$
-
-## Special Functions & Peak Lineshapes
-
-High-precision special functions are exported directly alongside area-normalized lineshapes:
-
-- **Faddeeva &amp; error functions**: `faddeeva(x, y) -> (Double, Double)` (Weideman 1994 32-term rational expansion accurate to $\sim 10^{-14}$), `erfcx(x)`, `erfc(x)`, `erf(x)`
-- **Lineshape functions**:
-  - `gaussian(dx, fwhm)` &amp; `lorentzian(dx, fwhm)`
-  - `voigt_profile(dx, sigma, gamma)` &amp; `voigt_fwhm(sigma, gamma)` — Exact Voigt via `faddeeva`
-  - `gl_profile(dx, fwhm, m)` — CasaXPS Gaussian–Lorentzian product $\text{GL}(m)$
-  - `sgl_profile(dx, fwhm, m)` — CasaXPS Gaussian–Lorentzian sum $\text{SGL}(m)$
-  - `doniach_sunjic_raw(dx, gamma, alpha)` &amp; `doniach_sunjic_voigt(dx, fwhm_g, gamma, alpha)` — Gaussian-convolved metallic asymmetric Doniach–Šunjić profile
-  - `asymmetric_gl_profile(dx, fwhm, m, alpha)`
-  - Unified evaluator: `eval_lineshape(shape, dx, area, fwhm, mixing, asymmetry)` for `Lineshape::{SGL, GL, Voigt, DoniachSunjic, AsymmetricGL}`.
-
-## Spin-Orbit Doublet Fitting (`fit_xps`)
-
-Build singlets via `PeakSpec::singlet(...)` or physically constrained spin-orbit doublets via `add_spin_orbit_doublet(...)` (using quantum-mechanical degeneracy constants `DOUBLET_RATIO_P = 0.5`, `DOUBLET_RATIO_D = 2/3`, `DOUBLET_RATIO_F = 0.75`, plus optional `fwhm_ratio` for Coster–Kronig broadening of the $2p_{1/2}$ partner):
+## Quick Start
 
 ```moonbit
+// 1. Parse or construct an XPS spectrum and charge-reference to adventitious C 1s (284.8 eV)
+let raw = @xps.parse_xps_xy(xy_text, source=@xps.AlKa)
+let calibrated = raw.calibrate_c1s(285.3) // measured C 1s -> 284.8 eV
+let region = calibrated.slice(453.0, 468.0)
+
+// 2. Define a physically constrained Ti 2p spin-orbit doublet (2p3/2 + 2p1/2)
 let peaks : Array[@xps.PeakSpec] = []
 @xps.add_spin_orbit_doublet(
   peaks,
   "Ti^{4+} 2p_{3/2}",
   "Ti^{4+} 2p_{1/2}",
-  458.5,            // initial 2p3/2 BE (eV)
-  11000.0,          // initial 2p3/2 area
-  1.25,             // initial FWHM (eV)
-  5.72,             // spin-orbit splitting ΔE (eV)
+  458.6,
+  12000.0,
+  1.25,
+  5.72,
   @xps.DOUBLET_RATIO_P,
   shape=@xps.Voigt,
   mixing=0.35,
-  fwhm_ratio=1.35,  // Coster-Kronig broadening of 2p1/2
+  fwhm_ratio=1.35, // Coster-Kronig broadening on 2p1/2
 )
 
-let res = @xps.fit_xps(
-  spectrum,
+// 3. Subtract smart Shirley background and fit constrained peaks
+let fit = @xps.fit_xps(
+  region,
   peaks,
   options=@xps.XpsFitOptions::default(
     background=@xps.Shirley,
@@ -87,32 +54,1193 @@ let res = @xps.fit_xps(
     smart_shirley=true,
   ),
 )
-// res.peaks, res.background, res.y_calc, res.y_envelope, res.rmse, res.r_squared, res.parameter_esds
-```
 
-Each `PeakSpec` parameter (`center`, `area`, `fwhm`, `mixing`, `asymmetry`) is controlled by a `ParamBound` (`ParamBound::free`, `ParamBound::fixed`, `ParamBound::bounded`) and optional `DoubletLink`. Synthetic spectra can be generated with `simulate_xps(be, peaks, baseline?, source?)`.
-
-## Scofield RSF Atomic-Percent Quantification
-
-`quantify_atomic_percent` converts fitted peak areas into surface atomic concentrations using built-in **Scofield (1976)** relative sensitivity factors (`lookup_orbital(name) -> OrbitalRef`), analyzer transmission, and inelastic mean free path (IMFP) kinetic-energy scaling ($E_k^{\text{imfp\_exponent}}$):
-
-```moonbit
-let q = @xps.quantify_atomic_percent(
+// 4. Quantify surface atomic composition with Al Ka Scofield RSF and IMFP scaling (E_K^0.7)
+let ti_area = fit.peaks[0].integrated_area + fit.peaks[1].integrated_area
+let quant = @xps.quantify_atomic_percent(
   [
     @xps.QuantificationInput::new("Ti", "Ti 2p", ti_area),
-    @xps.QuantificationInput::new("O", "O 1s", o_area),
+    @xps.QuantificationInput::new("O", "O 1s", o1s_area),
   ],
   source=@xps.AlKa,
   work_function=4.5,
-  imfp_exponent=0.6,
 )
-// Each QuantificationResult provides: label, orbital, rsf, normalized_intensity, atomic_percent
 ```
 
-## Experimental Parsers: XY & VAMAS ISO 14976
+---
 
-- `parse_xps_xy(text, source?) -> XpsSpectrum` — Parses 2-column XY / CSV / TSV exports with automatic header skipping and BE ordering normalization.
-- `parse_vamas(text) -> Array[VamasBlock]` — Parses multi-region **VAMAS ISO 14976 (`.vms`)** files, extracting `block_id`, `sample_id`, `species`, `transition`, and `spectrum` with automatic Kinetic-to-Binding Energy conversion.
+## Constants & Errors
+
+### Spin-Orbit Doublet Area Ratio Constants
+
+Theoretical quantum-mechanical degeneracy ratios $I_{j - 1/2} / I_{j + 1/2} = (2(j - 1/2) + 1) / (2(j + 1/2) + 1)$ for constraining spin-orbit doublet partner peak areas:
+
+```moonbit
+pub const DOUBLET_RATIO_P : Double = 0.5                 // p1/2 : p3/2 = 1 : 2
+pub const DOUBLET_RATIO_D : Double = 0.6666666666666666  // d3/2 : d5/2 = 2 : 3
+pub const DOUBLET_RATIO_F : Double = 0.75                // f5/2 : f7/2 = 3 : 4
+```
+
+| Constant | Value | Orbital Doublet | Degeneracy Ratio |
+| --- | --- | --- | --- |
+| `DOUBLET_RATIO_P` | `0.5` | $p_{1/2} : p_{3/2}$ | $1 : 2$ |
+| `DOUBLET_RATIO_D` | `0.6666666666666666` ($2/3$) | $d_{3/2} : d_{5/2}$ | $2 : 3$ |
+| `DOUBLET_RATIO_F` | `0.75` ($3/4$) | $f_{5/2} : f_{7/2}$ | $3 : 4$ |
+
+### `XpsError`
+
+```moonbit
+#derive(Eq, Debug)
+pub(all) suberror XpsError {
+  InvalidSpectrum(String)
+  InvalidBackground(String)
+  InvalidPeak(String)
+  FitFailed(String)
+  UnknownOrbital(String)
+}
+```
+
+| Variant | Description |
+| --- | --- |
+| `InvalidSpectrum(String)` | Raised for malformed spectra (fewer than 2 points, mismatched array lengths, non-finite values, non-monotonic energy axes, invalid VAMAS/XY syntax, non-positive kinetic energy, or invalid quantification inputs). |
+| `InvalidBackground(String)` | Raised for invalid background parameters (e.g. `max_iterations < 1`, `tolerance <= 0.0`, Tougaard `c <= 0.0`, or `d < 0.0`). |
+| `InvalidPeak(String)` | Raised for invalid peak specifications (e.g. empty peak list, out-of-range `DoubletLink.parent_index`, self-referencing links, or inconsistent parameter bounds). |
+| `FitFailed(String)` | Raised when nonlinear least-squares optimization in `fit_xps` fails to produce a valid solution. |
+| `UnknownOrbital(String)` | Raised by `lookup_orbital` / `lookup_orbital_rsf` / `quantify_atomic_percent` when the requested orbital is not in the built-in Scofield (1976) table and no `rsf_override` is provided. |
+
+---
+
+## Complete Types Reference
+
+### Enums
+
+#### `XpsSource`
+
+Standard laboratory and HAXPES X-ray excitation sources.
+
+```moonbit
+#derive(Eq, Debug)
+pub(all) enum XpsSource {
+  AlKa           // 1486.68 eV
+  MgKa           // 1253.64 eV
+  AgLa           // 2984.3 eV
+  CrKa           // 5414.7 eV
+  Custom(Double) // Custom photon energy in eV
+}
+```
+
+#### `BackgroundKind`
+
+Selects the inelastic-scattering background subtraction model during fitting or inspection.
+
+```moonbit
+#derive(Eq, Debug)
+pub(all) enum BackgroundKind {
+  None
+  Linear
+  Shirley
+  Tougaard
+}
+```
+
+#### `Lineshape`
+
+Selects the analytical or convolved peak profile model.
+
+```moonbit
+#derive(Eq, Debug)
+pub(all) enum Lineshape {
+  SGL            // CasaXPS Sum Gaussian-Lorentzian SGL(m), m in [0, 1]
+  GL             // CasaXPS Product Gaussian-Lorentzian GL(m), m in [0, 1]
+  Voigt          // Exact Faddeeva Voigt profile (mixing partitions FWHM via Olivero-Longbothum)
+  DoniachSunjic  // Gaussian-convolved Doniach-Sunjic metallic profile (asymmetry = alpha)
+  AsymmetricGL   // GL(m) with exponential high-BE tail (asymmetry = alpha)
+}
+```
+
+### Structs
+
+#### `XpsSpectrum`
+
+XPS spectrum normalized internally to strictly ascending binding energy (eV) for consistent numerical integration and fitting. Input constructors accept either ascending or conventional descending BE order.
+
+```moonbit
+#derive(Debug)
+pub struct XpsSpectrum {
+  binding_energy : Array[Double]
+  intensity : Array[Double]
+  source : XpsSource
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `binding_energy` | `Array[Double]` | $\text{eV}$ | Strictly ascending binding energy grid $E_B$. |
+| `intensity` | `Array[Double]` | $\text{counts}$ or $\text{cps}$ | Measured photoelectron intensity corresponding to `binding_energy`. |
+| `source` | `XpsSource` | — | Excitation X-ray source associated with the spectrum. |
+
+#### `BackgroundResult`
+
+Output returned by `linear_background`, `shirley_background`, `tougaard_background`, and embedded in `XpsFitResult`.
+
+```moonbit
+#derive(Debug)
+pub struct BackgroundResult {
+  kind : BackgroundKind
+  baseline : Array[Double]
+  corrected : Array[Double]
+  iterations : Int32
+  converged : Bool
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `kind` | `BackgroundKind` | Background model used (`None`, `Linear`, `Shirley`, or `Tougaard`). |
+| `baseline` | `Array[Double]` | Computed background baseline $B(E_i)$ on the spectrum grid. |
+| `corrected` | `Array[Double]` | Background-subtracted intensity $I(E_i) - B(E_i)$. |
+| `iterations` | `Int32` | Number of iterations performed (`1` for Linear/Tougaard, iteration count for Shirley). |
+| `converged` | `Bool` | `true` if the calculation converged within `tolerance`. |
+
+#### `TougaardParams`
+
+Parameters for the Tougaard (1989/1997) universal inelastic scattering cross-section $K(T)$.
+
+```moonbit
+#derive(Eq, Debug)
+pub struct TougaardParams {
+  b : Double
+  c : Double
+  d : Double
+  auto_scale_b : Bool
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `b` | `Double` | $\text{eV}^2$ | Scaling factor $B$ (universal metals/oxides: `2866.0`, polymers: `1000.0`). |
+| `c` | `Double` | $\text{eV}^2$ | Parameter $C$ (universal metals/oxides: `1643.0`, polymers: `551.0`). |
+| `d` | `Double` | $\text{eV}^2$ | Optional 3rd parameter $D$. `0.0` selects the 2-parameter Tougaard (1989) form $K(T) = B T / (C + T^2)^2$; $D > 0$ selects the 3-parameter Tougaard (1997) form $K(T) = B T / ((C - T^2)^2 + D T^2)$. |
+| `auto_scale_b` | `Bool` | — | When `true`, rescales $B$ automatically so the Tougaard baseline meets the high-BE endpoint intensity. |
+
+#### `ParamBound`
+
+Constraint specification for a single peak parameter during optimization.
+
+```moonbit
+#derive(Eq, Debug)
+pub struct ParamBound {
+  initial : Double
+  lower : Double?
+  upper : Double?
+  fixed : Bool
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `initial` | `Double` | Initial guess (or fixed value when `fixed == true`). |
+| `lower` | `Double?` | Optional lower bound (`None` = unbounded below). |
+| `upper` | `Double?` | Optional upper bound (`None` = unbounded above). |
+| `fixed` | `Bool` | If `true`, parameter is held constant at `initial`. |
+
+#### `DoubletLink`
+
+Physical constraint linking a spin-orbit doublet partner peak (higher BE, $j - 1/2$) to its parent peak (lower BE, $j + 1/2$).
+
+```moonbit
+#derive(Eq, Debug)
+pub struct DoubletLink {
+  parent_index : Int32
+  delta_be : Double
+  area_ratio : Double
+  fwhm_ratio : Double
+  share_mixing : Bool
+  share_asymmetry : Bool
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `parent_index` | `Int32` | — | 0-based index of the parent `PeakSpec` in the `peaks` array. |
+| `delta_be` | `Double` | $\text{eV}$ | Fixed spin-orbit splitting $E_{B,\text{partner}} - E_{B,\text{parent}}$ (typically $> 0$). |
+| `area_ratio` | `Double` | — | Fixed area ratio $\text{Area}_{\text{partner}} / \text{Area}_{\text{parent}}$ (e.g. `DOUBLET_RATIO_P`). |
+| `fwhm_ratio` | `Double` | — | Fixed FWHM ratio $\text{FWHM}_{\text{partner}} / \text{FWHM}_{\text{parent}}$ (`1.0` normally; $> 1.0$ for Coster–Kronig broadening). |
+| `share_mixing` | `Bool` | — | If `true`, partner inherits the parent's `mixing` parameter. |
+| `share_asymmetry` | `Bool` | — | If `true`, partner inherits the parent's `asymmetry` parameter. |
+
+#### `PeakSpec`
+
+Full specification of an XPS peak component for `fit_xps` or `simulate_xps`.
+
+```moonbit
+#derive(Eq, Debug)
+pub struct PeakSpec {
+  name : String
+  shape : Lineshape
+  center : ParamBound
+  area : ParamBound
+  fwhm : ParamBound
+  mixing : ParamBound
+  asymmetry : ParamBound
+  link : DoubletLink?
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `name` | `String` | Component label (e.g. `"C-C 1s"`, `"Ti^{4+} 2p_{3/2}"`). |
+| `shape` | `Lineshape` | Peak profile family (`SGL`, `GL`, `Voigt`, `DoniachSunjic`, `AsymmetricGL`). |
+| `center` | `ParamBound` | Peak binding energy position $E_0$ ($\text{eV}$). |
+| `area` | `ParamBound` | Peak area parameter ($\text{counts}\cdot\text{eV}$). |
+| `fwhm` | `ParamBound` | Total full width at half maximum ($\text{eV}$). |
+| `mixing` | `ParamBound` | Lorentzian mixing fraction $m \in [0, 1]$. |
+| `asymmetry` | `ParamBound` | Asymmetry / singularity index $\alpha$ (`DoniachSunjic`: $[0, 0.49]$, `AsymmetricGL`: $[0, 0.95]$). |
+| `link` | `DoubletLink?` | Optional spin-orbit link to a parent peak (`None` for independent singlets/parents). |
+
+#### `FittedPeak`
+
+Resolved parameters and evaluated curve for a single fitted component.
+
+```moonbit
+#derive(Debug)
+pub struct FittedPeak {
+  name : String
+  shape : Lineshape
+  center_be : Double
+  area : Double
+  fwhm : Double
+  mixing : Double
+  asymmetry : Double
+  integrated_area : Double
+  curve : Array[Double]
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `name` | `String` | — | Component name copied from `PeakSpec`. |
+| `shape` | `Lineshape` | — | Lineshape used. |
+| `center_be` | `Double` | $\text{eV}$ | Optimized binding energy center $E_0$. |
+| `area` | `Double` | $\text{counts}\cdot\text{eV}$ | Optimized analytical area parameter. |
+| `fwhm` | `Double` | $\text{eV}$ | Optimized total FWHM. |
+| `mixing` | `Double` | — | Optimized Lorentzian fraction $m$. |
+| `asymmetry` | `Double` | — | Optimized asymmetry parameter $\alpha$. |
+| `integrated_area` | `Double` | $\text{counts}\cdot\text{eV}$ | Trapezoidally integrated area of `curve` over the fitted BE window (matches `area` for full-window normalized symmetric peaks; especially useful for Doniach–Šunjić / AsymmetricGL tails). |
+| `curve` | `Array[Double]` | $\text{counts}$ | Component intensity evaluated on the spectrum's `binding_energy` grid. |
+
+#### `XpsFitOptions`
+
+Configuration for background subtraction and Levenberg–Marquardt optimization in `fit_xps`.
+
+```moonbit
+#derive(Debug)
+pub struct XpsFitOptions {
+  background : BackgroundKind
+  tougaard_params : TougaardParams
+  endpoint_avg : Int32
+  smart_shirley : Bool
+  max_iterations : Int32
+  max_evaluations : Int32
+  gradient_tolerance : Double
+  step_tolerance : Double
+  cost_tolerance : Double
+  difference_step : Double
+  weights : Array[Double]?
+}
+```
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `background` | `BackgroundKind` | `Shirley` | Background model subtracted prior to peak fitting. |
+| `tougaard_params` | `TougaardParams` | `TougaardParams::universal()` | Parameters used when `background == Tougaard`. |
+| `endpoint_avg` | `Int32` | `1` | Number of points averaged at each endpoint for Linear, Shirley, or Tougaard. |
+| `smart_shirley` | `Bool` | `false` | Enables smart clamping when `background == Shirley`. |
+| `max_iterations` | `Int32` | `120` | Maximum optimizer iterations. |
+| `max_evaluations` | `Int32` | `4000` | Maximum objective function evaluations. |
+| `gradient_tolerance` | `Double` | `1.0e-7` | Stopping threshold on gradient norm. |
+| `step_tolerance` | `Double` | `1.0e-7` | Stopping threshold on parameter step size. |
+| `cost_tolerance` | `Double` | `1.0e-8` | Stopping threshold on relative cost change. |
+| `difference_step` | `Double` | `1.0e-5` | Finite-difference step for numerical Jacobian. |
+| `weights` | `Array[Double]?` | `None` | Optional precision weights $w_i = 1 / \sigma_i^2$. When `None`, defaults to Poisson weighting $1 / \max(y_i, 1.0)$. |
+
+#### `XpsFitResult`
+
+Complete deconvolution output from `fit_xps`.
+
+```moonbit
+#derive(Debug)
+pub struct XpsFitResult {
+  peaks : Array[FittedPeak]
+  background : BackgroundResult
+  y_calc : Array[Double]
+  y_envelope : Array[Double]
+  residuals : Array[Double]
+  rmse : Double
+  r_squared : Double
+  reduced_chi_sq : Double
+  parameter_names : Array[String]
+  parameter_values : Array[Double]
+  parameter_esds : Array[Double]?
+  iterations : Int32
+  converged : Bool
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `peaks` | `Array[FittedPeak]` | Fitted component results in input order. |
+| `background` | `BackgroundResult` | Subtracted background result. |
+| `y_calc` | `Array[Double]` | Total reconstructed spectrum `background.baseline[i] + y_envelope[i]`. |
+| `y_envelope` | `Array[Double]` | Sum of all component curves $\sum_k \text{peak}_k(E_i)$. |
+| `residuals` | `Array[Double]` | Fit residuals $y_{\text{obs},i} - y_{\text{calc},i}$. |
+| `rmse` | `Double` | Root-mean-square error $\sqrt{\frac{1}{N}\sum_i r_i^2}$. |
+| `r_squared` | `Double` | Coefficient of determination $R^2$ on the background-subtracted signal. |
+| `reduced_chi_sq` | `Double` | Reduced weighted chi-squared $\chi^2_\nu$. |
+| `parameter_names` | `Array[String]` | Names of all refined free parameters. |
+| `parameter_values` | `Array[Double]` | Optimized values corresponding to `parameter_names`. |
+| `parameter_esds` | `Array[Double]?` | Estimated standard deviations ($1\sigma$) from the covariance matrix when invertible. |
+| `iterations` | `Int32` | Number of optimizer iterations executed. |
+| `converged` | `Bool` | `true` if the optimizer met convergence tolerances. |
+
+#### `OrbitalRef`
+
+Built-in Scofield (1976) reference entry for a core-level orbital (normalized to $\text{C 1s} = 1.000$).
+
+```moonbit
+#derive(Eq, Debug)
+pub struct OrbitalRef {
+  element : String
+  orbital : String
+  binding_energy_ev : Double
+  rsf_scofield : Double
+  rsf_scofield_mg : Double
+  spin_orbit_split_ev : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `element` | `String` | — | Chemical element symbol (e.g. `"Ti"`, `"O"`, `"Au"`). |
+| `orbital` | `String` | — | Canonical orbital label (e.g. `"Ti 2p"`, `"O 1s"`, `"Au 4f"`). |
+| `binding_energy_ev` | `Double` | $\text{eV}$ | Reference core-level binding energy. |
+| `rsf_scofield` | `Double` | — | Scofield (1976) Al Kα ($1486.68\;\text{eV}$) total subshell photoionization cross-section relative to $\text{C 1s} = 1.000$. |
+| `rsf_scofield_mg` | `Double` | — | Scofield (1976) Mg Kα ($1253.64\;\text{eV}$) total subshell cross-section relative to $\text{C 1s} = 1.000$ (`0.0` if $E_B > 1253.64\;\text{eV}$, e.g. `Mg 1s`). |
+| `spin_orbit_split_ev` | `Double` | $\text{eV}$ | Typical spin-orbit doublet splitting (`0.0` for $s$ orbitals). |
+
+#### `QuantificationInput`
+
+Peak-area input record passed to `quantify_atomic_percent`.
+
+```moonbit
+#derive(Debug)
+pub struct QuantificationInput {
+  label : String
+  orbital : String
+  area : Double
+  rsf_override : Double?
+  binding_energy_ev : Double?
+  transmission : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `label` | `String` | — | User-defined label for the quantified species/element. |
+| `orbital` | `String` | — | Orbital name for Scofield RSF lookup (e.g. `"Ti 2p"`, `"O 1s"`). |
+| `area` | `Double` | $\text{counts}\cdot\text{eV}$ | Integrated peak area (non-negative). |
+| `rsf_override` | `Double?` | — | Optional custom RSF overriding the built-in Scofield table. |
+| `binding_energy_ev` | `Double?` | $\text{eV}$ | Optional measured binding energy for IMFP kinetic-energy correction; falls back to `OrbitalRef.binding_energy_ev` when `None`. |
+| `transmission` | `Double` | — | Spectrometer transmission function value $T(E_K)$ (must be $> 0$; default `1.0`). |
+
+#### `QuantificationResult`
+
+Quantified atomic concentration entry returned by `quantify_atomic_percent`.
+
+```moonbit
+#derive(Debug)
+pub struct QuantificationResult {
+  label : String
+  orbital : String
+  rsf : Double
+  normalized_intensity : Double
+  atomic_percent : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `label` | `String` | — | Species label copied from `QuantificationInput`. |
+| `orbital` | `String` | — | Orbital name copied from `QuantificationInput`. |
+| `rsf` | `Double` | — | Effective RSF applied (source-matched Scofield RSF or `rsf_override`). |
+| `normalized_intensity` | `Double` | — | Sensitivity-, transmission-, and IMFP-normalized intensity $I_{\text{norm}}$. |
+| `atomic_percent` | `Double` | $\text{at.\%}$ | Surface atomic concentration $100 \times I_{\text{norm},i} / \sum_j I_{\text{norm},j}$. |
+
+#### `VamasBlock`
+
+A single parsed region block from a VAMAS ISO 14976 (`.vms`) file.
+
+```moonbit
+#derive(Debug)
+pub struct VamasBlock {
+  block_id : String
+  sample_id : String
+  species : String
+  transition : String
+  work_function : Double
+  spectrum : XpsSpectrum
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `block_id` | `String` | — | VAMAS block identifier. |
+| `sample_id` | `String` | — | Sample identifier from block metadata. |
+| `species` | `String` | — | Species label (e.g. `"Ti"`, `"C"`). |
+| `transition` | `String` | — | Transition / core-level label (e.g. `"2p"`, `"1s"`). |
+| `work_function` | `Double` | $\text{eV}$ | Analyser work function $\phi$ parsed from ISO 14976 block parameter 25. |
+| `spectrum` | `XpsSpectrum` | — | Normalized binding-energy spectrum (kinetic energy axes are converted using $E_B = h\nu - E_K - \phi$). |
+
+---
+
+## Functions & Methods Reference
+
+### 1. Sources, Spectra & Preprocessing
+
+#### `XpsSource::photon_energy_ev`
+
+```moonbit
+pub fn XpsSource::photon_energy_ev(self : XpsSource) -> Double
+```
+
+Returns the X-ray photon energy $h\nu$ in $\text{eV}$: `AlKa` $\to 1486.68$, `MgKa` $\to 1253.64$, `AgLa` $\to 2984.3$, `CrKa` $\to 5414.7$, `Custom(e)` $\to e$.
+
+```moonbit
+let hv_al = @xps.AlKa.photon_energy_ev() // 1486.68
+let hv_synch = @xps.Custom(650.0).photon_energy_ev() // 650.0
+```
+
+#### `binding_energy_grid`
+
+```moonbit
+pub fn binding_energy_grid(
+  be_min : Double,
+  be_max : Double,
+  step : Double,
+) -> Array[Double] raise XpsError
+```
+
+Generates a uniform strictly ascending binding-energy grid covering `[be_min, be_max]` with spacing `step` ($\text{eV}$). Raises `InvalidSpectrum` if `step <= 0.0` or `be_max <= be_min`.
+
+```moonbit
+let be = @xps.binding_energy_grid(280.0, 294.0, 0.1) // 141 points: 280.0, 280.1, ..., 294.0
+```
+
+#### `XpsSpectrum::new`
+
+```moonbit
+pub fn XpsSpectrum::new(
+  binding_energy : Array[Double],
+  intensity : Array[Double],
+  source~ : XpsSource = AlKa,
+) -> XpsSpectrum raise XpsError
+```
+
+Validates `(binding_energy, intensity)` (length $\ge 2$, equal lengths, finite values, strictly monotonic BE axis) and automatically reverses descending BE input to strictly ascending order. Raises `InvalidSpectrum` on invalid inputs.
+
+```moonbit
+// Descending BE input (CasaXPS convention) is automatically normalized to ascending BE
+let spec = @xps.XpsSpectrum::new(
+  [290.0, 288.0, 286.0, 284.0],
+  [520.0, 610.0, 1850.0, 480.0],
+  source=@xps.AlKa,
+)
+```
+
+#### `XpsSpectrum::length`
+
+```moonbit
+pub fn XpsSpectrum::length(self : XpsSpectrum) -> Int32
+```
+
+Returns the number of data points in the spectrum.
+
+```moonbit
+let n_pts = spec.length()
+```
+
+#### `XpsSpectrum::kinetic_energy`
+
+```moonbit
+pub fn XpsSpectrum::kinetic_energy(
+  self : XpsSpectrum,
+  work_function~ : Double = 4.5,
+) -> Array[Double]
+```
+
+Computes the photoelectron kinetic energy axis ($\text{eV}$) using $E_K = h\nu - E_B - \phi$, where $h\nu = \text{self.source.photon\_energy\_ev()}$ and $\phi = \text{work\_function}$.
+
+```moonbit
+let ke = spec.kinetic_energy(work_function=4.4)
+```
+
+#### `XpsSpectrum::shift_energy`
+
+```moonbit
+pub fn XpsSpectrum::shift_energy(
+  self : XpsSpectrum,
+  delta_be : Double,
+) -> XpsSpectrum
+```
+
+Returns a copy of `self` with every binding energy shifted by `delta_be` ($\text{eV}$): $E'_B = E_B + \Delta E_B$.
+
+```moonbit
+let shifted = spec.shift_energy(-0.35)
+```
+
+#### `XpsSpectrum::calibrate_c1s`
+
+```moonbit
+pub fn XpsSpectrum::calibrate_c1s(
+  self : XpsSpectrum,
+  measured_c1s_be : Double,
+  reference_be~ : Double = 284.8,
+) -> XpsSpectrum
+```
+
+Charge-references the spectrum by shifting `measured_c1s_be` to `reference_be` (default $284.8\;\text{eV}$ for adventitious $\text{C–C/C–H}$ carbon), equivalent to `self.shift_energy(reference_be - measured_c1s_be)`.
+
+```moonbit
+let calibrated = spec.calibrate_c1s(285.4, reference_be=284.8)
+```
+
+#### `XpsSpectrum::slice`
+
+```moonbit
+pub fn XpsSpectrum::slice(
+  self : XpsSpectrum,
+  be_min : Double,
+  be_max : Double,
+) -> XpsSpectrum raise XpsError
+```
+
+Extracts all points inside the inclusive interval $[\min(\text{be\_min}, \text{be\_max}), \max(\text{be\_min}, \text{be\_max})]$. Raises `InvalidSpectrum` if fewer than 2 points fall inside the interval.
+
+```moonbit
+let roi = spec.slice(280.0, 292.0)
+```
+
+#### `XpsSpectrum::smooth_savgol`
+
+```moonbit
+pub fn XpsSpectrum::smooth_savgol(
+  self : XpsSpectrum,
+  window~ : Int32 = 7,
+  degree~ : Int32 = 3,
+  derivative~ : Int32 = 0,
+) -> XpsSpectrum raise XpsError
+```
+
+Applies Savitzky–Golay polynomial smoothing (`derivative = 0`) or physical-coordinate differentiation (`derivative = 1` or `2`) via `Qjoy127/moonspectralprep`. Raises `InvalidSpectrum` if `window` is not a valid odd window size $\le \text{length}$ or `degree` is incompatible.
+
+```moonbit
+let smoothed = spec.smooth_savgol(window=9, degree=3, derivative=0)
+let d1 = spec.smooth_savgol(window=9, degree=3, derivative=1)
+```
+
+---
+
+### 2. Background Subtraction
+
+#### `linear_background`
+
+```moonbit
+pub fn linear_background(
+  spectrum : XpsSpectrum,
+  endpoint_avg~ : Int32 = 1,
+) -> BackgroundResult
+```
+
+Computes a linear chord connecting the low-BE and high-BE endpoints (each averaged over `endpoint_avg` edge points). Always succeeds with `iterations = 1` and `converged = true`.
+
+```moonbit
+let bg_lin = @xps.linear_background(roi, endpoint_avg=3)
+```
+
+#### `shirley_background`
+
+```moonbit
+pub fn shirley_background(
+  spectrum : XpsSpectrum,
+  max_iterations~ : Int32 = 100,
+  tolerance~ : Double = 1.0e-6,
+  endpoint_avg~ : Int32 = 1,
+  smart~ : Bool = false,
+) -> BackgroundResult raise XpsError
+```
+
+Computes the iterative Shirley (1972) inelastic background on the ascending-BE axis (`index 0` = low BE, `index n-1` = high BE):
+
+$$
+B(E_i) = I_{\text{low}} + (I_{\text{high}} - I_{\text{low}}) \frac{\int_{E_{\min}}^{E_i} \left[I(E') - B(E')\right] dE'}{\int_{E_{\min}}^{E_{\max}} \left[I(E') - B(E')\right] dE'}
+$$
+
+- `smart = true`: clamps negative integrand contributions to $0$ and prevents $B(E_i)$ from exceeding $I(E_i)$.
+- Raises `InvalidBackground` if `max_iterations < 1` or `tolerance <= 0.0`.
+
+```moonbit
+let bg_sh = @xps.shirley_background(
+  roi,
+  max_iterations=100,
+  tolerance=1.0e-6,
+  endpoint_avg=3,
+  smart=true,
+)
+```
+
+#### `TougaardParams::universal`
+
+```moonbit
+pub fn TougaardParams::universal(
+  b~ : Double = 2866.0,
+  c~ : Double = 1643.0,
+  d~ : Double = 0.0,
+  auto_scale_b~ : Bool = true,
+) -> TougaardParams
+```
+
+Constructs the standard 2-parameter Tougaard (1989) universal cross-section parameters for metals and transition-metal oxides ($B = 2866.0\;\text{eV}^2$, $C = 1643.0\;\text{eV}^2$, $D = 0.0$). Supplying a positive `d` switches to the 3-parameter Tougaard (1997) formula.
+
+```moonbit
+let tp_metal = @xps.TougaardParams::universal(b=2866.0, c=1643.0, auto_scale_b=true)
+```
+
+#### `TougaardParams::polymer`
+
+```moonbit
+pub fn TougaardParams::polymer(auto_scale_b~ : Bool = true) -> TougaardParams
+```
+
+Constructs the 3-parameter Tougaard (1997) cross-section preset tuned for polymers and organic solids ($B = 1000.0\;\text{eV}^2$, $C = 551.0\;\text{eV}^2$, $D = 436.0\;\text{eV}^2$, peaking near energy loss $T \approx 21.16\;\text{eV}$).
+
+```moonbit
+let tp_poly = @xps.TougaardParams::polymer(auto_scale_b=true)
+```
+
+#### `tougaard_cross_section`
+
+```moonbit
+pub fn tougaard_cross_section(
+  energy_loss : Double,
+  params : TougaardParams,
+) -> Double
+```
+
+Evaluates the Tougaard inelastic scattering cross-section $K(T)$ (in $\text{eV}^{-1}$) at energy loss $T = \text{energy\_loss} \ge 0$ ($\text{eV}$), returning `0.0` for $T \le 0$:
+
+$$
+K(T) = \begin{cases}
+\dfrac{B \, T}{(C + T^2)^2} & (D = 0,\ \text{Tougaard 1989}) \\[10pt]
+\dfrac{B \, T}{(C - T^2)^2 + D \, T^2} & (D > 0,\ \text{Tougaard 1997})
+\end{cases}
+$$
+
+```moonbit
+let k_20ev = @xps.tougaard_cross_section(20.0, @xps.TougaardParams::polymer())
+```
+
+#### `tougaard_background`
+
+```moonbit
+pub fn tougaard_background(
+  spectrum : XpsSpectrum,
+  params~ : TougaardParams = TougaardParams::universal(),
+  endpoint_avg~ : Int32 = 1,
+) -> BackgroundResult raise XpsError
+```
+
+Computes the Tougaard (1989/1997) inelastic background integral over energy loss $T = E_i - E' > 0$:
+
+$$
+B(E_i) = I_{\text{low}} + \int_{E_{\min}}^{E_i} K(E_i - E') \, \left[I(E') - I_{\text{low}}\right] dE'
+$$
+
+When `params.auto_scale_b` is `true`, $B$ is rescaled so $B(E_{\max}) = I_{\text{high}}$. Raises `InvalidBackground` if `params.c <= 0.0` or `params.d < 0.0`.
+
+```moonbit
+let bg_tg = @xps.tougaard_background(
+  roi,
+  params=@xps.TougaardParams::polymer(),
+  endpoint_avg=3,
+)
+```
+
+---
+
+### 3. Special Functions & Peak Lineshapes
+
+#### `faddeeva`
+
+```moonbit
+pub fn faddeeva(x : Double, y : Double) -> (Double, Double)
+```
+
+Evaluates the complex Faddeeva function $w(z) = e^{-z^2} \operatorname{erfc}(-i z)$ for $z = x + i y$ ($y \ge 0$) using Weideman's (1994) 32-term rational expansion. Returns `(Re[w(z)], Im[w(z)])` accurate to $\sim 10^{-13}$ across the entire upper half-plane.
+
+```moonbit
+let (re_w, im_w) = @xps.faddeeva(0.5, 0.25)
+```
+
+#### `erfcx`, `erfc`, `erf`
+
+```moonbit
+pub fn erfcx(x : Double) -> Double
+pub fn erfc(x : Double) -> Double
+pub fn erf(x : Double) -> Double
+```
+
+High-precision error functions derived from `faddeeva`:
+- `erfcx(x)`: scaled complementary error function $e^{x^2}\operatorname{erfc}(x)$ for $x \ge 0$ (overflow-free for large $x$).
+- `erfc(x)`: complementary error function $\operatorname{erfc}(x) = \frac{2}{\sqrt{\pi}} \int_x^\infty e^{-t^2}\,dt$.
+- `erf(x)`: error function $\operatorname{erf}(x) = 1 - \operatorname{erfc}(x)$.
+
+```moonbit
+let s = @xps.erfcx(10.0)
+let c = @xps.erfc(1.0)
+let e = @xps.erf(1.0)
+```
+
+#### `gaussian` & `lorentzian`
+
+```moonbit
+pub fn gaussian(dx : Double, fwhm : Double) -> Double
+pub fn lorentzian(dx : Double, fwhm : Double) -> Double
+```
+
+Unit-area-normalized Gaussian and Lorentzian profiles evaluated at displacement `dx = BE - BE_0` with full width at half maximum `fwhm` ($\text{eV}$):
+
+$$
+G(\Delta x; W) = \frac{2\sqrt{\ln 2}}{\sqrt{\pi}\, W} \exp\!\left(-4\ln 2\,\frac{\Delta x^2}{W^2}\right), \qquad
+L(\Delta x; W) = \frac{2}{\pi W \left(1 + 4\Delta x^2 / W^2\right)}
+$$
+
+```moonbit
+let g0 = @xps.gaussian(0.0, 1.0)
+let l0 = @xps.lorentzian(0.0, 1.0)
+```
+
+#### `voigt_profile` & `voigt_fwhm`
+
+```moonbit
+pub fn voigt_profile(dx : Double, fwhm_g : Double, fwhm_l : Double) -> Double
+pub fn voigt_fwhm(fwhm_g : Double, fwhm_l : Double) -> Double
+```
+
+- `voigt_profile`: exact area-normalized Voigt convolution $(G * L)(\Delta x)$ parameterized directly by Gaussian FWHM `fwhm_g` ($\text{eV}$) and Lorentzian FWHM `fwhm_l` ($\text{eV}$), evaluated via $\operatorname{Re}[w(z)]$. Gracefully reduces to pure `gaussian` or `lorentzian` when either width is $\le 10^{-12}$.
+- `voigt_fwhm`: Olivero–Longbothum (1977) total FWHM approximation ($\sim 0.02\%$ accuracy):
+
+$$
+W_V \approx 0.5346\, W_L + \sqrt{0.2166\, W_L^2 + W_G^2}
+$$
+
+```moonbit
+let v = @xps.voigt_profile(0.2, 0.8, 0.5)
+let w_total = @xps.voigt_fwhm(0.8, 0.5)
+```
+
+#### `sgl_profile` & `gl_profile`
+
+```moonbit
+pub fn sgl_profile(dx : Double, fwhm : Double, m : Double) -> Double
+pub fn gl_profile(dx : Double, fwhm : Double, m : Double) -> Double
+```
+
+CasaXPS area-normalized Gaussian–Lorentzian lineshapes for mixing fraction $m \in [0, 1]$ ($0 =$ pure Gaussian, $1 =$ pure Lorentzian):
+- `sgl_profile`: sum form $\text{SGL}(m) = m\,L(\Delta x; W) + (1 - m)\,G(\Delta x; W)$.
+- `gl_profile`: product form $\text{GL}(m) \propto \dfrac{\exp(-4\ln 2 (1-m) (\Delta x/W)^2)}{1 + 4 m (\Delta x/W)^2}$, normalized analytically via `erfcx` using $\int_{-\infty}^\infty \frac{e^{-a u^2}}{1 + b u^2}\,du = \frac{\pi}{\sqrt{b}}\operatorname{erfcx}(\sqrt{a/b})$ so its integral equals $1$ to machine precision.
+
+```moonbit
+let sgl_val = @xps.sgl_profile(0.3, 1.2, 0.3)
+let gl_val = @xps.gl_profile(0.3, 1.2, 0.3)
+```
+
+#### `doniach_sunjic_raw` & `doniach_sunjic_voigt`
+
+```moonbit
+pub fn doniach_sunjic_raw(
+  dx : Double,
+  fwhm_l : Double,
+  alpha : Double,
+) -> Double
+
+pub fn doniach_sunjic_voigt(
+  dx : Double,
+  fwhm_g : Double,
+  fwhm_l : Double,
+  alpha : Double,
+) -> Double
+```
+
+Metallic asymmetric Doniach–Šunjić (1970) lineshapes with singularity index $\alpha \in [0, 0.49]$ and core-hole Lorentzian width `fwhm_l` $= 2\gamma$ ($\text{eV}$), where `dx = BE - BE_0` (positive `dx` is the higher-BE electron–hole pair tail):
+- `doniach_sunjic_raw`: unconvolved Doniach–Šunjić profile, scaled by $\gamma^{-\alpha}/\pi$ so $\alpha = 0$ recovers the exact unit-area Lorentzian `lorentzian(dx, fwhm_l)`:
+
+$$
+\text{DS}(\Delta x; 2\gamma, \alpha) = \frac{\gamma^{-\alpha} \cos\!\left(\frac{\pi\alpha}{2} - (1 - \alpha)\operatorname{atan2}(\Delta x, \gamma)\right)}{\pi\,(\Delta x^2 + \gamma^2)^{(1 - \alpha)/2}}
+$$
+
+- `doniach_sunjic_voigt`: instrumental Gaussian convolution $(G(\cdot; W_G) * \text{DS}(\cdot; W_L, \alpha))(\Delta x)$ computed with **composite 16-point Gauss–Legendre quadrature on a dual-scale graded mesh** (Gaussian-scale breakpoints around $t = 0$ merged with geometrically graded $3^k\gamma$ breakpoints around the Doniach–Šunjić peak $t = \Delta x$). This eliminates aliasing across all width ratios $f_L / f_G \in [10^{-4}, 10^4]$ and matches exact Faddeeva `voigt_profile` to $< 10^{-6}$ (typically $< 10^{-11}$) when $\alpha = 0$.
+
+```moonbit
+let raw_ds = @xps.doniach_sunjic_raw(0.4, 0.5, 0.15)
+let conv_ds = @xps.doniach_sunjic_voigt(0.4, 0.6, 0.5, 0.15)
+```
+
+#### `asymmetric_gl_profile`
+
+```moonbit
+pub fn asymmetric_gl_profile(
+  dx : Double,
+  fwhm : Double,
+  m : Double,
+  alpha : Double,
+) -> Double
+```
+
+Asymmetric CasaXPS-style $\text{GL}(m)$ profile adding an exponential high-BE tail for $\Delta x > 0$ controlled by `alpha` $\in [0, 0.95]$. Normalized by the $\text{GL}(m)$ area integral so `alpha = 0.0` equals `gl_profile(dx, fwhm, m)` exactly.
+
+```moonbit
+let agl = @xps.asymmetric_gl_profile(0.5, 1.1, 0.3, 0.2)
+```
+
+#### `eval_lineshape`
+
+```moonbit
+pub fn eval_lineshape(
+  shape : Lineshape,
+  be : Double,
+  center_be : Double,
+  area : Double,
+  fwhm : Double,
+  mixing : Double,
+  asymmetry : Double,
+) -> Double
+```
+
+Unified peak evaluator computing `area * profile(be - center_be)` for any `Lineshape`. For `Voigt` and `DoniachSunjic`, `mixing` $\in [0, 1]$ partitions total `fwhm` into $W_L = m \cdot W$ and $W_G = \sqrt{\max(0, (W - 0.5346\,W_L)^2 - 0.2166\,W_L^2)}$ (inverted Olivero–Longbothum) so the resulting convolved FWHM equals `fwhm`.
+
+```moonbit
+let y_at_285 = @xps.eval_lineshape(@xps.Voigt, 285.0, 284.8, 5000.0, 1.1, 0.3, 0.0)
+```
+
+---
+
+### 4. Multi-Peak Simulation & Constrained Fitting
+
+#### `ParamBound::free`, `ParamBound::fixed`, `ParamBound::bounded`
+
+```moonbit
+pub fn ParamBound::free(initial : Double) -> ParamBound
+pub fn ParamBound::fixed(value : Double) -> ParamBound
+pub fn ParamBound::bounded(
+  initial : Double,
+  lower : Double,
+  upper : Double,
+  fixed~ : Bool = false,
+) -> ParamBound
+```
+
+Convenience constructors for `ParamBound` fields when manually constructing or customizing `PeakSpec`.
+
+```moonbit
+let p_free = @xps.ParamBound::free(284.8)
+let p_fixed = @xps.ParamBound::fixed(0.3)
+let p_bounded = @xps.ParamBound::bounded(1.2, 0.4, 3.0)
+```
+
+#### `PeakSpec::singlet`
+
+```moonbit
+pub fn PeakSpec::singlet(
+  name : String,
+  center : Double,
+  area : Double,
+  fwhm : Double,
+  shape~ : Lineshape = GL,
+  mixing~ : Double = 0.3,
+  asymmetry~ : Double = 0.0,
+  center_window~ : Double = 2.0,
+  fwhm_min~ : Double = 0.2,
+  fwhm_max~ : Double = 6.0,
+  refine_mixing~ : Bool = false,
+  refine_asymmetry~ : Bool = false,
+) -> PeakSpec
+```
+
+Creates an independent singlet `PeakSpec` with `center` bounded to `[center - center_window, center + center_window]`, `area` bounded to $\ge 0$, `fwhm` bounded to `[fwhm_min, fwhm_max]`, and optional refinement of `mixing` and `asymmetry`.
+
+```moonbit
+let c_cc = @xps.PeakSpec::singlet("C-C", 284.8, 8000.0, 1.15, shape=@xps.GL, mixing=0.3)
+let c_co = @xps.PeakSpec::singlet("C-O", 286.3, 2500.0, 1.25, shape=@xps.GL, mixing=0.3)
+```
+
+#### `add_spin_orbit_doublet`
+
+```moonbit
+pub fn add_spin_orbit_doublet(
+  peaks : Array[PeakSpec],
+  name_parent : String,
+  name_partner : String,
+  center_parent : Double,
+  area_parent : Double,
+  fwhm_parent : Double,
+  delta_be : Double,
+  area_ratio : Double,
+  shape~ : Lineshape = GL,
+  mixing~ : Double = 0.3,
+  asymmetry~ : Double = 0.0,
+  fwhm_ratio~ : Double = 1.0,
+  center_window~ : Double = 2.0,
+  fwhm_min~ : Double = 0.2,
+  fwhm_max~ : Double = 6.0,
+  refine_mixing~ : Bool = false,
+  refine_asymmetry~ : Bool = false,
+) -> Unit
+```
+
+Appends two linked `PeakSpec` entries to `peaks`: the parent peak ($j + 1/2$, lower BE) and its partner peak ($j - 1/2$, at `center_parent + delta_be`) linked via `DoubletLink` with `area_ratio`, `fwhm_ratio`, `share_mixing = true`, and `share_asymmetry = true`.
+
+```moonbit
+let au_peaks : Array[@xps.PeakSpec] = []
+@xps.add_spin_orbit_doublet(
+  au_peaks,
+  "Au 4f_{7/2}",
+  "Au 4f_{5/2}",
+  84.0,
+  20000.0,
+  0.85,
+  3.67,
+  @xps.DOUBLET_RATIO_F,
+  shape=@xps.DoniachSunjic,
+  mixing=0.4,
+  asymmetry=0.06,
+  refine_asymmetry=true,
+)
+```
+
+#### `XpsFitOptions::default`
+
+```moonbit
+pub fn XpsFitOptions::default(
+  background~ : BackgroundKind = Shirley,
+  tougaard_params~ : TougaardParams = TougaardParams::universal(),
+  endpoint_avg~ : Int32 = 1,
+  smart_shirley~ : Bool = false,
+  max_iterations~ : Int32 = 120,
+  max_evaluations~ : Int32 = 4000,
+  gradient_tolerance~ : Double = 1.0e-7,
+  step_tolerance~ : Double = 1.0e-7,
+  cost_tolerance~ : Double = 1.0e-8,
+  difference_step~ : Double = 1.0e-5,
+  weights~ : Array[Double]? = None,
+) -> XpsFitOptions
+```
+
+Creates an `XpsFitOptions` configuration with sensible laboratory XPS defaults.
+
+```moonbit
+let opts = @xps.XpsFitOptions::default(
+  background=@xps.Tougaard,
+  tougaard_params=@xps.TougaardParams::universal(),
+  endpoint_avg=5,
+  max_iterations=200,
+)
+```
+
+#### `simulate_xps`
+
+```moonbit
+pub fn simulate_xps(
+  binding_energy : Array[Double],
+  peaks : Array[PeakSpec],
+  baseline~ : Array[Double]? = None,
+  source~ : XpsSource = AlKa,
+) -> XpsSpectrum raise XpsError
+```
+
+Evaluates a synthetic `XpsSpectrum` from `peaks` (honoring `DoubletLink` constraints) plus an optional `baseline` array on `binding_energy`. Raises `InvalidPeak` or `InvalidSpectrum` on invalid inputs.
+
+```moonbit
+let be = @xps.binding_energy_grid(280.0, 292.0, 0.1)
+let syn = @xps.simulate_xps(be, [c_cc, c_co], source=@xps.AlKa)
+```
+
+#### `fit_xps`
+
+```moonbit
+pub fn fit_xps(
+  spectrum : XpsSpectrum,
+  peaks : Array[PeakSpec],
+  options~ : XpsFitOptions = XpsFitOptions::default(),
+) -> XpsFitResult raise XpsError
+```
+
+Subtracts the configured background (`None`, `Linear`, `Shirley`, or `Tougaard`) and performs bounded nonlinear least-squares deconvolution of `peaks` (enforcing all `ParamBound` limits and `DoubletLink` constraints). Raises `InvalidPeak`, `InvalidBackground`, `InvalidSpectrum`, or `FitFailed`.
+
+```moonbit
+let res = @xps.fit_xps(syn, [c_cc, c_co], options=@xps.XpsFitOptions::default(background=@xps.None))
+println("RMSE = \{res.rmse}, R^2 = \{res.r_squared}, converged = \{res.converged}")
+```
+
+---
+
+### 5. Scofield RSF Table & Atomic-Percent Quantification
+
+The built-in Scofield (1976) database contains **38 core-level orbitals** spanning `Li 1s`, `Be 1s`, `B 1s`, `C 1s`, `N 1s`, `O 1s`, `F 1s`, `Na 1s`, `Mg 2p`, `Mg 1s`, `Al 2p`, `Si 2p`, `P 2p`, `S 2p`, `Cl 2p`, `K 2p`, `Ca 2p`, `Ti 2p`, `V 2p`, `Cr 2p`, `Mn 2p`, `Fe 2p`, `Co 2p`, `Ni 2p`, `Cu 2p`, `Zn 2p`, `Ga 2p`, `Ge 3d`, `Sr 3d`, `Y 3d`, `Zr 3d`, `Nb 3d`, `Mo 3d`, `Ag 3d`, `In 3d`, `Sn 3d`, `Ba 3d`, `La 3d`, `Ce 3d`, `W 4f`, `Pt 4f`, `Au 4f`, `Pb 4f`, and `Bi 4f`, with separate **Al Kα ($1486.68\;\text{eV}$)** and **Mg Kα ($1253.64\;\text{eV}$)** cross-sections normalized to $\text{C 1s} = 1.000$. Lookups ignore case, spaces, underscores, and hyphens (e.g. `"Ti 2p"`, `"ti2p"`, `"Ti_2p"` all match).
+
+#### `lookup_orbital`
+
+```moonbit
+pub fn lookup_orbital(orbital : String) -> OrbitalRef raise XpsError
+```
+
+Looks up an `OrbitalRef` entry from the Scofield (1976) table. Raises `UnknownOrbital` if not found.
+
+```moonbit
+let ti_ref = @xps.lookup_orbital("Ti 2p")
+println("BE = \{ti_ref.binding_energy_ev} eV, Al RSF = \{ti_ref.rsf_scofield}, Mg RSF = \{ti_ref.rsf_scofield_mg}")
+```
+
+#### `OrbitalRef::rsf_for_source`
+
+```moonbit
+pub fn OrbitalRef::rsf_for_source(
+  self : OrbitalRef,
+  source : XpsSource,
+) -> Double raise XpsError
+```
+
+Returns the source-matched Scofield RSF: `self.rsf_scofield_mg` for `MgKa` (raising `InvalidSpectrum` if `rsf_scofield_mg <= 0.0`, i.e., binding energy exceeds $1253.64\;\text{eV}$), and `self.rsf_scofield` for `AlKa` (and as fallback for higher-energy sources when no custom override is given).
+
+```moonbit
+let rsf_mg = ti_ref.rsf_for_source(@xps.MgKa) // 7.900
+```
+
+#### `lookup_orbital_rsf`
+
+```moonbit
+pub fn lookup_orbital_rsf(
+  orbital : String,
+  source~ : XpsSource = AlKa,
+) -> Double raise XpsError
+```
+
+Shortcut for `lookup_orbital(orbital).rsf_for_source(source)`. Raises `UnknownOrbital` or `InvalidSpectrum`.
+
+```moonbit
+let o1s_rsf_al = @xps.lookup_orbital_rsf("O 1s", source=@xps.AlKa) // 2.930
+let o1s_rsf_mg = @xps.lookup_orbital_rsf("O 1s", source=@xps.MgKa) // 2.850
+```
+
+#### `QuantificationInput::new`
+
+```moonbit
+pub fn QuantificationInput::new(
+  label : String,
+  orbital : String,
+  area : Double,
+  rsf_override~ : Double? = None,
+  binding_energy_ev~ : Double? = None,
+  transmission~ : Double = 1.0,
+) -> QuantificationInput
+```
+
+Constructs a `QuantificationInput` entry for `quantify_atomic_percent`.
+
+```moonbit
+let q_in = @xps.QuantificationInput::new(
+  "Ti",
+  "Ti 2p",
+  14500.0,
+  binding_energy_ev=Some(458.6),
+  transmission=1.0,
+)
+```
+
+#### `quantify_atomic_percent`
+
+```moonbit
+pub fn quantify_atomic_percent(
+  inputs : Array[QuantificationInput],
+  source~ : XpsSource = AlKa,
+  work_function~ : Double = 4.5,
+  imfp_exponent~ : Double = 0.7,
+) -> Array[QuantificationResult] raise XpsError
+```
+
+Computes surface atomic concentrations ($\text{at.\%}$) from integrated core-level peak areas:
+
+$$
+I_{\text{norm},i} = \frac{\text{Area}_i}{\text{RSF}_i \cdot T(E_{K,i}) \cdot E_{K,i}^{p}}, \qquad
+C_i = \frac{I_{\text{norm},i}}{\sum_j I_{\text{norm},j}} \times 100\;\text{at.\%}
+$$
+
+- Defaults to `imfp_exponent = 0.7` (standard Seah–Dench / TPP-2M IMFP scaling $\lambda \propto E_K^{0.7}$) and selects true **Al Kα** or **Mg Kα** Scofield (1976) RSFs automatically from `source`.
+- Pass `imfp_exponent = 0.0` for raw cross-section normalization $\text{Area} / (\text{RSF} \cdot T)$.
+- Raises `InvalidSpectrum` (empty inputs, negative area, non-positive transmission/RSF/kinetic energy) or `UnknownOrbital`.
+
+```moonbit
+let comp = @xps.quantify_atomic_percent(
+  [
+    @xps.QuantificationInput::new("Ti", "Ti 2p", 14500.0),
+    @xps.QuantificationInput::new("O", "O 1s", 10200.0),
+  ],
+  source=@xps.MgKa,
+  work_function=4.5,
+  imfp_exponent=0.7,
+)
+for item in comp {
+  println("\{item.label}: \{item.atomic_percent} at.% (RSF=\{item.rsf})")
+}
+```
+
+---
+
+### 6. Experimental Data Parsers
+
+#### `parse_xps_xy`
+
+```moonbit
+pub fn parse_xps_xy(
+  text : String,
+  source~ : XpsSource = AlKa,
+) -> XpsSpectrum raise XpsError
+```
+
+Parses 2-column whitespace-, comma-, or tab-delimited XY / CSV / TSV spectrum text (`binding_energy, intensity`), skipping comment and header lines automatically and normalizing ascending or descending BE grids to ascending order. Raises `InvalidSpectrum` if fewer than 2 valid data rows are found.
+
+```moonbit
+let spec = @xps.parse_xps_xy("BE,Counts\n290.0,100\n285.0,1200\n280.0,90\n", source=@xps.AlKa)
+```
+
+#### `parse_vamas`
+
+```moonbit
+pub fn parse_vamas(text : String) -> Array[VamasBlock] raise XpsError
+```
+
+Parses regular-format **VAMAS ISO 14976 (`.vms`)** multi-block XPS files:
+- Extracts per-block metadata (`block_id`, `sample_id`, `species`, `transition`) and the analyser work function $\phi$ from **ISO 14976 block parameter 25** (`VamasBlock.work_function`).
+- Automatically converts Kinetic Energy abscissae to Binding Energy using the CasaXPS / ISO 14976 convention $E_B = h\nu - E_K - \phi$, while preserving Binding Energy axes directly.
+- Handles ISO 14976 experiment-header **40-flag inclusion/exclusion lists** as well as **MAP / MAPDP** experiment header layouts.
+- Raises `InvalidSpectrum` on malformed or truncated VAMAS input.
+
+```moonbit
+let blocks = @xps.parse_vamas(vms_file_text)
+for blk in blocks {
+  println("\{blk.sample_id} / \{blk.species} \{blk.transition} (phi=\{blk.work_function} eV, n=\{blk.spectrum.length()})")
+}
+```
 
 <Aside type="tip">
   Plot any fitted XPS region with descending binding energy (high BE on the left), shaded components, Shirley/Tougaard baseline, and residual strip using `@plot.plot_xps_svg(spectrum, fit_result)`.

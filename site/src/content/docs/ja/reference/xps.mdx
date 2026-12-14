@@ -1,129 +1,1247 @@
 ---
 title: xps — X線光電子分光（XPS）
-description: ks250206/moonMatlib/xps パッケージの完全リファレンス。Shirley / Tougaard / 線形バックグラウンド、Faddeeva Voigt / GL / SGL / Doniach-Šunjić ピーク形状、スピン軌道ダブレット拘束フィッティング、Scofield RSF 定量、XY・VAMAS ISO 14976 パーサ。
+description: ks250206/moonMatlib/xps パッケージの完全 API リファレンス。スペクトル前処理、線形 / Shirley / Tougaard バックグラウンド、Weideman Faddeeva Voigt / GL / SGL / Doniach-Šunjić ラインシェイプ、スピン軌道ダブレット拘束フィッティング、Scofield Al/Mg Kα RSF 表面定量、XY・VAMAS ISO 14976 パーサ。
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-`ks250206/moonMatlib/xps` は、X 線光電子分光（XPS）スペクトルの帯電補正・バックグラウンド除去・高精度特殊関数に基づくピーク波形分離（スピン軌道ダブレット拘束付き）・Scofield RSF 表面組成定量・実験データ（XY / VAMAS ISO 14976）読込を統合した分光解析パッケージです。
+**パッケージ:** `ks250206/moonMatlib/xps`
 
-## 対応ターゲット・対応 OS
+### 対応ターゲット・対応 OS
 
 | ターゲット | 対応 | 動作環境・備考 |
 | :--- | :---: | :--- |
-| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
-| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム |
+| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（Pure MoonBit・外部 C FFI 不要） |
+| **`wasm`（linear）** | ✅ | Pure MoonBit・すべての WebAssembly ランタイム |
 | **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
-| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
+| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) — 外部 C FFI なし |
 
-## 1. スペクトル表現と前処理（`XpsSpectrum` / `XpsSource`）
+`ks250206/moonMatlib/xps` は、X 線光電子分光（XPS）スペクトルの帯電補正・前処理、**線形 / 反復 Shirley (1972) / Tougaard (1989/1997)** バックグラウンド除去、高精度 **Weideman Faddeeva Voigt**・CasaXPS 準拠 **GL / SGL**・二重スケール Gauss–Legendre 畳み込み **Doniach–Šunjić** ラインシェイプ、**スピン軌道ダブレット拘束付きマルチピーク波形分離**、**Scofield (1976) Al Kα / Mg Kα RSF** と IMFP 運動エネルギー補正による表面組成定量、および **XY / VAMAS ISO 14976** パーサを Pure MoonBit で統合提供するパッケージです。
 
-`XpsSpectrum::new(binding_energy, intensity, source?)` は、入力エネルギー軸が昇順・降順のいずれであっても自動的に昇順（低 BE → 高 BE）に正規化します。
+---
 
-- **励起 X 線源（`XpsSource`）**: `AlKa`（$1486.6\ \text{eV}$）, `MgKa`（$1253.6\ \text{eV}$）, `AgLa`（$2984.3\ \text{eV}$）, `CrKa`（$5414.9\ \text{eV}$）, `Custom(hnu_ev)`
-- **帯電補正・エネルギー変換**:
-  - `calibrate_c1s(measured_c1s_be, reference_be?)` — 汚染炭素 C 1s ピーク（標準 $284.8\ \text{eV}$）による帯電シフト補正
-  - `shift_energy(delta_ev)` / `slice(be_min, be_max)`
-  - `kinetic_energy(work_function?)` — $E_K = h\nu - E_B - \phi$ による運動エネルギー軸算出
-  - `smooth_savgol(window?, degree?, derivative?)` — Savitzky-Golay 平滑化および 1 次・2 次微分
-
-## 2. バックグラウンド除去（線形 / Shirley / Tougaard）
-
-`BackgroundKind` として `None`, `Linear`, `Shirley`, `Tougaard` の 4 種類をサポートします。
-
-- **線形バックグラウンド（`linear_background`）**: 両端（`endpoint_avg` 点平均）を結ぶ直線ベースライン。
-- **反復 Shirley (1972) 法（`shirley_background`）**: 非弾性散乱電子の累積積分 $B(E) = B_{\text{low}} + (B_{\text{high}} - B_{\text{low}})\,\frac{\int_{E_{\min}}^{E}(I - B)\,dE'}{\int_{E_{\min}}^{E_{\max}}(I - B)\,dE'}$ を収束するまで反復計算します。`smart=true` を指定すると、バックグラウンドがスペクトル強度を上回らないスマートクランプが有効になります。
-- **Tougaard (1989/1997) 普遍散乱断面積法（`tougaard_background`）**: 2 パラメータ / 3 パラメータ普遍損失関数 $K(T) = \frac{B T}{(C - T^2)^2 + D T^2}$（$D=0$ の 2 パラメータ普遍形は $(C + T^2)^2$）による物理的バックグラウンド評価（`TougaardParams::universal` / `TougaardParams::polymer`、`auto_scale_b` による自動 $B$ スケーリング対応）。
-
-## 3. 特殊関数と XPS ピーク形状（`Lineshape`）
-
-Weideman (1994) の 32 項有理近似による高精度複素 Faddeeva 関数 $w(z) = e^{-z^2}\operatorname{erfc}(-iz)$（`faddeeva(x, y)`、精度約 $10^{-14}$）および `erfcx` / `erfc` / `erf` を実装し、すべてのピーク関数を**面積正規化**で評価します。
-
-| `Lineshape` | 関数 | 特徴・用途 |
-| :--- | :--- | :--- |
-| `Voigt` | `voigt_profile` / `voigt_fwhm` | ガウス（装置関数）とローレンツ（自然幅）の厳密畳み込み（Faddeeva 実部）。最も物理的に厳密。 |
-| `GL` | `gl_profile` | CasaXPS 準拠のガウス・ローレンツ積型 $\text{GL}(m)$（解析的面積正規化済み）。 |
-| `SGL` | `sgl_profile` | ガウス・ローレンツ和型 $\text{SGL}(m)$（擬 Voigt）。 |
-| `DoniachSunjic` | `doniach_sunjic_raw` / `doniach_sunjic_voigt` | 金属のフェルミ準位近傍電子-正孔対励起による高 BE 側非対称テール（特異点指数 $\alpha$）＋ガウス畳み込み。 |
-| `AsymmetricGL` | `asymmetric_gl_profile` | 非対称 GL ラインシェイプ。 |
-
-## 4. スピン軌道ダブレット拘束フィッティング（`fit_xps`）
-
-$p$, $d$, $f$ 軌道のスピン軌道分裂ダブレットでは、分裂エネルギー $\Delta E_B$・面積比（理論縮退比：`DOUBLET_RATIO_P = 0.5`, `DOUBLET_RATIO_D = 2/3`, `DOUBLET_RATIO_F = 0.75`）・FWHM 比（Coster-Kronig 遷移による $2p_{1/2}$ 広幅化など）を `DoubletLink` で拘束したまま、全自由パラメータを非線形最小二乗最適化します。
+## クイックスタート
 
 ```moonbit
-let init_peaks : Array[@xps.PeakSpec] = []
-// Ti4+ 2p3/2 & 2p1/2 ダブレット（ΔE = 5.72 eV, 面積比 1:2, FWHM 比 1.35）
+// 1. XPS スペクトルを読み込み、汚染炭素 C 1s（284.8 eV）で帯電シフト補正
+let raw = @xps.parse_xps_xy(xy_text, source=@xps.AlKa)
+let calibrated = raw.calibrate_c1s(285.3) // 実測 C 1s -> 284.8 eV へシフト
+let region = calibrated.slice(453.0, 468.0)
+
+// 2. 物理拘束付き Ti 2p スピン軌道ダブレット（2p3/2 + 2p1/2）を定義
+let peaks : Array[@xps.PeakSpec] = []
 @xps.add_spin_orbit_doublet(
-  init_peaks,
+  peaks,
   "Ti^{4+} 2p_{3/2}",
   "Ti^{4+} 2p_{1/2}",
-  458.5,
-  11000.0,
+  458.6,
+  12000.0,
   1.25,
   5.72,
   @xps.DOUBLET_RATIO_P,
   shape=@xps.Voigt,
   mixing=0.35,
-  fwhm_ratio=1.35,
-)
-// 欠陥 Ti3+ ダブレットを追加
-@xps.add_spin_orbit_doublet(
-  init_peaks,
-  "Ti^{3+} 2p_{3/2}",
-  "Ti^{3+} 2p_{1/2}",
-  456.7,
-  2000.0,
-  1.35,
-  5.60,
-  @xps.DOUBLET_RATIO_P,
-  shape=@xps.Voigt,
-  mixing=0.35,
-  fwhm_ratio=1.30,
+  fwhm_ratio=1.35, // 2p1/2 の Coster-Kronig 広幅化
 )
 
-let res = @xps.fit_xps(
-  spec_ti,
-  init_peaks,
+// 3. スマート Shirley バックグラウンド除去とマルチピークフィッティング
+let fit = @xps.fit_xps(
+  region,
+  peaks,
   options=@xps.XpsFitOptions::default(
     background=@xps.Shirley,
     endpoint_avg=3,
     smart_shirley=true,
   ),
 )
-println("R^2 = \{res.r_squared}, reduced chi^2 = \{res.reduced_chi_sq}")
-```
 
-単一ピーク（$s$ 軌道等）には `PeakSpec::singlet(...)` を使用し、各パラメータの固定・範囲制限は `ParamBound::free` / `bounded` / `fixed` で柔軟に制御できます。
-
-## 5. Scofield RSF 原子組成定量と軌道参照表
-
-Scofield (1976) の相対感度因子（RSF）データベース（`lookup_orbital("Ti 2p")` など）と運動エネルギー依存の非弾性平均自由行程（IMFP）補正 $E_K^{\lambda}$・装置透過関数 $T(E_K)$ により原子百分率（`atomic_percent`）を算出します。
-
-$$
-C_i = \frac{I_i / \left(\text{RSF}_i \cdot T(E_{K,i}) \cdot E_{K,i}^{p}\right)}{\sum_j I_j / \left(\text{RSF}_j \cdot T(E_{K,j}) \cdot E_{K,j}^{p}\right)} \times 100\ \text{at.\%}
-$$
-
-```moonbit
+// 4. Al Ka Scofield RSF と IMFP 補正（E_K^0.7）で表面原子百分率を算出
+let ti_area = fit.peaks[0].integrated_area + fit.peaks[1].integrated_area
 let quant = @xps.quantify_atomic_percent(
   [
-    @xps.QuantificationInput::new("Ti", "Ti 2p", ti_total_area),
-    @xps.QuantificationInput::new("O", "O 1s", o_total_area),
+    @xps.QuantificationInput::new("Ti", "Ti 2p", ti_area),
+    @xps.QuantificationInput::new("O", "O 1s", o1s_area),
   ],
   source=@xps.AlKa,
   work_function=4.5,
-  imfp_exponent=0.7,
 )
-for q in quant {
-  println("\{q.label} (\{q.orbital}): \{q.atomic_percent} at.% (RSF=\{q.rsf})")
+```
+
+---
+
+## 定数とエラー
+
+### スピン軌道ダブレット面積比定数
+
+$p, d, f$ 軌道の理論縮退比 $I_{j-1/2} / I_{j+1/2} = (2(j-1/2)+1)/(2(j+1/2)+1)$ を定義する定数です。
+
+```moonbit
+pub const DOUBLET_RATIO_P : Double = 0.5                 // p1/2 : p3/2 = 1 : 2
+pub const DOUBLET_RATIO_D : Double = 0.6666666666666666  // d3/2 : d5/2 = 2 : 3
+pub const DOUBLET_RATIO_F : Double = 0.75                // f5/2 : f7/2 = 3 : 4
+```
+
+| 定数 | 値 | 軌道ダブレット | 理論縮退比 |
+| :--- | :--- | :--- | :--- |
+| `DOUBLET_RATIO_P` | `0.5` | $p_{1/2} : p_{3/2}$ | $1 : 2$ |
+| `DOUBLET_RATIO_D` | `0.6666666666666666` ($2/3$) | $d_{3/2} : d_{5/2}$ | $2 : 3$ |
+| `DOUBLET_RATIO_F` | `0.75` ($3/4$) | $f_{5/2} : f_{7/2}$ | $3 : 4$ |
+
+### `XpsError`
+
+```moonbit
+#derive(Eq, Debug)
+pub(all) suberror XpsError {
+  InvalidSpectrum(String)
+  InvalidBackground(String)
+  InvalidPeak(String)
+  FitFailed(String)
+  UnknownOrbital(String)
 }
 ```
 
-## 6. 実験データパーサ（XY / VAMAS ISO 14976）
+| バリアント | 説明 |
+| :--- | :--- |
+| `InvalidSpectrum(String)` | 不正なスペクトル（点数 2 未満・配列長不一致・NaN/Inf・非単調エネルギー軸・XY/VAMAS 構文エラー・運動エネルギー非正・定量入力不正）で送出。 |
+| `InvalidBackground(String)` | 不正なバックグラウンド設定（`max_iterations < 1`、`tolerance <= 0.0`、Tougaard の `c <= 0.0` または `d < 0.0` など）で送出。 |
+| `InvalidPeak(String)` | 不正なピーク仕様（空配列、`DoubletLink.parent_index` の範囲外・自己参照、矛盾した境界条件など）で送出。 |
+| `FitFailed(String)` | `fit_xps` の非線形最小二乗最適化が失敗した場合に送出。 |
+| `UnknownOrbital(String)` | `lookup_orbital` / `lookup_orbital_rsf` / `quantify_atomic_percent` で指定軌道が内蔵 Scofield (1976) 表に存在せず `rsf_override` も未指定の場合に送出。 |
 
-- `parse_xps_xy(text, source?)` — 2 列の XY / CSV / TSV テキストをパース
-- `parse_vamas(vms_text)` — 表面分析標準フォーマット **VAMAS ISO 14976**（`.vms`）のマルチブロックをパースし、運動エネルギー軸で記録されている場合は励起 X 線エネルギーから自動で結合エネルギー軸の `XpsSpectrum` へ変換して `Array[VamasBlock]` を返します。
+---
+
+## 型リファレンス（完全一覧）
+
+### 列挙型（Enum）
+
+#### `XpsSource`
+
+標準的な実験室 X 線源および HAXPES 励起光源を表します。
+
+```moonbit
+#derive(Eq, Debug)
+pub(all) enum XpsSource {
+  AlKa           // 1486.68 eV
+  MgKa           // 1253.64 eV
+  AgLa           // 2984.3 eV
+  CrKa           // 5414.7 eV
+  Custom(Double) // 任意の光子エネルギー (eV)
+}
+```
+
+#### `BackgroundKind`
+
+フィッティング・解析時に使用する非弾性散乱バックグラウンドモデルを選択します。
+
+```moonbit
+#derive(Eq, Debug)
+pub(all) enum BackgroundKind {
+  None
+  Linear
+  Shirley
+  Tougaard
+}
+```
+
+#### `Lineshape`
+
+ピークプロファイル（ラインシェイプ）モデルを選択します。
+
+```moonbit
+#derive(Eq, Debug)
+pub(all) enum Lineshape {
+  SGL            // CasaXPS 和型 Gaussian-Lorentzian SGL(m), m in [0, 1]
+  GL             // CasaXPS 積型 Gaussian-Lorentzian GL(m), m in [0, 1]
+  Voigt          // 厳密 Faddeeva Voigt（mixing で Olivero-Longbothum 逆算分割）
+  DoniachSunjic  // ガウス畳み込み Doniach-Sunjic 金属非対称形状（asymmetry = alpha）
+  AsymmetricGL   // 高 BE 指数テール付き GL(m)（asymmetry = alpha）
+}
+```
+
+### 構造体（Struct）
+
+#### `XpsSpectrum`
+
+数値積分・フィッティングの一貫性のため、内部的に**狭義単調増加の結合エネルギー順（昇順 BE）**で保持される XPS スペクトル。生成時には昇順・降順（高 BE → 低 BE）のどちらの入力も自動正規化されます。
+
+```moonbit
+#derive(Debug)
+pub struct XpsSpectrum {
+  binding_energy : Array[Double]
+  intensity : Array[Double]
+  source : XpsSource
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `binding_energy` | `Array[Double]` | $\text{eV}$ | 狭義昇順に整列された結合エネルギー軸 $E_B$。 |
+| `intensity` | `Array[Double]` | $\text{counts}$ / $\text{cps}$ | 各エネルギー点に対応する光電子強度。 |
+| `source` | `XpsSource` | — | 励起 X 線源。 |
+
+#### `BackgroundResult`
+
+`linear_background`、`shirley_background`、`tougaard_background` の戻り値および `XpsFitResult.background` として返されるバックグラウンド結果。
+
+```moonbit
+#derive(Debug)
+pub struct BackgroundResult {
+  kind : BackgroundKind
+  baseline : Array[Double]
+  corrected : Array[Double]
+  iterations : Int32
+  converged : Bool
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `kind` | `BackgroundKind` | 適用されたバックグラウンドモデル。 |
+| `baseline` | `Array[Double]` | 算出されたバックグラウンド曲線 $B(E_i)$。 |
+| `corrected` | `Array[Double]` | バックグラウンド差し引き後強度 $I(E_i) - B(E_i)$。 |
+| `iterations` | `Int32` | 実行反復回数（Linear / Tougaard は `1`、Shirley は収束までの回数）。 |
+| `converged` | `Bool` | 収束条件を満たしたかどうか。 |
+
+#### `TougaardParams`
+
+Tougaard (1989/1997) 普遍非弾性散乱断面積 $K(T)$ のパラメータ。
+
+```moonbit
+#derive(Eq, Debug)
+pub struct TougaardParams {
+  b : Double
+  c : Double
+  d : Double
+  auto_scale_b : Bool
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `b` | `Double` | $\text{eV}^2$ | スケール係数 $B$（金属・酸化物の標準普遍値: `2866.0`、ポリマー: `1000.0`）。 |
+| `c` | `Double` | $\text{eV}^2$ | パラメータ $C$（金属・酸化物: `1643.0`、ポリマー: `551.0`）。 |
+| `d` | `Double` | $\text{eV}^2$ | 第 3 パラメータ $D$。`0.0` で 2 パラメータ普遍形（Tougaard 1989: $B T/(C+T^2)^2$）、$D > 0$ で 3 パラメータ形（Tougaard 1997: $B T/((C-T^2)^2 + D T^2)$）。 |
+| `auto_scale_b` | `Bool` | — | `true` の場合、高 BE 端強度に一致するよう $B$ を自動スケーリングします。 |
+
+#### `ParamBound`
+
+単一フィットパラメータの初期値・上下限・固定フラグの指定。
+
+```moonbit
+#derive(Eq, Debug)
+pub struct ParamBound {
+  initial : Double
+  lower : Double?
+  upper : Double?
+  fixed : Bool
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `initial` | `Double` | 初期推定値（`fixed == true` の場合は固定値）。 |
+| `lower` | `Double?` | 下限値（`None` で下限なし）。 |
+| `upper` | `Double?` | 上限値（`None` で上限なし）。 |
+| `fixed` | `Bool` | `true` の場合は最適化せず `initial` に固定。 |
+
+#### `DoubletLink`
+
+スピン軌道ダブレットの高 BE 側パートナーピーク（$j - 1/2$）を低 BE 側親ピーク（$j + 1/2$）へ物理拘束するリンク仕様。
+
+```moonbit
+#derive(Eq, Debug)
+pub struct DoubletLink {
+  parent_index : Int32
+  delta_be : Double
+  area_ratio : Double
+  fwhm_ratio : Double
+  share_mixing : Bool
+  share_asymmetry : Bool
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `parent_index` | `Int32` | — | `peaks` 配列内での親ピークの 0 始まりインデックス。 |
+| `delta_be` | `Double` | $\text{eV}$ | スピン軌道分裂エネルギー $E_{B,\text{partner}} - E_{B,\text{parent}}$（通常 $> 0$）。 |
+| `area_ratio` | `Double` | — | 面積比 $\text{Area}_{\text{partner}} / \text{Area}_{\text{parent}}$（例: `DOUBLET_RATIO_P`）。 |
+| `fwhm_ratio` | `Double` | — | FWHM 比 $\text{FWHM}_{\text{partner}} / \text{FWHM}_{\text{parent}}$（通常 `1.0`、Coster–Kronig 広幅化では $> 1.0$）。 |
+| `share_mixing` | `Bool` | — | `true` で親ピークの `mixing` を共有。 |
+| `share_asymmetry` | `Bool` | — | `true` で親ピークの `asymmetry` を共有。 |
+
+#### `PeakSpec`
+
+`fit_xps` および `simulate_xps` で使用するピーク成分仕様。
+
+```moonbit
+#derive(Eq, Debug)
+pub struct PeakSpec {
+  name : String
+  shape : Lineshape
+  center : ParamBound
+  area : ParamBound
+  fwhm : ParamBound
+  mixing : ParamBound
+  asymmetry : ParamBound
+  link : DoubletLink?
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `name` | `String` | ピーク成分名（例: `"C-C 1s"`, `"Ti^{4+} 2p_{3/2}"`）。 |
+| `shape` | `Lineshape` | ラインシェイプ種別。 |
+| `center` | `ParamBound` | ピーク中心結合エネルギー $E_0$ ($\text{eV}$)。 |
+| `area` | `ParamBound` | ピーク面積パラメータ ($\text{counts}\cdot\text{eV}$)。 |
+| `fwhm` | `ParamBound` | 全半値幅 FWHM ($\text{eV}$)。 |
+| `mixing` | `ParamBound` | ローレンツ混合比 $m \in [0, 1]$。 |
+| `asymmetry` | `ParamBound` | 非対称性 / 特異点指数 $\alpha$（`DoniachSunjic`: $[0, 0.49]$、`AsymmetricGL`: $[0, 0.95]$）。 |
+| `link` | `DoubletLink?` | 親ピークへのスピン軌道拘束（独立ピークは `None`）。 |
+
+#### `FittedPeak`
+
+フィッティング後に得られた単一成分の最適パラメータと評価曲線。
+
+```moonbit
+#derive(Debug)
+pub struct FittedPeak {
+  name : String
+  shape : Lineshape
+  center_be : Double
+  area : Double
+  fwhm : Double
+  mixing : Double
+  asymmetry : Double
+  integrated_area : Double
+  curve : Array[Double]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `name` | `String` | — | 成分名。 |
+| `shape` | `Lineshape` | — | 使用したラインシェイプ。 |
+| `center_be` | `Double` | $\text{eV}$ | 最適ピーク位置 $E_0$。 |
+| `area` | `Double` | $\text{counts}\cdot\text{eV}$ | 最適解析面積パラメータ。 |
+| `fwhm` | `Double` | $\text{eV}$ | 最適 FWHM。 |
+| `mixing` | `Double` | — | 最適ローレンツ混合比 $m$。 |
+| `asymmetry` | `Double` | — | 最適非対称性パラメータ $\alpha$。 |
+| `integrated_area` | `Double` | $\text{counts}\cdot\text{eV}$ | 解析ウィンドウ内で `curve` を数値台形積分した面積（対称正規化ピークでは `area` と一致、Doniach–Šunjić 等の非対称テール比較に有用）。 |
+| `curve` | `Array[Double]` | $\text{counts}$ | スペクトルグリッド上の成分強度配列。 |
+
+#### `XpsFitOptions`
+
+`fit_xps` におけるバックグラウンド除去と非線形最適化オプション。
+
+```moonbit
+#derive(Debug)
+pub struct XpsFitOptions {
+  background : BackgroundKind
+  tougaard_params : TougaardParams
+  endpoint_avg : Int32
+  smart_shirley : Bool
+  max_iterations : Int32
+  max_evaluations : Int32
+  gradient_tolerance : Double
+  step_tolerance : Double
+  cost_tolerance : Double
+  difference_step : Double
+  weights : Array[Double]?
+}
+```
+
+| フィールド | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `background` | `BackgroundKind` | `Shirley` | フィッティング前に除去するバックグラウンドモデル。 |
+| `tougaard_params` | `TougaardParams` | `TougaardParams::universal()` | `background == Tougaard` 時のパラメータ。 |
+| `endpoint_avg` | `Int32` | `1` | 両端の端点平均点数。 |
+| `smart_shirley` | `Bool` | `false` | `background == Shirley` 時のスマートクランプ有効化。 |
+| `max_iterations` | `Int32` | `120` | 最適化の最大反復回数。 |
+| `max_evaluations` | `Int32` | `4000` | 目的関数の最大評価回数。 |
+| `gradient_tolerance` | `Double` | `1.0e-7` | 勾配ノルム収束閾値。 |
+| `step_tolerance` | `Double` | `1.0e-7` | パラメータ更新幅収束閾値。 |
+| `cost_tolerance` | `Double` | `1.0e-8` | コスト相対変化収束閾値。 |
+| `difference_step` | `Double` | `1.0e-5` | 数値ヤコビアンの有限差分ステップ幅。 |
+| `weights` | `Array[Double]?` | `None` | 精度重み $w_i = 1 / \sigma_i^2$。`None` の場合はポアソン統計重み $1 / \max(y_i, 1.0)$ を自動使用。 |
+
+#### `XpsFitResult`
+
+`fit_xps` が返す波形分離結果一式。
+
+```moonbit
+#derive(Debug)
+pub struct XpsFitResult {
+  peaks : Array[FittedPeak]
+  background : BackgroundResult
+  y_calc : Array[Double]
+  y_envelope : Array[Double]
+  residuals : Array[Double]
+  rmse : Double
+  r_squared : Double
+  reduced_chi_sq : Double
+  parameter_names : Array[String]
+  parameter_values : Array[Double]
+  parameter_esds : Array[Double]?
+  iterations : Int32
+  converged : Bool
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `peaks` | `Array[FittedPeak]` | 入力順の各フィッティング済み成分。 |
+| `background` | `BackgroundResult` | 差し引かれたバックグラウンド結果。 |
+| `y_calc` | `Array[Double]` | 再構成スペクトル全体 `background.baseline + y_envelope`。 |
+| `y_envelope` | `Array[Double]` | 全ピーク成分の合計包絡線 $\sum_k \text{peak}_k(E_i)$。 |
+| `residuals` | `Array[Double]` | 残差 $y_{\text{obs},i} - y_{\text{calc},i}$。 |
+| `rmse` | `Double` | 二乗平均平方根誤差（RMSE）。 |
+| `r_squared` | `Double` | バックグラウンド除去後信号に対する決定係数 $R^2$。 |
+| `reduced_chi_sq` | `Double` | 重み付き換算カイ二乗 $\chi^2_\nu$。 |
+| `parameter_names` | `Array[String]` | 精密化された全自由パラメータ名。 |
+| `parameter_values` | `Array[Double]` | 各自由パラメータの最適値。 |
+| `parameter_esds` | `Array[Double]?` | 共分散行列から算出された推定標準偏差 ($1\sigma$)。 |
+| `iterations` | `Int32` | 最適化反復回数。 |
+| `converged` | `Bool` | 収束フラグ。 |
+
+#### `OrbitalRef`
+
+内蔵 Scofield (1976) 内殻軌道リファレンス（$\text{C 1s} = 1.000$ 規格化）。
+
+```moonbit
+#derive(Eq, Debug)
+pub struct OrbitalRef {
+  element : String
+  orbital : String
+  binding_energy_ev : Double
+  rsf_scofield : Double
+  rsf_scofield_mg : Double
+  spin_orbit_split_ev : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `element` | `String` | — | 元素記号（例: `"Ti"`, `"O"`, `"Au"`）。 |
+| `orbital` | `String` | — | 軌道名（例: `"Ti 2p"`, `"O 1s"`, `"Au 4f"`）。 |
+| `binding_energy_ev` | `Double` | $\text{eV}$ | 代表結合エネルギー。 |
+| `rsf_scofield` | `Double` | — | Scofield (1976) Al Kα ($1486.68\;\text{eV}$) 全副殻光イオン化断面積（C 1s = 1.000 基準）。 |
+| `rsf_scofield_mg` | `Double` | — | Scofield (1976) Mg Kα ($1253.64\;\text{eV}$) 全副殻光イオン化断面積（励起不可の場合は `0.0`、例: `Mg 1s`）。 |
+| `spin_orbit_split_ev` | `Double` | $\text{eV}$ | 典型的なスピン軌道分裂幅（$s$ 軌道は `0.0`）。 |
+
+#### `QuantificationInput`
+
+`quantify_atomic_percent` に渡すピーク面積エントリ。
+
+```moonbit
+#derive(Debug)
+pub struct QuantificationInput {
+  label : String
+  orbital : String
+  area : Double
+  rsf_override : Double?
+  binding_energy_ev : Double?
+  transmission : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `label` | `String` | — | 出力用の成分・元素ラベル。 |
+| `orbital` | `String` | — | Scofield RSF 参照に用いる軌道名（例: `"Ti 2p"`, `"O 1s"`）。 |
+| `area` | `Double` | $\text{counts}\cdot\text{eV}$ | 積分ピーク面積（非負）。 |
+| `rsf_override` | `Double?` | — | 内蔵 Scofield RSF を上書きするカスタム RSF。 |
+| `binding_energy_ev` | `Double?` | $\text{eV}$ | IMFP 運動エネルギー補正に用いる実測結合エネルギー（`None` の場合は表の `binding_energy_ev` を使用）。 |
+| `transmission` | `Double` | — | 分光器透過関数 $T(E_K)$（正の値、デフォルト `1.0`）。 |
+
+#### `QuantificationResult`
+
+`quantify_atomic_percent` が返す原子組成定量結果。
+
+```moonbit
+#derive(Debug)
+pub struct QuantificationResult {
+  label : String
+  orbital : String
+  rsf : Double
+  normalized_intensity : Double
+  atomic_percent : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `label` | `String` | — | 入力ラベル。 |
+| `orbital` | `String` | — | 軌道名。 |
+| `rsf` | `Double` | — | 適用された実効 RSF（光源一致 Scofield RSF または `rsf_override`）。 |
+| `normalized_intensity` | `Double` | — | RSF・透過関数・IMFP で規格化した強度 $I_{\text{norm}}$。 |
+| `atomic_percent` | `Double` | $\text{at.\%}$ | 表面原子百分率 $100 \times I_{\text{norm},i} / \sum_j I_{\text{norm},j}$。 |
+
+#### `VamasBlock`
+
+VAMAS ISO 14976 (`.vms`) ファイルからパースされた単一リージョンブロック。
+
+```moonbit
+#derive(Debug)
+pub struct VamasBlock {
+  block_id : String
+  sample_id : String
+  species : String
+  transition : String
+  work_function : Double
+  spectrum : XpsSpectrum
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `block_id` | `String` | — | VAMAS ブロック ID。 |
+| `sample_id` | `String` | — | 試料 ID。 |
+| `species` | `String` | — | 元素 / 化学種ラベル。 |
+| `transition` | `String` | — | 遷移 / 軌道ラベル。 |
+| `work_function` | `Double` | $\text{eV}$ | ISO 14976 ブロックパラメータ 25 から読み取ったアナライザ仕事関数 $\phi$。 |
+| `spectrum` | `XpsSpectrum` | — | 結合エネルギー軸へ正規化されたスペクトル（運動エネルギー軸の場合は $E_B = h\nu - E_K - \phi$ で自動変換）。 |
+
+---
+
+## 関数・メソッドリファレンス
+
+### 1. 光源・スペクトル構築・前処理
+
+#### `XpsSource::photon_energy_ev`
+
+```moonbit
+pub fn XpsSource::photon_energy_ev(self : XpsSource) -> Double
+```
+
+励起 X 線の光子エネルギー $h\nu$ ($\text{eV}$) を返します：`AlKa` $\to 1486.68$、`MgKa` $\to 1253.64$、`AgLa` $\to 2984.3$、`CrKa` $\to 5414.7$、`Custom(e)` $\to e$。
+
+```moonbit
+let hv_al = @xps.AlKa.photon_energy_ev()       // 1486.68
+let hv_mg = @xps.MgKa.photon_energy_ev()       // 1253.64
+let hv_synch = @xps.Custom(650.0).photon_energy_ev() // 650.0
+```
+
+#### `binding_energy_grid`
+
+```moonbit
+pub fn binding_energy_grid(
+  be_min : Double,
+  be_max : Double,
+  step : Double,
+) -> Array[Double] raise XpsError
+```
+
+`[be_min, be_max]` を刻み幅 `step` ($\text{eV}$) で等間隔に覆う昇順結合エネルギー配列を生成します。`step <= 0.0` または `be_max <= be_min` で `InvalidSpectrum` を送出します。
+
+```moonbit
+let be = @xps.binding_energy_grid(280.0, 294.0, 0.1)
+```
+
+#### `XpsSpectrum::new`
+
+```moonbit
+pub fn XpsSpectrum::new(
+  binding_energy : Array[Double],
+  intensity : Array[Double],
+  source~ : XpsSource = AlKa,
+) -> XpsSpectrum raise XpsError
+```
+
+配列長（$\ge 2$・一致）・有限値・狭義単調性を検証し、降順 BE 入力であっても昇順 BE へ自動反転して `XpsSpectrum` を生成します。不正入力では `InvalidSpectrum` を送出します。
+
+```moonbit
+let spec = @xps.XpsSpectrum::new(
+  [290.0, 288.0, 286.0, 284.0],
+  [520.0, 610.0, 1850.0, 480.0],
+  source=@xps.AlKa,
+)
+```
+
+#### `XpsSpectrum::length`
+
+```moonbit
+pub fn XpsSpectrum::length(self : XpsSpectrum) -> Int32
+```
+
+スペクトルのデータ点数を返します。
+
+```moonbit
+let n_pts = spec.length()
+```
+
+#### `XpsSpectrum::kinetic_energy`
+
+```moonbit
+pub fn XpsSpectrum::kinetic_energy(
+  self : XpsSpectrum,
+  work_function~ : Double = 4.5,
+) -> Array[Double]
+```
+
+光電子運動エネルギー配列 $E_K = h\nu - E_B - \phi$ ($\text{eV}$) を計算します（$\phi = \text{work\_function}$）。
+
+```moonbit
+let ke = spec.kinetic_energy(work_function=4.4)
+```
+
+#### `XpsSpectrum::shift_energy`
+
+```moonbit
+pub fn XpsSpectrum::shift_energy(
+  self : XpsSpectrum,
+  delta_be : Double,
+) -> XpsSpectrum
+```
+
+すべての結合エネルギー点を `delta_be` ($\text{eV}$) だけシフトした新しいスペクトルを返します（$E'_B = E_B + \Delta E_B$）。
+
+```moonbit
+let shifted = spec.shift_energy(-0.35)
+```
+
+#### `XpsSpectrum::calibrate_c1s`
+
+```moonbit
+pub fn XpsSpectrum::calibrate_c1s(
+  self : XpsSpectrum,
+  measured_c1s_be : Double,
+  reference_be~ : Double = 284.8,
+) -> XpsSpectrum
+```
+
+実測された汚染炭素 C 1s ピーク位置 `measured_c1s_be` が `reference_be`（デフォルト $284.8\;\text{eV}$）に一致するよう全点を平行移動します。
+
+```moonbit
+let calibrated = spec.calibrate_c1s(285.4, reference_be=284.8)
+```
+
+#### `XpsSpectrum::slice`
+
+```moonbit
+pub fn XpsSpectrum::slice(
+  self : XpsSpectrum,
+  be_min : Double,
+  be_max : Double,
+) -> XpsSpectrum raise XpsError
+```
+
+閉区間 $[\min(\text{be\_min}, \text{be\_max}), \max(\text{be\_min}, \text{be\_max})]$ に含まれる領域を切り出します。範囲内の点数が 2 未満の場合は `InvalidSpectrum` を送出します。
+
+```moonbit
+let roi = spec.slice(280.0, 292.0)
+```
+
+#### `XpsSpectrum::smooth_savgol`
+
+```moonbit
+pub fn XpsSpectrum::smooth_savgol(
+  self : XpsSpectrum,
+  window~ : Int32 = 7,
+  degree~ : Int32 = 3,
+  derivative~ : Int32 = 0,
+) -> XpsSpectrum raise XpsError
+```
+
+`Qjoy127/moonspectralprep` を用いた Savitzky–Golay 平滑化（`derivative = 0`）または物理座標 1 次・2 次微分（`derivative = 1, 2`）を実行します。窓幅・次数が不正な場合は `InvalidSpectrum` を送出します。
+
+```moonbit
+let smoothed = spec.smooth_savgol(window=9, degree=3, derivative=0)
+let d1 = spec.smooth_savgol(window=9, degree=3, derivative=1)
+```
+
+---
+
+### 2. バックグラウンド除去
+
+#### `linear_background`
+
+```moonbit
+pub fn linear_background(
+  spectrum : XpsSpectrum,
+  endpoint_avg~ : Int32 = 1,
+) -> BackgroundResult
+```
+
+低 BE 端と高 BE 端（それぞれ `endpoint_avg` 点平均）を直線で結ぶ線形バックグラウンドを返します。
+
+```moonbit
+let bg_lin = @xps.linear_background(roi, endpoint_avg=3)
+```
+
+#### `shirley_background`
+
+```moonbit
+pub fn shirley_background(
+  spectrum : XpsSpectrum,
+  max_iterations~ : Int32 = 100,
+  tolerance~ : Double = 1.0e-6,
+  endpoint_avg~ : Int32 = 1,
+  smart~ : Bool = false,
+) -> BackgroundResult raise XpsError
+```
+
+昇順結合エネルギー軸上で反復 Shirley (1972) バックグラウンドを算出します：
+
+$$
+B(E_i) = I_{\text{low}} + (I_{\text{high}} - I_{\text{low}}) \frac{\int_{E_{\min}}^{E_i} \left[I(E') - B(E')\right] dE'}{\int_{E_{\min}}^{E_{\max}} \left[I(E') - B(E')\right] dE'}
+$$
+
+- `smart = true` で負の被積分項を 0 にクランプし、$B(E_i) \le I(E_i)$ を保証します。
+- `max_iterations < 1` または `tolerance <= 0.0` で `InvalidBackground` を送出します。
+
+```moonbit
+let bg_sh = @xps.shirley_background(
+  roi,
+  max_iterations=100,
+  tolerance=1.0e-6,
+  endpoint_avg=3,
+  smart=true,
+)
+```
+
+#### `TougaardParams::universal`
+
+```moonbit
+pub fn TougaardParams::universal(
+  b~ : Double = 2866.0,
+  c~ : Double = 1643.0,
+  d~ : Double = 0.0,
+  auto_scale_b~ : Bool = true,
+) -> TougaardParams
+```
+
+金属・遷移金属酸化物向けの標準 2 パラメータ Tougaard (1989) 普遍断面積パラメータ（$B = 2866.0\;\text{eV}^2$, $C = 1643.0\;\text{eV}^2$, $D = 0.0$）を構築します。正の `d` を指定すると 3 パラメータ Tougaard (1997) 式が選択されます。
+
+```moonbit
+let tp_metal = @xps.TougaardParams::universal(b=2866.0, c=1643.0, auto_scale_b=true)
+```
+
+#### `TougaardParams::polymer`
+
+```moonbit
+pub fn TougaardParams::polymer(auto_scale_b~ : Bool = true) -> TougaardParams
+```
+
+高分子・有機材料向けの 3 パラメータ Tougaard (1997) プリセット（$B = 1000.0\;\text{eV}^2$, $C = 551.0\;\text{eV}^2$, $D = 436.0\;\text{eV}^2$、エネルギー損失 $T \approx 21.16\;\text{eV}$ 付近にピーク）を構築します。
+
+```moonbit
+let tp_poly = @xps.TougaardParams::polymer(auto_scale_b=true)
+```
+
+#### `tougaard_cross_section`
+
+```moonbit
+pub fn tougaard_cross_section(
+  energy_loss : Double,
+  params : TougaardParams,
+) -> Double
+```
+
+エネルギー損失 $T = \text{energy\_loss} \ge 0$ ($\text{eV}$) における Tougaard 非弾性散乱断面積 $K(T)$ ($\text{eV}^{-1}$) を評価します（$T \le 0$ では `0.0`）：
+
+$$
+K(T) = \begin{cases}
+\dfrac{B \, T}{(C + T^2)^2} & (D = 0,\ \text{Tougaard 1989}) \\[10pt]
+\dfrac{B \, T}{(C - T^2)^2 + D \, T^2} & (D > 0,\ \text{Tougaard 1997})
+\end{cases}
+$$
+
+```moonbit
+let k_20ev = @xps.tougaard_cross_section(20.0, @xps.TougaardParams::polymer())
+```
+
+#### `tougaard_background`
+
+```moonbit
+pub fn tougaard_background(
+  spectrum : XpsSpectrum,
+  params~ : TougaardParams = TougaardParams::universal(),
+  endpoint_avg~ : Int32 = 1,
+) -> BackgroundResult raise XpsError
+```
+
+エネルギー損失 $T = E_i - E' > 0$ にわたり Tougaard (1989/1997) 積分バックグラウンドを評価します：
+
+$$
+B(E_i) = I_{\text{low}} + \int_{E_{\min}}^{E_i} K(E_i - E') \, \left[I(E') - I_{\text{low}}\right] dE'
+$$
+
+`params.auto_scale_b == true` のとき高 BE 端点強度に一致するよう $B$ を自動スケーリングします。`params.c <= 0.0` または `params.d < 0.0` で `InvalidBackground` を送出します。
+
+```moonbit
+let bg_tg = @xps.tougaard_background(
+  roi,
+  params=@xps.TougaardParams::polymer(),
+  endpoint_avg=3,
+)
+```
+
+---
+
+### 3. 特殊関数とピークラインシェイプ
+
+#### `faddeeva`
+
+```moonbit
+pub fn faddeeva(x : Double, y : Double) -> (Double, Double)
+```
+
+複素上半平面 $z = x + i y$ ($y \ge 0$) における Faddeeva 関数 $w(z) = e^{-z^2}\operatorname{erfc}(-iz)$ を Weideman (1994) の 32 項有理近似で計算し、`(Re[w(z)], Im[w(z)])` を精度 $\sim 10^{-13}$ で返します。
+
+```moonbit
+let (re_w, im_w) = @xps.faddeeva(0.5, 0.25)
+```
+
+#### `erfcx`, `erfc`, `erf`
+
+```moonbit
+pub fn erfcx(x : Double) -> Double
+pub fn erfc(x : Double) -> Double
+pub fn erf(x : Double) -> Double
+```
+
+`faddeeva` に基づく高精度誤差関数群です。
+- `erfcx(x)`: スケール済み相補誤差関数 $e^{x^2}\operatorname{erfc}(x)$（$x \ge 0$、大きな $x$ でもオーバーフローなし）。
+- `erfc(x)`: 相補誤差関数 $\operatorname{erfc}(x)$。
+- `erf(x)`: 誤差関数 $\operatorname{erf}(x) = 1 - \operatorname{erfc}(x)$。
+
+```moonbit
+let s = @xps.erfcx(10.0)
+let c = @xps.erfc(1.0)
+let e = @xps.erf(1.0)
+```
+
+#### `gaussian` & `lorentzian`
+
+```moonbit
+pub fn gaussian(dx : Double, fwhm : Double) -> Double
+pub fn lorentzian(dx : Double, fwhm : Double) -> Double
+```
+
+変位 `dx = BE - BE_0`、半値全幅 `fwhm` ($\text{eV}$) に対する面積 1 規格化ガウス関数・ローレンツ関数です：
+
+$$
+G(\Delta x; W) = \frac{2\sqrt{\ln 2}}{\sqrt{\pi}\, W} \exp\!\left(-4\ln 2\,\frac{\Delta x^2}{W^2}\right), \qquad
+L(\Delta x; W) = \frac{2}{\pi W \left(1 + 4\Delta x^2 / W^2\right)}
+$$
+
+```moonbit
+let g0 = @xps.gaussian(0.0, 1.0)
+let l0 = @xps.lorentzian(0.0, 1.0)
+```
+
+#### `voigt_profile` & `voigt_fwhm`
+
+```moonbit
+pub fn voigt_profile(dx : Double, fwhm_g : Double, fwhm_l : Double) -> Double
+pub fn voigt_fwhm(fwhm_g : Double, fwhm_l : Double) -> Double
+```
+
+- `voigt_profile`: ガウス FWHM `fwhm_g` とローレンツ FWHM `fwhm_l` で直接パラメータ化された厳密面積規格化 Voigt プロファイル（`faddeeva` 実部による厳密畳み込み）。
+- `voigt_fwhm`: Olivero–Longbothum (1977) の総 Voigt FWHM 近似式（誤差約 $0.02\%$）：
+
+$$
+W_V \approx 0.5346\, W_L + \sqrt{0.2166\, W_L^2 + W_G^2}
+$$
+
+```moonbit
+let v = @xps.voigt_profile(0.2, 0.8, 0.5)
+let w_total = @xps.voigt_fwhm(0.8, 0.5)
+```
+
+#### `sgl_profile` & `gl_profile`
+
+```moonbit
+pub fn sgl_profile(dx : Double, fwhm : Double, m : Double) -> Double
+pub fn gl_profile(dx : Double, fwhm : Double, m : Double) -> Double
+```
+
+CasaXPS 準拠の面積規格化 Gaussian–Lorentzian ラインシェイプ（$m \in [0, 1]$: $0 =$ 純ガウス、$1 =$ 純ローレンツ）：
+- `sgl_profile`: 和型 $\text{SGL}(m) = m\,L(\Delta x; W) + (1 - m)\,G(\Delta x; W)$。
+- `gl_profile`: 積型 $\text{GL}(m) \propto \dfrac{\exp(-4\ln 2 (1-m)(\Delta x/W)^2)}{1 + 4m(\Delta x/W)^2}$。解析恒等式 $\int_{-\infty}^\infty \frac{e^{-a u^2}}{1 + b u^2}\,du = \frac{\pi}{\sqrt{b}}\operatorname{erfcx}(\sqrt{a/b})$ を用いて計算機精度で面積 1 に正規化されています。
+
+```moonbit
+let sgl_val = @xps.sgl_profile(0.3, 1.2, 0.3)
+let gl_val = @xps.gl_profile(0.3, 1.2, 0.3)
+```
+
+#### `doniach_sunjic_raw` & `doniach_sunjic_voigt`
+
+```moonbit
+pub fn doniach_sunjic_raw(
+  dx : Double,
+  fwhm_l : Double,
+  alpha : Double,
+) -> Double
+
+pub fn doniach_sunjic_voigt(
+  dx : Double,
+  fwhm_g : Double,
+  fwhm_l : Double,
+  alpha : Double,
+) -> Double
+```
+
+金属のフェルミ準位近傍における電子–正孔対励起を記述する非対称 Doniach–Šunjić (1970) ラインシェイプ（特異点指数 $\alpha \in [0, 0.49]$、内殻正孔ローレンツ幅 `fwhm_l` $= 2\gamma$、`dx = BE - BE_0` で正側が高 BE 非対称テール）：
+- `doniach_sunjic_raw`: 非畳み込み Doniach–Šunjić プロファイル（$\alpha = 0$ で厳密な面積 1 ローレンツ関数に一致）：
+
+$$
+\text{DS}(\Delta x; 2\gamma, \alpha) = \frac{\gamma^{-\alpha} \cos\!\left(\frac{\pi\alpha}{2} - (1 - \alpha)\operatorname{atan2}(\Delta x, \gamma)\right)}{\pi\,(\Delta x^2 + \gamma^2)^{(1 - \alpha)/2}}
+$$
+
+- `doniach_sunjic_voigt`: 装置ガウス幅 `fwhm_g` との厳密畳み込み。**二重スケール段階メッシュ上の複合 16 点 Gauss–Legendre 求積**（$t = 0$ 周囲のガウス幅分割点と $t = \Delta x$ 周囲の幾何級数 $3^k\gamma$ 分割点を統合）を採用しており、あらゆる幅比 $f_L/f_G \in [10^{-4}, 10^4]$ でエイリアシングが発生せず、$\alpha = 0$ 時に厳密 Faddeeva `voigt_profile` と $< 10^{-6}$（標準的には $< 10^{-11}$）で一致します。
+
+```moonbit
+let raw_ds = @xps.doniach_sunjic_raw(0.4, 0.5, 0.15)
+let conv_ds = @xps.doniach_sunjic_voigt(0.4, 0.6, 0.5, 0.15)
+```
+
+#### `asymmetric_gl_profile`
+
+```moonbit
+pub fn asymmetric_gl_profile(
+  dx : Double,
+  fwhm : Double,
+  m : Double,
+  alpha : Double,
+) -> Double
+```
+
+$\Delta x > 0$（高 BE 側）に指数テールを付加した非対称 $\text{GL}(m)$ プロファイル（`alpha` $\in [0, 0.95]$、`alpha = 0.0` で厳密に `gl_profile` と一致）。
+
+```moonbit
+let agl = @xps.asymmetric_gl_profile(0.5, 1.1, 0.3, 0.2)
+```
+
+#### `eval_lineshape`
+
+```moonbit
+pub fn eval_lineshape(
+  shape : Lineshape,
+  be : Double,
+  center_be : Double,
+  area : Double,
+  fwhm : Double,
+  mixing : Double,
+  asymmetry : Double,
+) -> Double
+```
+
+任意の `Lineshape` を統一的に評価し `area * profile(be - center_be)` を返します。`Voigt` と `DoniachSunjic` では `mixing` $\in [0, 1]$ から $W_L = m \cdot W$ および逆 Olivero–Longbothum 式で $W_G$ を算出するため、合成 FWHM が `fwhm` に一致します。
+
+```moonbit
+let y_at_285 = @xps.eval_lineshape(@xps.Voigt, 285.0, 284.8, 5000.0, 1.1, 0.3, 0.0)
+```
+
+---
+
+### 4. マルチピークシミュレーションと拘束付きフィッティング
+
+#### `ParamBound::free`, `ParamBound::fixed`, `ParamBound::bounded`
+
+```moonbit
+pub fn ParamBound::free(initial : Double) -> ParamBound
+pub fn ParamBound::fixed(value : Double) -> ParamBound
+pub fn ParamBound::bounded(
+  initial : Double,
+  lower : Double,
+  upper : Double,
+  fixed~ : Bool = false,
+) -> ParamBound
+```
+
+`PeakSpec` の各パラメータ制約を手動設定するためのコンストラクタ群です。
+
+```moonbit
+let p_free = @xps.ParamBound::free(284.8)
+let p_fixed = @xps.ParamBound::fixed(0.3)
+let p_bounded = @xps.ParamBound::bounded(1.2, 0.4, 3.0)
+```
+
+#### `PeakSpec::singlet`
+
+```moonbit
+pub fn PeakSpec::singlet(
+  name : String,
+  center : Double,
+  area : Double,
+  fwhm : Double,
+  shape~ : Lineshape = GL,
+  mixing~ : Double = 0.3,
+  asymmetry~ : Double = 0.0,
+  center_window~ : Double = 2.0,
+  fwhm_min~ : Double = 0.2,
+  fwhm_max~ : Double = 6.0,
+  refine_mixing~ : Bool = false,
+  refine_asymmetry~ : Bool = false,
+) -> PeakSpec
+```
+
+独立した単一ピーク仕様を生成します。`center` は `[center - center_window, center + center_window]`、`area` は非負、`fwhm` は `[fwhm_min, fwhm_max]` に自動制約されます。
+
+```moonbit
+let c_cc = @xps.PeakSpec::singlet("C-C", 284.8, 8000.0, 1.15, shape=@xps.GL, mixing=0.3)
+let c_co = @xps.PeakSpec::singlet("C-O", 286.3, 2500.0, 1.25, shape=@xps.GL, mixing=0.3)
+```
+
+#### `add_spin_orbit_doublet`
+
+```moonbit
+pub fn add_spin_orbit_doublet(
+  peaks : Array[PeakSpec],
+  name_parent : String,
+  name_partner : String,
+  center_parent : Double,
+  area_parent : Double,
+  fwhm_parent : Double,
+  delta_be : Double,
+  area_ratio : Double,
+  shape~ : Lineshape = GL,
+  mixing~ : Double = 0.3,
+  asymmetry~ : Double = 0.0,
+  fwhm_ratio~ : Double = 1.0,
+  center_window~ : Double = 2.0,
+  fwhm_min~ : Double = 0.2,
+  fwhm_max~ : Double = 6.0,
+  refine_mixing~ : Bool = false,
+  refine_asymmetry~ : Bool = false,
+) -> Unit
+```
+
+低 BE 側親ピーク（$j+1/2$）と高 BE 側パートナーピーク（$j-1/2$、位置 `center_parent + delta_be`）のペアを `DoubletLink` で結合して `peaks` に追加します。
+
+```moonbit
+let au_peaks : Array[@xps.PeakSpec] = []
+@xps.add_spin_orbit_doublet(
+  au_peaks,
+  "Au 4f_{7/2}",
+  "Au 4f_{5/2}",
+  84.0,
+  20000.0,
+  0.85,
+  3.67,
+  @xps.DOUBLET_RATIO_F,
+  shape=@xps.DoniachSunjic,
+  mixing=0.4,
+  asymmetry=0.06,
+  refine_asymmetry=true,
+)
+```
+
+#### `XpsFitOptions::default`
+
+```moonbit
+pub fn XpsFitOptions::default(
+  background~ : BackgroundKind = Shirley,
+  tougaard_params~ : TougaardParams = TougaardParams::universal(),
+  endpoint_avg~ : Int32 = 1,
+  smart_shirley~ : Bool = false,
+  max_iterations~ : Int32 = 120,
+  max_evaluations~ : Int32 = 4000,
+  gradient_tolerance~ : Double = 1.0e-7,
+  step_tolerance~ : Double = 1.0e-7,
+  cost_tolerance~ : Double = 1.0e-8,
+  difference_step~ : Double = 1.0e-5,
+  weights~ : Array[Double]? = None,
+) -> XpsFitOptions
+```
+
+標準的な XPS フィット設定を持つ `XpsFitOptions` を構築します。
+
+```moonbit
+let opts = @xps.XpsFitOptions::default(
+  background=@xps.Tougaard,
+  tougaard_params=@xps.TougaardParams::universal(),
+  endpoint_avg=5,
+  max_iterations=200,
+)
+```
+
+#### `simulate_xps`
+
+```moonbit
+pub fn simulate_xps(
+  binding_energy : Array[Double],
+  peaks : Array[PeakSpec],
+  baseline~ : Array[Double]? = None,
+  source~ : XpsSource = AlKa,
+) -> XpsSpectrum raise XpsError
+```
+
+`peaks`（`DoubletLink` 拘束も反映）と任意の `baseline` から合成 `XpsSpectrum` を評価します。不正入力では `InvalidPeak` または `InvalidSpectrum` を送出します。
+
+```moonbit
+let be = @xps.binding_energy_grid(280.0, 292.0, 0.1)
+let syn = @xps.simulate_xps(be, [c_cc, c_co], source=@xps.AlKa)
+```
+
+#### `fit_xps`
+
+```moonbit
+pub fn fit_xps(
+  spectrum : XpsSpectrum,
+  peaks : Array[PeakSpec],
+  options~ : XpsFitOptions = XpsFitOptions::default(),
+) -> XpsFitResult raise XpsError
+```
+
+指定バックグラウンドを除去したうえで、すべての `ParamBound` 上下限と `DoubletLink` スピン軌道拘束を満たしながら非線形最小二乗波形分離を実行します。`InvalidPeak`、`InvalidBackground`、`InvalidSpectrum`、または `FitFailed` を送出することがあります。
+
+```moonbit
+let res = @xps.fit_xps(syn, [c_cc, c_co], options=@xps.XpsFitOptions::default(background=@xps.None))
+println("RMSE = \{res.rmse}, R^2 = \{res.r_squared}, converged = \{res.converged}")
+```
+
+---
+
+### 5. Scofield RSF 軌道データベースと表面原子組成定量
+
+内蔵の Scofield (1976) データベースには `Li 1s`〜`Bi 4f` までの **38 種類の代表的内殻軌道**（`C 1s`, `N 1s`, `O 1s`, `F 1s`, `Si 2p`, `Ti 2p`, `Fe 2p`, `Cu 2p`, `Ag 3d`, `Pt 4f`, `Au 4f` 等）が収録されており、**Al Kα ($1486.68\;\text{eV}$)** と **Mg Kα ($1253.64\;\text{eV}$)** の双方について $\text{C 1s} = 1.000$ 規格化の全副殻断面積を保持しています。軌道名検索は大文字小文字・空白・アンダースコア・ハイフンを無視します（例: `"Ti 2p"`, `"ti2p"`, `"Ti_2p"`）。
+
+#### `lookup_orbital`
+
+```moonbit
+pub fn lookup_orbital(orbital : String) -> OrbitalRef raise XpsError
+```
+
+Scofield (1976) テーブルから `OrbitalRef` を検索します。未登録軌道の場合は `UnknownOrbital` を送出します。
+
+```moonbit
+let ti_ref = @xps.lookup_orbital("Ti 2p")
+println("BE = \{ti_ref.binding_energy_ev} eV, Al RSF = \{ti_ref.rsf_scofield}, Mg RSF = \{ti_ref.rsf_scofield_mg}")
+```
+
+#### `OrbitalRef::rsf_for_source`
+
+```moonbit
+pub fn OrbitalRef::rsf_for_source(
+  self : OrbitalRef,
+  source : XpsSource,
+) -> Double raise XpsError
+```
+
+励起光源に対応する Scofield RSF を返します。`MgKa` では `self.rsf_scofield_mg`（励起不可で `0.0` の場合は `InvalidSpectrum` を送出）、`AlKa` および高エネルギー光源では `self.rsf_scofield` を返します。
+
+```moonbit
+let rsf_mg = ti_ref.rsf_for_source(@xps.MgKa) // 7.900
+```
+
+#### `lookup_orbital_rsf`
+
+```moonbit
+pub fn lookup_orbital_rsf(
+  orbital : String,
+  source~ : XpsSource = AlKa,
+) -> Double raise XpsError
+```
+
+`lookup_orbital(orbital).rsf_for_source(source)` のショートカットです。`UnknownOrbital` または `InvalidSpectrum` を送出します。
+
+```moonbit
+let o1s_rsf_al = @xps.lookup_orbital_rsf("O 1s", source=@xps.AlKa) // 2.930
+let o1s_rsf_mg = @xps.lookup_orbital_rsf("O 1s", source=@xps.MgKa) // 2.850
+```
+
+#### `QuantificationInput::new`
+
+```moonbit
+pub fn QuantificationInput::new(
+  label : String,
+  orbital : String,
+  area : Double,
+  rsf_override~ : Double? = None,
+  binding_energy_ev~ : Double? = None,
+  transmission~ : Double = 1.0,
+) -> QuantificationInput
+```
+
+`quantify_atomic_percent` 用の定量入力エントリを生成します。
+
+```moonbit
+let q_in = @xps.QuantificationInput::new(
+  "Ti",
+  "Ti 2p",
+  14500.0,
+  binding_energy_ev=Some(458.6),
+  transmission=1.0,
+)
+```
+
+#### `quantify_atomic_percent`
+
+```moonbit
+pub fn quantify_atomic_percent(
+  inputs : Array[QuantificationInput],
+  source~ : XpsSource = AlKa,
+  work_function~ : Double = 4.5,
+  imfp_exponent~ : Double = 0.7,
+) -> Array[QuantificationResult] raise XpsError
+```
+
+各内殻ピークの積分面積から表面原子組成（$\text{at.\%}$）を算出します：
+
+$$
+I_{\text{norm},i} = \frac{\text{Area}_i}{\text{RSF}_i \cdot T(E_{K,i}) \cdot E_{K,i}^{p}}, \qquad
+C_i = \frac{I_{\text{norm},i}}{\sum_j I_{\text{norm},j}} \times 100\;\text{at.\%}
+$$
+
+- デフォルトは `imfp_exponent = 0.7`（Seah–Dench / TPP-2M の標準 IMFP スケーリング $\lambda \propto E_K^{0.7}$）であり、`source` に応じて **Al Kα** または **Mg Kα** の Scofield (1976) RSF を自動選択します。
+- 断面積・透過関数のみの単純規格化 $\text{Area} / (\text{RSF} \cdot T)$ を行いたい場合は `imfp_exponent = 0.0` を指定します。
+- 空入力・負の面積・非正の透過率/RSF/運動エネルギーでは `InvalidSpectrum`、未登録軌道では `UnknownOrbital` を送出します。
+
+```moonbit
+let comp = @xps.quantify_atomic_percent(
+  [
+    @xps.QuantificationInput::new("Ti", "Ti 2p", 14500.0),
+    @xps.QuantificationInput::new("O", "O 1s", 10200.0),
+  ],
+  source=@xps.MgKa,
+  work_function=4.5,
+  imfp_exponent=0.7,
+)
+for item in comp {
+  println("\{item.label}: \{item.atomic_percent} at.% (RSF=\{item.rsf})")
+}
+```
+
+---
+
+### 6. 実験データパーサ（XY / VAMAS ISO 14976）
+
+#### `parse_xps_xy`
+
+```moonbit
+pub fn parse_xps_xy(
+  text : String,
+  source~ : XpsSource = AlKa,
+) -> XpsSpectrum raise XpsError
+```
+
+空白・カンマ・タブ区切りの 2 列 XY / CSV / TSV テキスト（`binding_energy, intensity`）を読み込み、ヘッダやコメント行を自動スキップして昇順 BE の `XpsSpectrum` を返します。有効行が 2 行未満の場合は `InvalidSpectrum` を送出します。
+
+```moonbit
+let spec = @xps.parse_xps_xy("BE,Counts\n290.0,100\n285.0,1200\n280.0,90\n", source=@xps.AlKa)
+```
+
+#### `parse_vamas`
+
+```moonbit
+pub fn parse_vamas(text : String) -> Array[VamasBlock] raise XpsError
+```
+
+標準フォーマット **VAMAS ISO 14976 (`.vms`)** のマルチブロック XPS ファイルをパースします：
+- 各ブロックのメタデータ（`block_id`, `sample_id`, `species`, `transition`）と **ISO 14976 ブロックパラメータ 25** のアナライザ仕事関数 $\phi$（`VamasBlock.work_function`）を抽出します。
+- 横軸が運動エネルギー（Kinetic Energy）で記録されている場合は CasaXPS / ISO 14976 規約 $E_B = h\nu - E_K - \phi$ で自動変換し、結合エネルギー軸の場合はそのまま保持します。
+- ISO 14976 実験ヘッダの **40 フラグ包含/除外リスト（inclusion/exclusion list）** および **MAP / MAPDP** モードヘッダ構造にも対応します。
+- 構文不正・途中で途切れたファイルの場合は `InvalidSpectrum` を送出します。
+
+```moonbit
+let blocks = @xps.parse_vamas(vms_file_text)
+for blk in blocks {
+  println("\{blk.sample_id} / \{blk.species} \{blk.transition} (phi=\{blk.work_function} eV, n=\{blk.spectrum.length()})")
+}
+```
 
 <Aside type="tip" title="XPS デコンボリューション図の生成">
-  `@plot.plot_xps_svg(spec_ti, res, config=@plot.XpsPlotConfig::default(show_peak_labels=true, show_area_percent=true))` により、高 BE を左に配置した論文仕様の成分塗り分け・残差パネル付き SVG 図を直接出力できます。
+  `@plot.plot_xps_svg(spectrum, fit_result, config=@plot.XpsPlotConfig::default(show_peak_labels=true, show_area_percent=true))` により、高 BE を左に配置した論文仕様の成分塗り分け・バックグラウンド・残差パネル付き SVG 図を直接出力できます。
 </Aside>

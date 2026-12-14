@@ -1,153 +1,1513 @@
 ---
 title: crystal — 空間群・Wyckoff・ADP・DFT入出力
-description: ks250206/moonMatlib/crystal パッケージの完全リファレンス。格子・逆格子、厳密 SymOp、全 230 空間群 / 530 ITC セッティング、全 3,467 Wyckoff 位置判定、異方性温度因子 AnisoU、Niggli 簡約・P1 空間群自動判定、結晶化学（多面体歪み・BVS）、CIF / POSCAR / QE / EXTXYZ 入出力。
+description: ks250206/moonMatlib/crystal パッケージの全 23 構造体・列挙型、CrystalError、130 関数/メソッドを網羅する完全 API リファレンス。格子・逆格子、厳密有理数 SymOp、全 230 空間群 / 530 ITC セッティング、全 3,467 Wyckoff 位置、異方性温度因子 AnisoU、Niggli 簡約・P1 空間群自動判定、結晶化学（多面体歪み・BVS）、CIF / POSCAR / QE / EXTXYZ 入出力。
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-`ks250206/moonMatlib/crystal` は、`moonMatlib` 全体の結晶学的基盤を担うパッケージです。全 530 ITC セッティング（全 398,298 対の群閉性・格子心剰余類・Laue 位数・Wyckoff 多重度整合性を網羅検証済み）をカバーする空間群エンジン、全 3,467 Wyckoff 位置の厳密判定、異方性温度因子（ADP）のテンソル対称化・拘束導出、P1 結晶からの空間群自動判定、結晶化学解析、および主要 DFT・CIF フォーマットの読み書きを Pure MoonBit で実装しています。
+## 概要（At-a-Glance）
 
-## 対応ターゲット・対応 OS
+- **パッケージ:** `ks250206/moonMatlib/crystal`
+- **慣用エイリアス:** `@crystal`
+- **主な依存:** `CXREN/CBAKD`（`@linalg`）、`moonbitlang/x/rational`、`Quietcatalpa/kdtree`
+- **公開 API 総数:** 23 構造体・列挙型、1 エラー型（`CrystalError`）、1 定数（`spacegroup_table`）、130 関数・メソッド（および `Vec3` に対する `Add` / `Sub` / `Neg` トレイト実装）
+
+### 対応ターゲット・対応 OS
 
 | ターゲット | 対応 | 動作環境・備考 |
 | :--- | :---: | :--- |
-| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
-| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム |
-| **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
-| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
+| **`wasm-gc`** | ✅ 対応 | ブラウザ / Node.js / Wasmtime（Pure MoonBit） |
+| **`wasm`（linear）** | ✅ 対応 | すべての WebAssembly ランタイム |
+| **`js`** | ✅ 対応 | ブラウザ / Node.js / Deno / Bun |
+| **`native`** | ✅ 対応 | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) — 外部 C FFI 不要 |
 
-## 1. 格子・逆格子（`Lattice` / `Vec3`）
+`ks250206/moonMatlib/crystal` は、`moonMatlib` 全体の結晶学的カーネルを担うパッケージです。
 
-`Lattice` は 6 個の格子定数 $(a, b, c, \alpha, \beta, \gamma)$ または 3 本の実格子ベクトル $(\mathbf{a}, \mathbf{b}, \mathbf{c})$ から構築され、体積 $V$、3×3 直交化行列 $M$、逆行列 $M^{-1}$、実格子計量テンソル $G = M^T M$、逆格子計量テンソル $G^* = G^{-1}$ を事前計算します。
+- **一般三斜晶の格子・逆格子幾何**（`Vec3`, `Lattice`）と、ユニモジュラー簡約＋3 次元 Cholesky 球復号による厳密最小像周期距離計算。
+- **厳密有理数による空間群代数**（`SymOp`, `SpaceGroup`）：S. R. Hall (1981) / ITC Vol. B の完全 Hall 記号パーサと `spacegroup_table` により全 **230 空間群（530 ITC セッティング）** を網羅。全 530 セッティングについて、全 **398,298 対の演算の群閉性・格子心剰余類・Laue 位数・Wyckoff 多重度の割り切れ整合性** を網羅検証済みです。
+- **全 3,467 Wyckoff 位置データベース**（全 530 セッティング対応）、サイト対称性に基づく線形座標拘束導出（`SitePositionConstraint`）、および浮動小数点誤差ゼロの厳密有理数消滅則判定。
+- **計量整合な異方性温度因子（ADP）**（`AnisoU`, `SiteAdpConstraint`）：厳密テンソル回転、直交座標主軸固有値（ORTEP 楕円体）、正定値判定、6×6 零空間による対称拘束導出、Reynolds 平均射影。
+- **無秩序・部分占有対応の構造展開**（`CrystalStructure`）：3 桁丸め CIF 特殊位置座標のサイト対称不動点への厳密スナップ、同一軌道上の無秩序エントリの占有率加重マージ（`b_iso` / `aniso_u` 含む）、および総占有率バリデーション（`validate_occupancies`）。
+- **Niggli 簡約と P1 空間群自動判定**（`niggli_reduce`, `find_primitive_cell`, `find_lattice_point_group`, `find_symmetry_operations`, `detect_space_group`, `CrystalStructure::symmetrize`）。
+- **結晶化学・周期近接解析**（`BondInfo`, `NeighborSite`, `PolyhedronMetrics`, `BvsResult`, `lookup_bvs_params`）。
+- **マルチフォーマット結晶・DFT 入出力**：CIF 1.1（菱面体晶 `H`/`R` 軸および単斜晶主軸の計量自動推定、ならびに `hall_number` と Wyckoff ラベルを保持する完全往復変換）、VASP 4/5 `POSCAR`/`CONTCAR`、Quantum ESPRESSO `pw.x` 入力（`ibrav = 0` および QE `Modules/latgen.f90` 準拠の `ibrav = 1..14`・`-3, -5, -9, -12, -13` 対応）と `vc-relax` 出力、および Extended XYZ（`EXTXYZ`）。
 
-$$
-d_{hkl} = \left(\mathbf{h}^T G^* \mathbf{h}\right)^{-1/2}, \qquad \frac{\sin\theta}{\lambda} = \frac{1}{2 d_{hkl}}
-$$
+---
 
-### 主なコンストラクタとメソッド
+## クイックスタート
 
-| API | 説明 |
-| :--- | :--- |
-| `Lattice::from_parameters(a, b, c, alpha, beta, gamma)` | 一般三斜晶格子の構築（単位: $\text{\AA}$, 度） |
-| `Lattice::from_vectors(va, vb, vc)` | 3 本の直交座標ベクトルから構築 |
-| `Lattice::cubic(a)` / `tetragonal(a, c)` / `orthorhombic(a, b, c)` / `hexagonal(a, c)` / `rhombohedral(a, alpha)` / `monoclinic(a, b, c, beta)` | 各晶系の簡便コンストラクタ |
-| `frac_to_cart(f)` / `cart_to_frac(r)` | 分率座標 $\Leftrightarrow$ 直交座標変換 |
-| `d_spacing(h, k, l)` / `sin_theta_over_lambda(h, k, l)` / `reciprocal_length_sq(h, k, l)` | 面間隔 $d_{hkl}$・散乱変数・逆格子長二乗 |
-| `reciprocal()` | 逆格子 `Lattice` の生成 |
-| `minimum_image(f1, f2)` / `periodic_distance(f1, f2)` | 一般三斜晶でも厳密な最小像規約に基づく最短周期距離 |
-| `matches_crystal_system(sys, length_tol?, angle_tol?)` | 晶系（`CrystalSystem`）との整合チェック |
-| `to_linalg_matrix()` | `@CBAKD.Matrix` への変換 |
-
-## 2. 厳密対称操作（`SymOp`）
-
-`SymOp` は結晶学的対称操作 $\{W \mid \mathbf{w}\}$ を、ユニモジュラー整数回転行列 $W \in \mathbb{Z}^{3 \times 3}$（`rot : FixedArray[Int32]`）と mod 1 で正規化された厳密有理数並進ベクトル $\mathbf{w} \in \mathbb{Q}^3$（`trans : FixedArray[@rational.Rational[Int64]]`）で保持します。
-
-$$
-\mathbf{f}' = W \mathbf{f} + \mathbf{w} \pmod{1}, \qquad \mathbf{h}' = \mathbf{h} W
-$$
-
-- **Jones faithful 記法**: `SymOp::parse_xyz("-x+1/2, y+1/2, -z")` / `to_xyz()`
-- **群演算**: `compose`, `inverse`, `det`, `trace`, `is_identity`, `is_inversion_rotation`, `is_pure_translation`, `generate_group(gens, max_order?)`
-- **実空間・逆空間適用**: `apply_frac`, `apply_frac_wrapped`, `apply_hkl`, `phase_cycles`, `phase_radians`
-
-## 3. 全 230 空間群 / 530 ITC セッティングと Wyckoff 位置
-
-S. R. Hall (1981) / *International Tables for Crystallography (ITC) Vol. B* の完全 Hall 記号パーサ（`parse_hall_symbol`）と 530 エントリの `spacegroup_table` により、原点選択（origin choice 1 / 2）、単斜晶主軸・セル選択、菱面体晶（H / R 軸）を網羅しています。
-
-### `SpaceGroup` の構築とクエリ
+以下は、ルチル型 $\text{TiO}_2$（$P4_2/mnm$, No. 136）を構築し、Wyckoff 位置・配位多面体歪み・結合原子価和（BVS）・CIF ラウンドトリップ・VASP `POSCAR` からの P1 空間群自動復元までを一貫実行する例です。
 
 ```moonbit
-// 空間群の多様な構築方法
-let sg1 = @crystal.SpaceGroup::from_number(227) // Fd-3m (origin choice 2)
-let sg2 = @crystal.SpaceGroup::from_number(227, choice="1")
-let sg3 = @crystal.SpaceGroup::from_hm("P 4_2/m n m")
-let sg4 = @crystal.SpaceGroup::from_hall("-I 4 2d")
-let sg5 = @crystal.SpaceGroup::from_hall_number(527) // 1..530 の ITC Hall 番号
-let sg6 = @crystal.SpaceGroup::from_xyz_ops(["x,y,z", "-x,-y,-z"])
+fn main {
+  // 1. 格子・空間群・非対称単位の構築
+  let lat = @crystal.Lattice::tetragonal(4.5937, 2.9587)
+  let sg = @crystal.SpaceGroup::from_hm("P 4_2/m n m")
+  let ti = @crystal.Site::single(
+    "Ti1",
+    "Ti4+",
+    @crystal.Vec3::new(0.0, 0.0, 0.0),
+    b_iso=0.52,
+  )
+  let o = @crystal.Site::single(
+    "O1",
+    "O2-",
+    @crystal.Vec3::new(0.3053, 0.3053, 0.0),
+    b_iso=0.68,
+  )
+  let rutile = @crystal.CrystalStructure::new("rutile_TiO2", lat, sg, [ti, o])
 
-// 消滅則・多重度・サイト対称性・Wyckoff 位置判定
-let absent = sg1.is_systematically_absent(2, 0, 0) // true (ダイヤモンド消滅則)
-let mult = sg1.multiplicity_hkl(1, 1, 1) // 8
-let wyck = sg1.identify_wyckoff(@crystal.Vec3::new(0.125, 0.125, 0.125))
-// wyck は Some(WyckoffInfo { multiplicity: 8, letter: "a", label: "8a", ... })
+  // 2. 占有率検証・Wyckoff ラベル・密度・面間隔の計算
+  rutile.validate_occupancies()
+  let wyck = rutile.wyckoff_labels()      // ["2a", "4f"]
+  let rho = rutile.density_g_cm3()        // ~4.25 g/cm^3
+  let d110 = lat.d_spacing(1, 1, 0)       // ~3.248 A
+
+  // 3. 結晶化学解析: TiO6 八面体歪みと BVS レポート
+  let poly = rutile.coordination_polyhedron(0, cutoff=2.3, ligand_element="O")
+  let bvs_all = rutile.bvs_report(cutoff=2.6)
+
+  // 4. hall_number と Wyckoff 情報を保持した CIF 1.1 ラウンドトリップ
+  let cif_text = rutile.to_cif()
+  let parsed = @crystal.CrystalStructure::from_cif(cif_text)
+  println(
+    "Wyckoff=\{wyck}, rho=\{rho}, d110=\{d110}, CN=\{poly.coordination_number}, hall=\{parsed.space_group.hall_number}, bvs_count=\{bvs_all.length()}",
+  )
+
+  // 5. P1 POSCAR を出力し、空間群を自動判定・標準化
+  let poscar = rutile.to_poscar()
+  let p1 = @crystal.CrystalStructure::from_poscar(poscar)
+  let ds = @crystal.detect_space_group(p1, symprec=1.0e-3)
+  let std_cell = p1.symmetrize(symprec=1.0e-3)
+  println("Recovered SG #\{ds.number} (\{ds.hm_symbol}), sites=\{std_cell.num_sites()}")
+}
 ```
 
-全 530 セッティング × 全 **3,467 Wyckoff 位置** に対して、多重度・Wyckoff 文字・ラベル（`"8a"`, `"12c"`, `"18e"` 等）・サイト対称記号（`site_symmetry_symbol`）・代表座標（`representative_xyz`）を厳密に特定します。
+---
 
-- `SpaceGroup::wyckoff_positions()` — そのセッティングの全 Wyckoff 位置一覧
-- `SpaceGroup::identify_wyckoff(frac, tol?)` — 任意分率座標の Wyckoff 判定
-- `SpaceGroup::site_position_constraint(frac, tol?)` — サイト対称性から自由座標方向（`free_directions : Array[Vec3]`）を自動導出（リートベルト精密化の特殊位置拘束に直結）
-- `SpaceGroup::expand_position(frac, tol?)` / `CrystalStructure::expanded_sites(tol?)` — 非対称単位から単位胞内全サイトへ展開
+## 定数とエラー型
 
-## 4. 異方性温度因子（`AnisoU`）とサイト対称拘束
-
-`AnisoU` は CIF 規約の 6 成分 $(U_{11}, U_{22}, U_{33}, U_{12}, U_{13}, U_{23})$ $[\text{\AA}^2]$ を保持し、無次元テンソル $\beta_{ij}$、Hamilton 等価等方温度因子 $U_{\text{eq}}$、デバイ・ワラー因子 $T(\mathbf{h})$、対称操作変換、サイト対称拘束を完全にサポートします。
-
-$$
-\beta_{ij} = 2\pi^2 a_i^* a_j^* U_{ij}, \qquad T(\mathbf{h}) = \exp\!\left(-\mathbf{h}^T \boldsymbol{\beta} \mathbf{h}\right), \qquad \boldsymbol{\beta}' = W \boldsymbol{\beta} W^T
-$$
-
-$$
-U_{\text{eq}} = \frac{1}{3} \sum_{i,j=1}^{3} U_{ij} a_i^* a_j^* (\mathbf{a}_i \cdot \mathbf{a}_j), \qquad B_{\text{eq}} = 8\pi^2 U_{\text{eq}}
-$$
-
-| メソッド / 関数 | 機能 |
-| :--- | :--- |
-| `AnisoU::from_iso(u_iso, lattice)` / `from_b_iso(b_iso, lattice)` | 計量テンソル整合な等方 $U_{ij}$ の生成 |
-| `to_beta(lattice)` / `AnisoU::from_beta(beta, lattice)` | $U_{ij} \Leftrightarrow \beta_{ij}$ 相互変換 |
-| `u_eq(lattice)` / `b_eq(lattice)` | Hamilton $U_{\text{eq}}$・$B_{\text{eq}}$ 計算 |
-| `principal_u(lattice)` / `is_positive_definite(lattice)` | 直交座標主軸固有値（ORTEP 楕円体軸長）と正定値判定 |
-| `transform(sym_op, lattice)` | 対称操作 $W$ による $\beta' = W\beta W^T$ 厳密変換 |
-| `SpaceGroup::site_adp_constraint(frac, tol?)` | サイト対称群不変部分空間（6×6 零空間）から独立 ADP 基底 `SiteAdpConstraint` を自動導出 |
-| `SpaceGroup::symmetrize_adp(frac, adp, lattice, tol?)` | Reynolds 平均化による対称性適合 $U_{ij}$ への射影 |
-
-## 5. Niggli 簡約と P1 空間群自動判定
-
-対称性情報を持たない P1 構造（DFT 構造最適化後やスーパーセル、任意原点シフト済み構造）から空間群・標準格子・非対称単位・Wyckoff ラベルを自動復元できます。
-
-- `niggli_reduce(lattice, eps_rel?)` — Krivy-Gruber / Grosse-Kunstleve アルゴリズムによる Niggli 簡約格子と整数ユニモジュラー変換行列の取得
-- `find_primitive_cell(structure, symprec?)` — 並進対称性の検出と整数 HNF による基本胞抽出
-- `find_lattice_point_group(lattice, symprec?)` — Bravais 格子ホロヘドリー探索
-- `find_symmetry_operations(structure, symprec?)` — P1 構造の全対称操作抽出
-- `detect_space_group(structure, symprec?)` — 32 点群分類＋スミス標準形（SNF）による厳密原点シフト探索で 230 空間群を特定し、`SymmetryDataset`（空間群、変換行列、原点シフト、標準格子、等価原子マップ、非対称サイト、Wyckoff ラベル）を返却
-- `CrystalStructure::symmetrize(symprec?)` — 検出された標準セッティングへ変換した対称化構造を生成
+### `spacegroup_table`
 
 ```moonbit
-// VASP POSCAR などの P1 構造を読み込み、空間群を自動判定して対称化
-let p1_struct = @crystal.CrystalStructure::from_poscar(poscar_text)
+pub let spacegroup_table : FixedArray[SpaceGroupEntry]
+```
+
+全 230 空間群・全 **530 ITC Vol. A/B セッティング** のメタデータテーブルです。`hall_number - 1`（`0..529` が ITC Hall 番号 `1..530` に対応）で直接添字アクセスできます。原点選択 1・2、単斜晶の主軸 $a, b, c$ とセル選択 1–3、菱面体晶の六方軸（`H`）および菱面体軸（`R`）をすべて収録しています。
+
+### `CrystalError`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) suberror CrystalError {
+  InvalidLattice(String)
+  InvalidSymOp(String)
+  InvalidHallSymbol(String)
+  UnknownSpaceGroup(String)
+  InvalidElement(String)
+  InvalidStructure(String)
+  InvalidCif(String)
+}
+```
+
+失敗し得るすべての結晶学・対称性・構造・化学・I/O 関数は `CrystalError` を送出します。
+
+| バリアント | ペイロード | 送出条件 |
+| :--- | :--- | :--- |
+| `InvalidLattice(String)` | 診断メッセージ | 非正の格子長、不正な角度、線形従属な基底ベクトル（体積 $\le 0$）、`d_spacing(0, 0, 0)`、または不正な QE `ibrav` パラメータ。 |
+| `InvalidSymOp(String)` | 診断メッセージ | 回転行列長 $\ne 9$、非ユニモジュラー行列（$\det W \notin \{-1, +1\}$）、分母 0 の並進分数、不正な Jones faithful `xyz` 文字列、または群閉性が `max_order` を超過。 |
+| `InvalidHallSymbol(String)` | 診断メッセージ | `parse_hall_symbol` または `SpaceGroup::from_hall` への不正な Hall 記号。 |
+| `UnknownSpaceGroup(String)` | 診断メッセージ | `1..230` 範囲外の空間群番号、`1..530` 範囲外の Hall 番号、未知の Hermann–Mauguin 記号・`choice`、または不正な `from_xyz_ops` 入力。 |
+| `InvalidElement(String)` | 診断メッセージ | `1..118` 範囲外の原子番号、未知の元素記号、またはパース不能な化学種・形式電荷文字列。 |
+| `InvalidStructure(String)` | 診断メッセージ | 負・NaN・無限大の占有率、空の占有リスト、範囲外の `site_index`、不正なカットオフ、`validate_occupancies` における総占有率 `1.0 + 1e-3` 超過、固有値/SVD 非収束、または不正な POSCAR/QE/EXTXYZ 入力。 |
+| `InvalidCif(String)` | 診断メッセージ | CIF 1.1 構文エラー、`loop_` 列数と値数の不一致、必須セル・分率座標タグの欠落、不正な CIF 数値文字列、または空データブロック。 |
+
+---
+
+## 型リファレンス
+
+### ベクトルと格子
+
+#### `Vec3`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) struct Vec3 {
+  x : Double
+  y : Double
+  z : Double
+}
+```
+
+分率座標・直交座標（$\text{\AA}$）・変位ベクトルを表す 3 次元ベクトルです。`Add`、`Sub`、`Neg` トレイトを実装しています。
+
+| フィールド | 型 | 単位・意味 |
+| :--- | :--- | :--- |
+| `x` | `Double` | 第 1 成分（$x$ または分率 $u$）。 |
+| `y` | `Double` | 第 2 成分（$y$ または分率 $v$）。 |
+| `z` | `Double` | 第 3 成分（$z$ または分率 $w$）。 |
+
+#### `Lattice`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct Lattice {
+  a : Double
+  b : Double
+  c : Double
+  alpha : Double
+  beta : Double
+  gamma : Double
+  volume : Double
+  matrix : FixedArray[Double]
+  inv_matrix : FixedArray[Double]
+  metric : FixedArray[Double]
+  reciprocal_metric : FixedArray[Double]
+}
+```
+
+**行ベクトル規約**の 3 次元結晶格子です。`matrix` の各行が実格子ベクトル $(\mathbf{a}, \mathbf{b}, \mathbf{c})$（$\text{\AA}$）であり、$\mathbf{r}_{\text{cart}} = f_x \mathbf{a} + f_y \mathbf{b} + f_z \mathbf{c}$ を満たします。
+
+| フィールド | 型 | 単位・意味 |
+| :--- | :--- | :--- |
+| `a`, `b`, `c` | `Double` | 格子定数（辺長、$\text{\AA}$）。 |
+| `alpha`, `beta`, `gamma` | `Double` | 格子角 $(\alpha, \beta, \gamma)$（度）。 |
+| `volume` | `Double` | 単位胞体積 $V = \lvert \mathbf{a} \cdot (\mathbf{b} \times \mathbf{c}) \rvert$（$\text{\AA}^3$）。 |
+| `matrix` | `FixedArray[Double]` | 長さ 9 の行優先 3×3 基底行列 $M$（行 0=$\mathbf{a}$、行 1=$\mathbf{b}$、行 2=$\mathbf{c}$、$\text{\AA}$）。 |
+| `inv_matrix` | `FixedArray[Double]` | 長さ 9 の行優先逆行列 $M^{-1}$（$\text{\AA}^{-1}$、直交→分率変換用）。 |
+| `metric` | `FixedArray[Double]` | 長さ 9 の行優先実格子計量テンソル $G = M M^T$（$\text{\AA}^2$）。 |
+| `reciprocal_metric` | `FixedArray[Double]` | 長さ 9 の行優先逆格子計量テンソル $G^* = G^{-1}$（$\text{\AA}^{-2}$）。 |
+
+#### `CrystalSystem`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) enum CrystalSystem {
+  Triclinic
+  Monoclinic
+  Orthorhombic
+  Tetragonal
+  Trigonal
+  Hexagonal
+  Cubic
+}
+```
+
+3 次元結晶学の 7 晶系（IT 番号対応: 三斜晶 `1..2`、単斜晶 `3..15`、斜方晶 `16..74`、正方晶 `75..142`、三方晶 `143..167`、六方晶 `168..194`、立方晶 `195..230`）。
+
+#### `Centering`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) enum Centering {
+  Primitive
+  AFace
+  BFace
+  CFace
+  Body
+  Face
+  Rhombohedral
+}
+```
+
+Bravais 格子の格子心タイプです。
+
+| バリアント | 記号 | 格子心並進ベクトル（mod 1） |
+| :--- | :---: | :--- |
+| `Primitive` | `P` | $(0,0,0)$ |
+| `AFace` | `A` | $(0,0,0),\ (0,\tfrac{1}{2},\tfrac{1}{2})$ |
+| `BFace` | `B` | $(0,0,0),\ (\tfrac{1}{2},0,\tfrac{1}{2})$ |
+| `CFace` | `C` | $(0,0,0),\ (\tfrac{1}{2},\tfrac{1}{2},0)$ |
+| `Body` | `I` | $(0,0,0),\ (\tfrac{1}{2},\tfrac{1}{2},\tfrac{1}{2})$ |
+| `Face` | `F` | $(0,0,0),\ (0,\tfrac{1}{2},\tfrac{1}{2}),\ (\tfrac{1}{2},0,\tfrac{1}{2}),\ (\tfrac{1}{2},\tfrac{1}{2},0)$ |
+| `Rhombohedral` | `R` | 六方軸オブバース設定: $(0,0,0),\ (\tfrac{2}{3},\tfrac{1}{3},\tfrac{1}{3}),\ (\tfrac{1}{3},\tfrac{2}{3},\tfrac{2}{3})$ |
+
+---
+
+### 元素と結晶化学
+
+#### `Element`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct Element {
+  z : Int32
+  symbol : String
+  atomic_weight : Double
+}
+```
+
+周期表全元素（$Z = 1\dots 118$）のメタデータです。
+
+| フィールド | 型 | 単位・意味 |
+| :--- | :--- | :--- |
+| `z` | `Int32` | 原子番号（`1..118`）。 |
+| `symbol` | `String` | IUPAC 元素記号（例: `"H"`, `"Ti"`, `"Og"`）。 |
+| `atomic_weight` | `Double` | 標準原子量（$\text{g/mol}$）。 |
+
+#### `Species`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct Species {
+  element : Element
+  charge : Int32
+}
+```
+
+元素と整数形式電荷（酸化数）を組み合わせた化学種（例: `Ti4+`, `O2-`, `Si`）。
+
+| フィールド | 型 | 単位・意味 |
+| :--- | :--- | :--- |
+| `element` | `Element` | 基礎となる化学元素。 |
+| `charge` | `Int32` | 形式電荷（素電荷単位 $e$、中性原子は `0`）。 |
+
+#### `BondInfo`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct BondInfo {
+  site_i : Int32
+  site_j : Int32
+  label_i : String
+  label_j : String
+  species_i : String
+  species_j : String
+  length : Double
+  image_shift : (Int32, Int32, Int32)
+}
+```
+
+展開済み単位胞内のサイト `site_i` と `site_j` の周期像 `image_shift` との間の化学結合情報です。
+
+| フィールド | 型 | 単位・意味 |
+| :--- | :--- | :--- |
+| `site_i`, `site_j` | `Int32` | `expanded_sites()` 内の 0 始まりインデックス。 |
+| `label_i`, `label_j` | `String` | 結合原子のサイトラベル。 |
+| `species_i`, `species_j` | `String` | 主化学種ラベル（例: `"Ti4+"`, `"O2-"`）。 |
+| `length` | `Double` | 原子間結合長（$\text{\AA}$）。 |
+| `image_shift` | `(Int32, Int32, Int32)` | `site_j` に適用された整数格子並進 $(n_a, n_b, n_c)$。 |
+
+#### `PolyhedronMetrics`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct PolyhedronMetrics {
+  center_index : Int32
+  center_label : String
+  center_species : String
+  coordination_number : Int32
+  effective_cn : Double
+  mean_bond_length : Double
+  min_bond_length : Double
+  max_bond_length : Double
+  distortion_index : Double
+  angle_variance : Double
+  bond_lengths : Array[Double]
+  angles_deg : Array[Double]
+}
+```
+
+中心サイト周囲の配位多面体の幾何学的定量指標です。
+
+| フィールド | 型 | 単位・意味 |
+| :--- | :--- | :--- |
+| `center_index` | `Int32` | 中心原子の展開サイトインデックス。 |
+| `center_label` | `String` | 中心サイトラベル。 |
+| `center_species` | `String` | 中心サイトの主化学種ラベル。 |
+| `coordination_number` | `Int32` | カットオフ内の整数配位数 $N$。 |
+| `effective_cn` | `Double` | Hoppe (1979) 有効配位数（$\text{ECoN}$、無次元）。 |
+| `mean_bond_length` | `Double` | 平均結合長 $\bar{l}$（$\text{\AA}$）。 |
+| `min_bond_length` | `Double` | 最短結合長（$\text{\AA}$）。 |
+| `max_bond_length` | `Double` | 最長結合長（$\text{\AA}$）。 |
+| `distortion_index` | `Double` | Baur (1974) 結合長歪み指数 $D = \frac{1}{n}\sum_i \lvert l_i - \bar{l} \rvert / \bar{l}$（無次元）。 |
+| `angle_variance` | `Double` | Robinson (1971) 結合角分散 $\sigma^2$（$\text{deg}^2$、CN=4 は正四面体 $109.4712^\circ$、CN=6 は正八面体 $90^\circ$ 基準）。 |
+| `bond_lengths` | `Array[Double]` | 全配位結合長（$\text{\AA}$）。 |
+| `angles_deg` | `Array[Double]` | 全配位子–中心–配位子結合角（度）。 |
+
+#### `BvsResult`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct BvsResult {
+  site_index : Int32
+  label : String
+  species : String
+  formal_charge : Int32
+  bvs : Double
+  deviation : Double
+  num_bonds : Int32
+}
+```
+
+サイトの結合原子価和（Bond Valence Sum: BVS）計算結果です。
+
+| フィールド | 型 | 単位・意味 |
+| :--- | :--- | :--- |
+| `site_index` | `Int32` | 展開サイト（`bvs_report` では非対称サイト）のインデックス。 |
+| `label` | `String` | サイトラベル。 |
+| `species` | `String` | 主化学種ラベル。 |
+| `formal_charge` | `Int32` | 主化学種の形式酸化数。 |
+| `bvs` | `Double` | 結合原子価和 $V = \sum_j \exp((R_0 - R_{ij}) / B)$（原子価単位 v.u.）。 |
+| `deviation` | `Double` | 符号付き偏差 `bvs - abs(formal_charge)`（v.u.、良好な無機結晶では `0` 近傍）。 |
+| `num_bonds` | `Int32` | パラメータ表に存在し BVS に寄与した対イオン結合本数。 |
+
+---
+
+### 対称性・空間群・Wyckoff・ADP
+
+#### `SymOp`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct SymOp {
+  rot : FixedArray[Int32]
+  trans : FixedArray[@rational.Rational[Int64]]
+}
+```
+
+分率座標に対して $\mathbf{x}' = W\mathbf{x} + \mathbf{w} \pmod 1$ として作用する厳密なアフィン対称操作 $\{W \mid \mathbf{w}\}$ です。
+
+| フィールド | 型 | 単位・意味 |
+| :--- | :--- | :--- |
+| `rot` | `FixedArray[Int32]` | 長さ 9 の行優先 3×3 整数ユニモジュラー回転行列 $W$（$\det W = \pm 1$）。 |
+| `trans` | `FixedArray[@rational.Rational[Int64]]` | 長さ 3 の厳密有理数並進ベクトル $\mathbf{w}$（$[0, 1)$ へ mod 1 正規化済み）。 |
+
+#### `SpaceGroupEntry`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct SpaceGroupEntry {
+  hall_number : Int32
+  number : Int32
+  schoenflies : String
+  hall : String
+  hm_short : String
+  hm_full : String
+  hm_ita : String
+  choice : String
+  expected_order : Int32
+}
+```
+
+`spacegroup_table` に格納される 530 ITC Vol. A/B セッティングの 1 エントリです。
+
+| フィールド | 型 | 単位・意味 |
+| :--- | :--- | :--- |
+| `hall_number` | `Int32` | 標準 ITC Hall セッティング番号（`1..530`）。 |
+| `number` | `Int32` | International Tables 空間群番号（`1..230`）。 |
+| `schoenflies` | `String` | Schoenflies 記号（例: `"Oh^7"`）。 |
+| `hall` | `String` | S. R. Hall 記号（例: `"-F 4vw 2vw 3"`）。 |
+| `hm_short` | `String` | 短縮 Hermann–Mauguin 記号（例: `"Fd-3m"`）。 |
+| `hm_full` | `String` | 完全 Hermann–Mauguin 記号（例: `"F 4_1/d -3 2/m"`）。 |
+| `hm_ita` | `String` | ITC Vol. A 準拠記号。 |
+| `choice` | `String` | セッティング選択子（`""`, `"1"`, `"2"`, `"H"`, `"R"`, `"b1"`, `"c2"` 等）。 |
+| `expected_order` | `Int32` | 慣用単位胞内の厳密な対称操作総数（群の位数）。 |
+
+#### `SpaceGroup`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct SpaceGroup {
+  number : Int32
+  hall_number : Int32
+  hall : String
+  hm_symbol : String
+  choice : String
+  crystal_system : CrystalSystem
+  centering : Centering
+  centrosymmetric : Bool
+  operations : Array[SymOp]
+  centering_translations : Array[SymOp]
+}
+```
+
+メタデータと閉じた厳密対称操作群を保持する結晶学的空間群です。
+
+| フィールド | 型 | 単位・意味 |
+| :--- | :--- | :--- |
+| `number` | `Int32` | IT 空間群番号（`1..230`、非標準カスタム群は `0`）。 |
+| `hall_number` | `Int32` | ITC Hall 番号（`1..530`、未一致は `0`）。 |
+| `hall` | `String` | Hall 記号。 |
+| `hm_symbol` | `String` | Hermann–Mauguin 記号。 |
+| `choice` | `String` | セッティング選択子。 |
+| `crystal_system` | `CrystalSystem` | 所属晶系。 |
+| `centering` | `Centering` | Bravais 格子心タイプ。 |
+| `centrosymmetric` | `Bool` | 反転対称心（$W = -I$）を含む場合 `true`。 |
+| `operations` | `Array[SymOp]` | 慣用単位胞内の全対称操作（群として閉じている）。 |
+| `centering_translations` | `Array[SymOp]` | 純粋格子心並進操作（`operations` のうち $W = I$ の部分集合）。 |
+
+#### `WyckoffInfo`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct WyckoffInfo {
+  multiplicity : Int32
+  letter : String
+  label : String
+  site_symmetry_symbol : String
+  representative_xyz : String
+}
+```
+
+標準 ITC セッティング（`hall_number` が `1..530`）における Wyckoff 位置のメタデータです。
+
+| フィールド | 型 | 単位・意味 |
+| :--- | :--- | :--- |
+| `multiplicity` | `Int32` | 慣用単位胞内の対称等価サイト数（多重度）。 |
+| `letter` | `String` | ITC Wyckoff 文字（`"a"`, `"b"`, ..., `"z"`, `"alpha"`）。 |
+| `label` | `String` | 多重度＋文字の複合ラベル（例: `"4a"`, `"8e"`, `"12c"`）。 |
+| `site_symmetry_symbol` | `String` | 方位付きサイト対称 Hermann–Mauguin 記号（例: `"-43m"`, `"m.2m"`）。 |
+| `representative_xyz` | `String` | 代表座標の ITC 表現（例: `"x,x,0"`, `"1/8,1/8,1/8"`）。 |
+
+#### `SitePositionConstraint`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct SitePositionConstraint {
+  multiplicity : Int32
+  site_symmetry_order : Int32
+  free_directions : Array[Vec3]
+}
+```
+
+空間群対称性を破らずに Wyckoff サイト座標を精密化できる許容変位部分空間 $\Delta\mathbf{f} = \sum_i c_i\,\mathbf{d}_i$ です。
+
+| フィールド | 型 | 単位・意味 |
+| :--- | :--- | :--- |
+| `multiplicity` | `Int32` | Wyckoff 多重度 $\lvert G \rvert / \lvert G_x \rvert$。 |
+| `site_symmetry_order` | `Int32` | サイト安定化群 $G_x$ の位数 $\lvert G_x \rvert$。 |
+| `free_directions` | `Array[Vec3]` | 対称性保存変位を張る分率座標空間の正規直交基底ベクトル（0〜3 本）。 |
+
+#### `AnisoU`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct AnisoU {
+  u11 : Double
+  u22 : Double
+  u33 : Double
+  u12 : Double
+  u13 : Double
+  u23 : Double
+}
+```
+
+CIF 規約の対称 3×3 異方性変位パラメータ（ADP）テンソル $U_{ij}$（$\text{\AA}^2$）です。無次元テンソル $\beta_{ij}$ とは $\beta_{ij} = 2\pi^2 a_i^* a_j^* U_{ij}$（$a_i^* = \sqrt{G^*_{ii}}$）で結ばれます。
+
+| フィールド | 型 | 単位・意味 |
+| :--- | :--- | :--- |
+| `u11`, `u22`, `u33` | `Double` | 対角 CIF 成分 $U_{11}, U_{22}, U_{33}$（$\text{\AA}^2$）。 |
+| `u12`, `u13`, `u23` | `Double` | 非対角対称 CIF 成分 $U_{12}, U_{13}, U_{23}$（$\text{\AA}^2$）。 |
+
+#### `SiteAdpConstraint`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct SiteAdpConstraint {
+  multiplicity : Int32
+  site_symmetry_order : Int32
+  num_free_params : Int32
+  beta_basis : Array[FixedArray[Double]]
+}
+```
+
+Wyckoff サイトにおける 6 成分異方性温度因子 $(\beta_{11}, \beta_{22}, \beta_{33}, \beta_{12}, \beta_{13}, \beta_{23})$ の線形対称性拘束です。
+
+| フィールド | 型 | 単位・意味 |
+| :--- | :--- | :--- |
+| `multiplicity` | `Int32` | サイトの Wyckoff 多重度。 |
+| `site_symmetry_order` | `Int32` | サイト安定化群 $G_x$ の位数 $\lvert G_x \rvert$。 |
+| `num_free_params` | `Int32` | 独立な異方性変位パラメータ数（`1..6`）。 |
+| `beta_basis` | `Array[FixedArray[Double]]` | サイト対称不変な $\boldsymbol{\beta}$ 部分空間を張る長さ 6 の正規直交基底ベクトル群。 |
+
+#### `SymmetryDataset`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct SymmetryDataset {
+  space_group : SpaceGroup
+  number : Int32
+  hall_number : Int32
+  hm_symbol : String
+  hall : String
+  point_group : String
+  operations : Array[SymOp]
+  basis_transform : FixedArray[Double]
+  origin_shift : Vec3
+  standard_lattice : Lattice
+  equivalent_atoms : Array[Int32]
+  asymmetric_sites : Array[Site]
+  wyckoff_labels : Array[String]
+}
+```
+
+`detect_space_group` が返す完全な対称性解析データセットです。
+
+| フィールド | 型 | 単位・意味 |
+| :--- | :--- | :--- |
+| `space_group` | `SpaceGroup` | 検出された標準 ITC 空間群。 |
+| `number` | `Int32` | 検出された IT 空間群番号（`1..230`）。 |
+| `hall_number` | `Int32` | 検出された ITC Hall セッティング番号（`1..530`）。 |
+| `hm_symbol` | `String` | `space_group` の Hermann–Mauguin 記号。 |
+| `hall` | `String` | `space_group` の Hall 記号。 |
+| `point_group` | `String` | 検出された 32 点群の結晶学的点群記号。 |
+| `operations` | `Array[SymOp]` | 入力構造のセル基底で表現された全対称操作。 |
+| `basis_transform` | `FixedArray[Double]` | 長さ 9 の行優先・列規約変換行列 $P$：$M_{\text{std}} = P^T M_{\text{in}}$、$\mathbf{x}_{\text{std}} = P^{-1}\mathbf{x}_{\text{in}} + \mathbf{s}$。 |
+| `origin_shift` | `Vec3` | 標準化セル分率座標における原点シフト $\mathbf{s}$。 |
+| `standard_lattice` | `Lattice` | `space_group` に適合する標準慣用格子。 |
+| `equivalent_atoms` | `Array[Int32]` | 展開入力サイトの各インデックスから非対称単位軌道インデックス（`0..k-1`）への写像。 |
+| `asymmetric_sites` | `Array[Site]` | `standard_lattice` 内で対称平均化された非対称単位サイト群。 |
+| `wyckoff_labels` | `Array[String]` | `asymmetric_sites` の各サイトに対応する Wyckoff ラベル（例: `"8a"`, `"12c"`）。 |
+
+---
+
+### 結晶構造・近接探索・CIF AST
+
+#### `SiteOccupancy`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct SiteOccupancy {
+  species : Species
+  occupancy : Double
+}
+```
+
+結晶学的サイトにおける化学種 `species` の占有率（部分占有または完全占有）です。
+
+| フィールド | 型 | 単位・意味 |
+| :--- | :--- | :--- |
+| `species` | `Species` | 化学種（元素＋形式電荷）。 |
+| `occupancy` | `Double` | 非負の占有率（通常 $(0, 1]$）。 |
+
+#### `Site`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct Site {
+  label : String
+  occupancies : Array[SiteOccupancy]
+  frac : Vec3
+  b_iso : Double
+  aniso_u : AnisoU?
+}
+```
+
+完全占有・部分占有・固溶体（混合占有）および等方/異方性温度因子を保持する結晶学的原子サイトです。
+
+| フィールド | 型 | 単位・意味 |
+| :--- | :--- | :--- |
+| `label` | `String` | サイト識別子（例: `"Ti1"`, `"O2"`）。 |
+| `occupancies` | `Array[SiteOccupancy]` | 当該サイトを共有する 1 つ以上の化学種占有率。 |
+| `frac` | `Vec3` | $[0, 1)^3$ へ正規化された分率座標。 |
+| `b_iso` | `Double` | 等方デバイ・ワラー因子 $B_{\text{iso}}$（$\text{\AA}^2$、デフォルト `0.5`）。 |
+| `aniso_u` | `AnisoU?` | オプションの CIF 異方性変位テンソル $U_{ij}$（$\text{\AA}^2$）。 |
+
+#### `NeighborSite`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct NeighborSite {
+  site_index : Int32
+  label : String
+  image_shift : (Int32, Int32, Int32)
+  displacement_cart : Vec3
+  distance : Double
+}
+```
+
+`CrystalStructure::neighbors` が返す周期近接探索ヒット結果です。
+
+| フィールド | 型 | 単位・意味 |
+| :--- | :--- | :--- |
+| `site_index` | `Int32` | `expanded_sites()` 内の近接サイトインデックス。 |
+| `label` | `String` | 近接サイトのラベル。 |
+| `image_shift` | `(Int32, Int32, Int32)` | 近接像の整数単位胞並進 $(n_a, n_b, n_c)$。 |
+| `displacement_cart` | `Vec3` | 中心サイトから近接像への直交変位ベクトル（$\text{\AA}$）。 |
+| `distance` | `Double` | ユークリッド距離 $\lvert \text{displacement\_cart} \rvert$（$\text{\AA}$）。 |
+
+#### `CrystalStructure`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct CrystalStructure {
+  name : String
+  lattice : Lattice
+  space_group : SpaceGroup
+  asymmetric_sites : Array[Site]
+}
+```
+
+慣用格子・空間群・非対称単位を一体管理する空間群対応結晶構造モデルです。
+
+| フィールド | 型 | 単位・意味 |
+| :--- | :--- | :--- |
+| `name` | `String` | 構造名 / CIF データブロック名。 |
+| `lattice` | `Lattice` | 慣用単位胞の格子。 |
+| `space_group` | `SpaceGroup` | `asymmetric_sites` を展開する空間群。 |
+| `asymmetric_sites` | `Array[Site]` | 非対称単位サイト群（必要に応じて `expanded_sites` で展開）。 |
+
+#### `CifLoop`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct CifLoop {
+  columns : Array[String]
+  rows : Array[Array[String]]
+}
+```
+
+パース済みの CIF 1.1 `loop_` テーブルです。
+
+| フィールド | 型 | 単位・意味 |
+| :--- | :--- | :--- |
+| `columns` | `Array[String]` | 小文字化された CIF 列タグ名（例: `"_atom_site_label"`）。 |
+| `rows` | `Array[Array[String]]` | `columns.length()` に一致するデータ行配列。 |
+
+#### `CifBlock`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct CifBlock {
+  name : String
+  tags : Map[String, String]
+  loops : Array[CifLoop]
+}
+```
+
+パース済みの CIF 1.1 `data_<name>` ブロックです。
+
+| フィールド | 型 | 単位・意味 |
+| :--- | :--- | :--- |
+| `name` | `String` | データブロック識別子（`data_` 以降の文字列）。 |
+| `tags` | `Map[String, String]` | 小文字化スカラー CIF タグ→値マップ。 |
+| `loops` | `Array[CifLoop]` | ブロック内の全 `loop_` テーブル。 |
+
+---
+
+## 全関数・メソッド完全リファレンス
+
+### 1. 3 次元ベクトル（`Vec3`）
+
+```moonbit
+pub fn Vec3::new(x : Double, y : Double, z : Double) -> Vec3
+pub fn Vec3::zero() -> Vec3
+pub fn Vec3::scale(self : Vec3, s : Double) -> Vec3
+pub fn Vec3::dot(self : Vec3, other : Vec3) -> Double
+pub fn Vec3::cross(self : Vec3, other : Vec3) -> Vec3
+pub fn Vec3::norm_sq(self : Vec3) -> Double
+pub fn Vec3::norm(self : Vec3) -> Double
+pub fn Vec3::wrap_unit(self : Vec3) -> Vec3
+// トレイト実装:
+pub impl Add for Vec3 // u + v
+pub impl Sub for Vec3 // u - v
+pub impl Neg for Vec3 // -u
+```
+
+- `Vec3::new(x, y, z)` / `Vec3::zero()` — 任意ベクトルおよび零ベクトル `(0.0, 0.0, 0.0)` の生成。
+- `scale(s)` — スカラー倍 $(s x, s y, s z)$。
+- `dot(other)` / `cross(other)` — 内積および右手系 3 次元外積。
+- `norm_sq()` / `norm()` — 二乗ノルム $x^2+y^2+z^2$ およびユークリッド長 $\sqrt{x^2+y^2+z^2}$。
+- `wrap_unit()` — 各成分を mod 1 で標準単位区間 $[0, 1)$ へ折り返します（微小な負残差は `0.0` にクランプ）。
+- `Add`, `Sub`, `Neg` — 成分ごとの加算（`+`）、減算（`-`）、符号反転（`-v`）。
+
+```moonbit
+let u = @crystal.Vec3::new(1.0, 2.0, -0.25)
+let v = @crystal.Vec3::new(0.0, 1.0, 1.0)
+let z = @crystal.Vec3::zero()
+let sum = u + v + z
+let diff = u - v
+let neg_u = -u
+let scaled = u.scale(2.0)
+let d = u.dot(v)
+let c = u.cross(v)
+let len_sq = c.norm_sq()
+let len = c.norm()
+let wrapped = u.wrap_unit() // Vec3(0.0, 0.0, 0.75)
+```
+
+---
+
+### 2. 格子と逆格子空間（`Lattice`）
+
+`Lattice` は基底行列 $M$、逆行列 $M^{-1}$、計量テンソル $G = M M^T$、逆格子計量テンソル $G^* = G^{-1}$ を事前計算し、全晶系で厳密な面間隔を与えます。
+
+$$
+d_{hkl}^{-2} = \mathbf{h}^T G^* \mathbf{h}, \qquad s = \frac{\sin\theta}{\lambda} = \frac{1}{2 d_{hkl}}
+$$
+
+#### コンストラクタ
+
+```moonbit
+pub fn Lattice::from_parameters(
+  a : Double,
+  b : Double,
+  c : Double,
+  alpha : Double,
+  beta : Double,
+  gamma : Double,
+) -> Lattice raise CrystalError
+
+pub fn Lattice::from_vectors(
+  a_vec : Vec3,
+  b_vec : Vec3,
+  c_vec : Vec3,
+) -> Lattice raise CrystalError
+
+pub fn Lattice::cubic(a : Double) -> Lattice raise CrystalError
+pub fn Lattice::tetragonal(a : Double, c : Double) -> Lattice raise CrystalError
+pub fn Lattice::orthorhombic(a : Double, b : Double, c : Double) -> Lattice raise CrystalError
+pub fn Lattice::hexagonal(a : Double, c : Double) -> Lattice raise CrystalError
+pub fn Lattice::rhombohedral(a : Double, alpha : Double) -> Lattice raise CrystalError
+pub fn Lattice::monoclinic(a : Double, b : Double, c : Double, beta : Double) -> Lattice raise CrystalError
+```
+
+- `Lattice::from_parameters(a, b, c, alpha, beta, gamma)` — 格子定数（$\text{\AA}$・度）から標準結晶学方位（$\mathbf{a} \parallel +x$、$\mathbf{b}$ は $xy$ 平面内で $y > 0$、$\mathbf{c}$ は右手系）で一般三斜晶格子を構築します。非正体積時は `InvalidLattice` を送出します。
+- `Lattice::from_vectors(a_vec, b_vec, c_vec)` — 3 本の直交基底ベクトル（$\text{\AA}$）から構築します。線形従属時は `InvalidLattice` を送出します。
+- 各晶系の簡便コンストラクタ：`cubic`、 `tetragonal`、 `orthorhombic`、 `hexagonal`（$\gamma = 120^\circ$）、`rhombohedral`（$a=b=c, \alpha=\beta=\gamma$）、`monoclinic`（$\alpha=\gamma=90^\circ$、主軸 $b$）。
+
+```moonbit
+let tric = @crystal.Lattice::from_parameters(5.1, 6.2, 7.3, 82.0, 95.0, 108.0)
+let from_v = @crystal.Lattice::from_vectors(
+  @crystal.Vec3::new(5.43, 0.0, 0.0),
+  @crystal.Vec3::new(0.0, 5.43, 0.0),
+  @crystal.Vec3::new(0.0, 0.0, 5.43),
+)
+let cub = @crystal.Lattice::cubic(5.4309)
+let tet = @crystal.Lattice::tetragonal(3.7845, 9.5143)
+let ort = @crystal.Lattice::orthorhombic(4.75, 10.20, 5.98)
+let hex = @crystal.Lattice::hexagonal(4.9137, 5.4047)
+let rho = @crystal.Lattice::rhombohedral(5.128, 55.28)
+let mon = @crystal.Lattice::monoclinic(5.15, 5.21, 5.31, 99.2)
+```
+
+#### 基底ベクトル・座標変換・行列エクスポート
+
+```moonbit
+pub fn Lattice::a_vec(self : Lattice) -> Vec3
+pub fn Lattice::b_vec(self : Lattice) -> Vec3
+pub fn Lattice::c_vec(self : Lattice) -> Vec3
+pub fn Lattice::frac_to_cart(self : Lattice, frac : Vec3) -> Vec3
+pub fn Lattice::cart_to_frac(self : Lattice, cart : Vec3) -> Vec3
+pub fn Lattice::to_linalg_matrix(self : Lattice) -> @CBAKD.Matrix
+```
+
+- `a_vec()`, `b_vec()`, `c_vec()` — `matrix` の第 0・1・2 行ベクトル（$\text{\AA}$）を返します。
+- `frac_to_cart(frac)` / `cart_to_frac(cart)` — 分率座標 $\Leftrightarrow$ 直交座標（$\text{\AA}$）の厳密変換。
+- `to_linalg_matrix()` — 行ベクトル基底行列 $M$ を `@CBAKD.Matrix`（`@linalg.Matrix`）として返します。
+
+#### 逆格子・面間隔・散乱変数
+
+```moonbit
+pub fn Lattice::reciprocal(self : Lattice) -> Lattice raise CrystalError
+pub fn Lattice::reciprocal_length_sq(self : Lattice, h : Int32, k : Int32, l : Int32) -> Double
+pub fn Lattice::d_spacing(self : Lattice, h : Int32, k : Int32, l : Int32) -> Double raise CrystalError
+pub fn Lattice::sin_theta_over_lambda(self : Lattice, h : Int32, k : Int32, l : Int32) -> Double
+```
+
+- `reciprocal()` — 結晶学規約（$\mathbf{a}_i \cdot \mathbf{b}_j = \delta_{ij}$、$2\pi$ 因子なし）の逆格子 `Lattice` を生成します。
+- `reciprocal_length_sq(h, k, l)` — $\lvert \mathbf{g}_{hkl} \rvert^2 = d_{hkl}^{-2}$（$\text{\AA}^{-2}$）。
+- `d_spacing(h, k, l)` — 面間隔 $d_{hkl}$（$\text{\AA}$）。`(0, 0, 0)` の場合は `InvalidLattice` を送出します。
+- `sin_theta_over_lambda(h, k, l)` — $s = \sin\theta / \lambda = 1 / (2 d_{hkl})$（$\text{\AA}^{-1}$、`(0, 0, 0)` では `0.0`）。
+
+#### 周期距離と晶系整合チェック
+
+```moonbit
+pub fn Lattice::frac_norm_sq(self : Lattice, df : Vec3) -> Double
+pub fn Lattice::minimum_image(self : Lattice, f1 : Vec3, f2 : Vec3) -> (Vec3, Double)
+pub fn Lattice::periodic_distance(self : Lattice, f1 : Vec3, f2 : Vec3) -> Double
+pub fn Lattice::matches_crystal_system(
+  self : Lattice,
+  system : CrystalSystem,
+  length_tol~ : Double = 1.0e-4,
+  angle_tol~ : Double = 1.0e-3,
+) -> Bool
+```
+
+- `frac_norm_sq(df)` — 計量テンソルによる分率変位の直交距離二乗 $\Delta\mathbf{f}^T G\,\Delta\mathbf{f}$（$\text{\AA}^2$）。
+- `minimum_image(f1, f2)` — 強く歪んだ未簡約三斜晶でも厳密な最短周期変位 `(df_min, distance_ang)` を、ユニモジュラー計量簡約と 3 次元 Cholesky 球復号で求めます。
+- `periodic_distance(f1, f2)` — 2 点間の最短周期距離（$\text{\AA}$）のみを返します。
+- `matches_crystal_system(system, length_tol~, angle_tol~)` — 指定晶系の計量条件を許容誤差（長さ `length_tol` $\text{\AA}$、角度 `angle_tol` 度）内で満たすか判定します。
+
+```moonbit
+let lat = @crystal.Lattice::hexagonal(4.9137, 5.4047)
+let a = lat.a_vec()
+let b = lat.b_vec()
+let c = lat.c_vec()
+let m = lat.to_linalg_matrix()
+let r_cart = lat.frac_to_cart(@crystal.Vec3::new(0.4697, 0.0, 0.0))
+let f_back = lat.cart_to_frac(r_cart)
+
+let recip = lat.reciprocal()
+let g2 = lat.reciprocal_length_sq(1, 0, 1)
+let d101 = lat.d_spacing(1, 0, 1)
+let s101 = lat.sin_theta_over_lambda(1, 0, 1)
+
+let df_sq = lat.frac_norm_sq(@crystal.Vec3::new(0.1, -0.1, 0.0))
+let (df_min, dist) = lat.minimum_image(
+  @crystal.Vec3::new(0.95, 0.05, 0.0),
+  @crystal.Vec3::new(0.05, 0.95, 0.0),
+)
+let dist_only = lat.periodic_distance(
+  @crystal.Vec3::new(0.95, 0.05, 0.0),
+  @crystal.Vec3::new(0.05, 0.95, 0.0),
+)
+let is_hex = lat.matches_crystal_system(@crystal.Hexagonal) // true
+```
+
+---
+
+### 3. 元素と化学種（`Element`, `Species`）
+
+```moonbit
+pub fn Element::from_z(z : Int32) -> Element raise CrystalError
+pub fn Element::from_symbol(symbol : String) -> Element raise CrystalError
+
+pub fn Species::new(element : Element, charge~ : Int32 = 0) -> Species
+pub fn Species::parse(s : String) -> Species raise CrystalError
+pub fn Species::label(self : Species) -> String
+```
+
+- `Element::from_z(z)` — 原子番号（`1..118`）から `Element` を取得。範囲外は `InvalidElement`。
+- `Element::from_symbol(symbol)` — 大文字小文字を区別しない IUPAC 記号検索（例: `"Fe"`, `"fe"`, `"Si"`）。未知記号は `InvalidElement`。
+- `Species::new(element, charge~)` — 元素と整数形式電荷（デフォルト `0`）から `Species` を構築。
+- `Species::parse(s)` — 中性元素、イオン表記（`"Fe3+"`, `"Fe+3"`, `"Fe2.5+"`, `"O2-"`, `"O-2"`, `"Na+"`, `"Cl-"`）、および CIF サイトラベル（`"Al1"`, `"Oa1"`, `"OH1"`, `"C_a1"`）を自動パース。不正文字列は `InvalidElement`。
+- `Species::label()` — 標準化学種表記（`"Si"`, `"Na+"`, `"Fe3+"`, `"O2-"`）を返します。
+
+```moonbit
+let fe = @crystal.Element::from_z(26)
+let o_el = @crystal.Element::from_symbol("O")
+let fe3 = @crystal.Species::new(fe, charge=3)
+let o2m = @crystal.Species::parse("O2-")
+let from_cif_lbl = @crystal.Species::parse("Al1")
+println("\{fe3.label()} / \{o2m.label()} / \{from_cif_lbl.label()} (mw=\{o_el.atomic_weight})")
+```
+
+---
+
+### 4. 厳密対称操作と Hall 記号エンジン（`SymOp`, `generate_group`, `parse_hall_symbol`）
+
+すべての対称操作はユニモジュラー整数行列 $W$（$\det W = \pm 1$）と厳密有理数並進 $\mathbf{w} \in \mathbb{Q}^3 \pmod 1$ で表現されます。
+
+$$
+\mathbf{x}' = W\mathbf{x} + \mathbf{w} \pmod 1, \qquad \mathbf{h}' = \mathbf{h}W, \qquad \phi(\mathbf{h}) = 2\pi (\mathbf{h}\cdot\mathbf{w})
+$$
+
+#### コンストラクタとシリアライズ
+
+```moonbit
+pub fn SymOp::from_rot_trans(
+  rot : FixedArray[Int32],
+  trans : FixedArray[@rational.Rational[Int64]],
+) -> SymOp raise CrystalError
+
+pub fn SymOp::from_ints(
+  rot : FixedArray[Int32],
+  tn : FixedArray[Int64],
+  td : FixedArray[Int64],
+) -> SymOp raise CrystalError
+
+pub fn SymOp::identity() -> SymOp
+pub fn SymOp::inversion() -> SymOp
+pub fn SymOp::translation(
+  tx : @rational.Rational[Int64],
+  ty : @rational.Rational[Int64],
+  tz : @rational.Rational[Int64],
+) -> SymOp
+
+pub fn SymOp::parse_xyz(s : String) -> SymOp raise CrystalError
+pub fn SymOp::to_xyz(self : SymOp) -> String
+pub fn SymOp::canonical_key(self : SymOp) -> String
+```
+
+- `SymOp::from_rot_trans(rot, trans)` — 長さ 9 のユニモジュラー回転行列と長さ 3 の有理並進ベクトル（mod 1 正規化）から構築。不正時は `InvalidSymOp`。
+- `SymOp::from_ints(rot, tn, td)` — 分子 `tn[i]`・分母 `td[i]` から構築。分母 0 または $\det W \ne \pm 1$ は `InvalidSymOp`。
+- `SymOp::identity()` / `SymOp::inversion()` / `SymOp::translation(tx, ty, tz)` — 恒等操作 $(I, \mathbf{0})$、反転 $(-I, \mathbf{0})$、純粋並進 $(I, (t_x, t_y, t_z))$。
+- `SymOp::parse_xyz(s)` / `to_xyz()` — Jones faithful 記法（例: `"-x+1/2, y+1/2, -z+1/4"`）のパースと整形。
+- `canonical_key()` — 群閉包時の厳密重複排除に用いる一意正規キー文字列。
+
+#### 代数的分類・群閉包・Hall 記号パーサ
+
+```moonbit
+pub fn SymOp::det(self : SymOp) -> Int32
+pub fn SymOp::trace(self : SymOp) -> Int32
+pub fn SymOp::is_identity(self : SymOp) -> Bool
+pub fn SymOp::is_pure_translation(self : SymOp) -> Bool
+pub fn SymOp::is_inversion_rotation(self : SymOp) -> Bool
+pub fn SymOp::compose(self : SymOp, other : SymOp) -> SymOp
+pub fn SymOp::inverse(self : SymOp) -> SymOp
+
+pub fn generate_group(
+  generators : Array[SymOp],
+  max_order~ : Int32 = 192,
+) -> Array[SymOp] raise CrystalError
+
+pub fn parse_hall_symbol(
+  hall : String,
+) -> (Centering, Array[SymOp]) raise CrystalError
+```
+
+- `det()`, `trace()` — 回転行列 $W$ の行列式（$\pm 1$）とトレース。
+- `is_identity()` — $W = I$ かつ $\mathbf{w} = \mathbf{0}$ のとき `true`。
+- `is_pure_translation()` — $W = I$ のとき `true`。
+- `is_inversion_rotation()` — $W = -I$ のとき `true`。
+- `compose(other)` — 厳密な群積 $(W_1, \mathbf{w}_1) \circ (W_2, \mathbf{w}_2) = (W_1 W_2, (W_1\mathbf{w}_2 + \mathbf{w}_1) \bmod 1)$。
+- `inverse()` — 厳密な逆元 $(W^{-1}, (-W^{-1}\mathbf{w}) \bmod 1)$。
+- `generate_group(generators, max_order~)` — 生成元リストから格子並進を法とした有限空間群を厳密閉包。位数が `max_order`（デフォルト `192`）を超えると `InvalidSymOp` を送出します。
+- `parse_hall_symbol(hall)` — S. R. Hall (1981) / ITC Vol. B 完全パーサ。`(centering, all_operations)` を返し、不正記号時は `InvalidHallSymbol` を送出します。
+
+#### 実空間・逆空間への適用
+
+```moonbit
+pub fn SymOp::apply_frac(self : SymOp, f : Vec3) -> Vec3
+pub fn SymOp::apply_frac_wrapped(self : SymOp, f : Vec3) -> Vec3
+pub fn SymOp::apply_hkl(self : SymOp, h : Int32, k : Int32, l : Int32) -> (Int32, Int32, Int32)
+pub fn SymOp::phase_cycles(self : SymOp, h : Int32, k : Int32, l : Int32) -> @rational.Rational[Int64]
+pub fn SymOp::phase_radians(self : SymOp, h : Int32, k : Int32, l : Int32) -> Double
+```
+
+- `apply_frac(f)` / `apply_frac_wrapped(f)` — 分率座標へ $W\mathbf{f} + \mathbf{w}$ を適用（そのまま、または $[0, 1)^3$ へ折り返し）。
+- `apply_hkl(h, k, l)` — ミラー指数を逆空間変換 $\mathbf{h}' = \mathbf{h}W$ します。
+- `phase_cycles(h, k, l)` — 厳密有理数の位相シフト $\mathbf{h}\cdot\mathbf{w}$（サイクル単位）。
+- `phase_radians(h, k, l)` — 構造因子計算用の位相シフト $2\pi(\mathbf{h}\cdot\mathbf{w})$（ラジアン）。
+
+```moonbit
+let op1 = @crystal.SymOp::parse_xyz("-x+1/2, y+1/2, -z")
+let op2 = @crystal.SymOp::from_ints(
+  [-1, 0, 0, 0, -1, 0, 0, 0, -1],
+  [0L, 0L, 0L],
+  [1L, 1L, 1L],
+)
+let half = @rational.new(1L, 2L)
+let zero = @rational.new(0L, 1L)
+let t_c = @crystal.SymOp::translation(half, half, zero)
+let op_rt = @crystal.SymOp::from_rot_trans([1, 0, 0, 0, 1, 0, 0, 0, 1], [half, half, zero])
+let id = @crystal.SymOp::identity()
+let inv = @crystal.SymOp::inversion()
+
+let prod = op1.compose(op2)
+let prod_inv = prod.inverse()
+let _ = (prod.det(), prod.trace(), id.is_identity(), t_c.is_pure_translation(), inv.is_inversion_rotation())
+let _ = (op1.to_xyz(), op1.canonical_key(), op_rt == t_c)
+
+let raw = op1.apply_frac(@crystal.Vec3::new(0.2, 0.3, 0.4))
+let wrapped = op1.apply_frac_wrapped(@crystal.Vec3::new(0.2, 0.3, 0.4))
+let hkl_p = op1.apply_hkl(1, 2, 3)
+let cyc = op1.phase_cycles(1, 2, 3)
+let rad = op1.phase_radians(1, 2, 3)
+
+let grp = @crystal.generate_group([op1, inv], max_order=192)
+let (cent, hall_ops) = @crystal.parse_hall_symbol("-I 4 2d")
+```
+
+---
+
+### 5. 空間群の構築と結晶学的クエリ（`SpaceGroup`）
+
+```moonbit
+pub fn crystal_system_from_number(number : Int32) -> CrystalSystem raise CrystalError
+
+pub fn SpaceGroup::from_hall_number(hall_number : Int32) -> SpaceGroup raise CrystalError
+pub fn SpaceGroup::from_hall(hall : String) -> SpaceGroup raise CrystalError
+pub fn SpaceGroup::from_number(number : Int32, choice~ : String = "") -> SpaceGroup raise CrystalError
+pub fn SpaceGroup::from_hm(hm : String, choice~ : String = "") -> SpaceGroup raise CrystalError
+pub fn SpaceGroup::from_xyz_ops(
+  xyz_ops : Array[String],
+  number~ : Int32 = 0,
+  hm_symbol~ : String = "",
+) -> SpaceGroup raise CrystalError
+
+pub fn SpaceGroup::order(self : SpaceGroup) -> Int32
+pub fn SpaceGroup::point_group_rotations(self : SpaceGroup) -> Array[FixedArray[Int32]]
+pub fn SpaceGroup::laue_rotations(self : SpaceGroup) -> Array[FixedArray[Int32]]
+pub fn SpaceGroup::is_systematically_absent(self : SpaceGroup, h : Int32, k : Int32, l : Int32) -> Bool
+pub fn SpaceGroup::equivalent_hkls(self : SpaceGroup, h : Int32, k : Int32, l : Int32) -> Array[(Int32, Int32, Int32)]
+pub fn SpaceGroup::multiplicity_hkl(self : SpaceGroup, h : Int32, k : Int32, l : Int32) -> Int32
+```
+
+- `crystal_system_from_number(number)` — IT 番号（`1..230`）に対応する `CrystalSystem` を返します。範囲外は `UnknownSpaceGroup`。
+- `SpaceGroup::from_hall_number(hall_number)` — ITC Hall セッティング番号（`1..530`）から構築。
+- `SpaceGroup::from_hall(hall)` — 任意の有効な Hall 記号から構築（標準セッティングなら `spacegroup_table` のメタデータを自動付与）。
+- `SpaceGroup::from_number(number, choice~)` — IT 番号（`1..230`）から構築。`choice` 省略時は現代 ITC/CIF 標準（中心対称な origin choice `"2"`、菱面体群は六方軸 `"H"`、単斜晶は主軸 `b`・セル選択 `1`）を選択します。
+- `SpaceGroup::from_hm(hm, choice~)` — 短縮・完全・空白付き Hermann–Mauguin 記号から構築（`"Fd-3m:2"`, `"Fd-3m:1"`, `"R-3c:H"`, `"R-3c:R"`, `"P 2_1/c"` 等のセッティング指定子も解釈）。
+- `SpaceGroup::from_xyz_ops(xyz_ops, number~, hm_symbol~)` — CIF の `_space_group_symop_operation_xyz` 等の Jones faithful 文字列群から群閉包を行い、標準 530 セッティング表に一致すれば `hall_number` 等を自動同定します。
+- `order()` — 慣用単位胞内の対称操作総数。
+- `point_group_rotations()` — 結晶学的点群の相異なる 3×3 回転行列一覧。
+- `laue_rotations()` — Friedel 等価回折強度を支配する Laue 群（$\text{PG} \cup (-I)\cdot\text{PG}$）の回転行列一覧。
+- `is_systematically_absent(h, k, l)` — 厳密有理数による消滅則判定：ある $(W, \mathbf{w}) \in G$ が $\mathbf{h}W = \mathbf{h}$ かつ $\mathbf{h}\cdot\mathbf{w} \notin \mathbb{Z}$ を満たすとき `true`（格子心・らせん軸・映進面消滅を浮動小数点誤差ゼロで全網羅）。
+- `equivalent_hkls(h, k, l)` / `multiplicity_hkl(h, k, l)` — Laue 等価反射一覧および粉末回折反射多重度 $m_{hkl}$。
+
+```moonbit
+let sys = @crystal.crystal_system_from_number(227) // Cubic
+let sg_num = @crystal.SpaceGroup::from_number(227, choice="2")
+let sg_hm = @crystal.SpaceGroup::from_hm("R-3c:H")
+let sg_hall = @crystal.SpaceGroup::from_hall("-F 4vw 2vw 3")
+let sg_hn = @crystal.SpaceGroup::from_hall_number(527)
+let sg_xyz = @crystal.SpaceGroup::from_xyz_ops(["x,y,z", "-x,-y,-z"], number=2, hm_symbol="P-1")
+
+let ord = sg_num.order()                         // 192
+let pg = sg_num.point_group_rotations()          // 48 個の行列
+let laue = sg_num.laue_rotations()               // 48 個の行列
+let abs200 = sg_num.is_systematically_absent(2, 0, 0) // true (d-glide)
+let equiv111 = sg_num.equivalent_hkls(1, 1, 1)
+let mult111 = sg_num.multiplicity_hkl(1, 1, 1)   // 8
+```
+
+---
+
+### 6. サイト対称性・Wyckoff 位置・位置拘束
+
+全 530 ITC セッティングにわたる **全 3,467 Wyckoff 位置** を内蔵しています。
+
+```moonbit
+pub fn SpaceGroup::site_symmetry(
+  self : SpaceGroup,
+  frac : Vec3,
+  tol~ : Double = 1.0e-4,
+) -> Array[SymOp]
+
+pub fn SpaceGroup::expand_position(
+  self : SpaceGroup,
+  frac : Vec3,
+  tol~ : Double = 1.0e-4,
+) -> Array[Vec3]
+
+pub fn SpaceGroup::site_multiplicity(
+  self : SpaceGroup,
+  frac : Vec3,
+  tol~ : Double = 1.0e-4,
+) -> Int32
+
+pub fn SpaceGroup::site_position_constraint(
+  self : SpaceGroup,
+  frac : Vec3,
+  tol~ : Double = 1.0e-4,
+) -> SitePositionConstraint raise CrystalError
+
+pub fn SpaceGroup::wyckoff_positions(self : SpaceGroup) -> Array[WyckoffInfo]
+
+pub fn SpaceGroup::identify_wyckoff(
+  self : SpaceGroup,
+  frac : Vec3,
+  tol~ : Double = 1.0e-3,
+) -> WyckoffInfo?
+
+pub fn CrystalStructure::wyckoff_infos(
+  self : CrystalStructure,
+  tol~ : Double = 1.0e-3,
+) -> Array[WyckoffInfo?]
+
+pub fn CrystalStructure::wyckoff_labels(
+  self : CrystalStructure,
+  tol~ : Double = 1.0e-3,
+) -> Array[String]
+```
+
+- `site_symmetry(frac, tol~)` — 安定化部分群 $G_x = \{ g \in G \mid g(\mathbf{x}) \equiv \mathbf{x} \pmod 1 \}$ を返します。
+- `expand_position(frac, tol~)` — 全空間群操作で分率座標を展開し、`tol` 以内の周期重複を除去した $[0, 1)^3$ 座標群を返します。
+- `site_multiplicity(frac, tol~)` — Wyckoff 多重度（`expand_position(frac, tol~).length()`）を返します。
+- `site_position_constraint(frac, tol~)` — 全 $W \in G_x$ に対する $(W - I)$ の縦積み行列の零空間を SVD（`@linalg.svd`）で解き、対称性を保つ自由精密化方向 `free_directions` を算出します。
+- `wyckoff_positions()` — 当該セッティングの全 Wyckoff 位置を ITC 文字昇順（`a`, `b`, ..., 一般位置）で返します（`hall_number` が `1..530` 外の場合は空配列）。
+- `identify_wyckoff(frac, tol~)` — 全軌道 `expand_position` を同多重度の ITC アフィン多様体と照合し、任意の対称等価点から厳密な `WyckoffInfo` を特定します。
+- `CrystalStructure::wyckoff_infos(tol~)` / `wyckoff_labels(tol~)` — 非対称単位各サイトの `WyckoffInfo?` または文字列ラベル（非標準群では `"{multiplicity}?"`）を返します。
+
+```moonbit
+let sg = @crystal.SpaceGroup::from_number(136) // P 4_2/m n m
+let all_wyck = sg.wyckoff_positions()
+let o_frac = @crystal.Vec3::new(0.3053, 0.3053, 0.0)
+let stab = sg.site_symmetry(o_frac)            // 位数 4 (m.2m)
+let orbit = sg.expand_position(o_frac)         // 4 位置
+let mult = sg.site_multiplicity(o_frac)        // 4
+let pos_c = sg.site_position_constraint(o_frac) // (1, 1, 0) 方向の 1 自由度
+let wyck = sg.identify_wyckoff(o_frac)         // Some(4f)
+```
+
+---
+
+### 7. 異方性温度因子（`AnisoU`・ADP 対称性・スカラー変換）
+
+`AnisoU` は CIF/ITC テンソル規約を完全に実装します。
+
+$$
+\beta_{ij} = 2\pi^2 a_i^* a_j^* U_{ij}, \qquad T(\mathbf{h}) = \exp\!\left(-\mathbf{h}^T \boldsymbol{\beta} \mathbf{h}\right), \qquad \boldsymbol{\beta}' = W\boldsymbol{\beta}W^T
+$$
+
+$$
+U_{\text{eq}} = \frac{1}{3} \sum_{i,j=1}^3 U_{ij} a_i^* a_j^* G_{ij} = \frac{1}{6\pi^2}\operatorname{tr}(\boldsymbol{\beta} G), \qquad B_{\text{eq}} = 8\pi^2 U_{\text{eq}}
+$$
+
+```moonbit
+pub fn u_iso_to_b_iso(u_iso : Double) -> Double
+pub fn b_iso_to_u_iso(b_iso : Double) -> Double
+
+pub fn AnisoU::new(
+  u11 : Double, u22 : Double, u33 : Double,
+  u12 : Double, u13 : Double, u23 : Double,
+) -> AnisoU
+
+pub fn AnisoU::from_iso(u_iso : Double, lattice : Lattice) -> AnisoU
+pub fn AnisoU::from_b_iso(b_iso : Double, lattice : Lattice) -> AnisoU
+pub fn AnisoU::to_beta(self : AnisoU, lattice : Lattice) -> FixedArray[Double]
+pub fn AnisoU::from_beta(beta : FixedArray[Double], lattice : Lattice) -> AnisoU
+pub fn AnisoU::u_eq(self : AnisoU, lattice : Lattice) -> Double
+pub fn AnisoU::b_eq(self : AnisoU, lattice : Lattice) -> Double
+pub fn AnisoU::debye_waller(
+  self : AnisoU,
+  lattice : Lattice,
+  h : Int32,
+  k : Int32,
+  l : Int32,
+) -> Double
+pub fn AnisoU::transform(self : AnisoU, op : SymOp, lattice : Lattice) -> AnisoU
+pub fn AnisoU::principal_u(self : AnisoU, lattice : Lattice) -> (Double, Double, Double) raise CrystalError
+pub fn AnisoU::principal_axes(self : AnisoU, lattice : Lattice) -> Array[(Double, Vec3)] raise CrystalError
+pub fn AnisoU::is_positive_definite(self : AnisoU, lattice : Lattice) -> Bool raise CrystalError
+
+pub fn SpaceGroup::site_adp_constraint(
+  self : SpaceGroup,
+  frac : Vec3,
+  tol~ : Double = 1.0e-4,
+) -> SiteAdpConstraint raise CrystalError
+
+pub fn SpaceGroup::symmetrize_adp(
+  self : SpaceGroup,
+  frac : Vec3,
+  u : AnisoU,
+  lattice : Lattice,
+  tol~ : Double = 1.0e-4,
+) -> AnisoU
+```
+
+- `u_iso_to_b_iso(u_iso)` / `b_iso_to_u_iso(b_iso)` — $B = 8\pi^2 U$ および $U = B / (8\pi^2)$ の厳密スカラー変換。
+- `AnisoU::new(...)` — CIF 6 成分（$\text{\AA}^2$）の直接構築。
+- `AnisoU::from_iso(u_iso, lattice)` / `AnisoU::from_b_iso(b_iso, lattice)` — 非直交セルでも $\exp(-\mathbf{h}^T\boldsymbol{\beta}\mathbf{h}) = \exp(-8\pi^2 U_{\text{iso}} s^2)$ が恒等的に成り立つ計量整合な等方テンソル $U_{ij} = U_{\text{iso}} G^*_{ij} / (a_i^* a_j^*)$ を生成します。
+- `to_beta(lattice)` / `AnisoU::from_beta(beta, lattice)` — CIF $U_{ij}$（$\text{\AA}^2$）と無次元 6 要素 `[b11, b22, b33, b12, b13, b23]` の相互変換。
+- `u_eq(lattice)` / `b_eq(lattice)` — Hamilton (1959) / Fischer & Tillmanns (1988) による等価等方変位 $U_{\text{eq}}$・$B_{\text{eq}}$（$\text{\AA}^2$）。
+- `debye_waller(lattice, h, k, l)` — 異方性デバイ・ワラー因子 $T(h,k,l) = \exp(-\mathbf{h}^T\boldsymbol{\beta}\mathbf{h})$。
+- `transform(op, lattice)` — 対称操作 `op` によるテンソル回転 $\boldsymbol{\beta}' = W\boldsymbol{\beta}W^T$（`CrystalStructure::expanded_sites` で自動適用）。
+- `principal_u(lattice)` — 直交座標テンソル $U_{\text{cart}} = (2\pi^2)^{-1} M^T \boldsymbol{\beta} M$ の 3 主軸固有値 $(U_1, U_2, U_3)$（昇順、$\text{\AA}^2$）。
+- `principal_axes(lattice)` — $U_{\text{cart}}$ の昇順 3 主軸 `(固有値, 単位固有ベクトル Vec3)` 配列を返します（ORTEP 熱振動楕円体の配向計算に使用）。
+- `is_positive_definite(lattice)` — 3 主軸固有値がすべて厳密に正（物理的に妥当な熱振動楕円体）のとき `true`。
+- `SpaceGroup::site_adp_constraint(frac, tol~)` — $\sum_{W \in G_x} (M(W)-I_6)^T(M(W)-I_6)$ の 6×6 対称固有値分解から独立 ADP 基底 `beta_basis`（1〜6 自由度）を導出します。
+- `SpaceGroup::symmetrize_adp(frac, u, lattice, tol~)` — 安定化群上の Reynolds 平均 $\boldsymbol{\beta}_{\text{sym}} = \lvert G_x \rvert^{-1} \sum_{W \in G_x} W\boldsymbol{\beta}W^T$ により対称適合な `AnisoU` へ射影します。
+
+```moonbit
+let lat = @crystal.Lattice::hexagonal(4.9137, 5.4047)
+let sg = @crystal.SpaceGroup::from_number(152) // P 3_1 2 1 (alpha-quartz)
+let b_val = @crystal.u_iso_to_b_iso(0.01)
+let u_back = @crystal.b_iso_to_u_iso(b_val)
+
+let u_iso = @crystal.AnisoU::from_iso(0.01, lat)
+let u_from_b = @crystal.AnisoU::from_b_iso(b_val, lat)
+let u_raw = @crystal.AnisoU::new(0.012, 0.009, 0.008, 0.004, 0.001, -0.001)
+let beta = u_raw.to_beta(lat)
+let u_rt = @crystal.AnisoU::from_beta(beta, lat)
+let (u1, u2, u3) = u_raw.principal_u(lat)
+let ok = u_raw.is_positive_definite(lat)
+let dw = u_raw.debye_waller(lat, 1, 0, 1)
+
+let si_pos = @crystal.Vec3::new(0.4697, 0.0, 0.0)
+let adp_c = sg.site_adp_constraint(si_pos) // 3a 位置は 4 自由度
+let u_sym = sg.symmetrize_adp(si_pos, u_raw, lat)
+let u_rot = u_sym.transform(sg.operations[1], lat)
+println("U_eq=\{u_sym.u_eq(lat)}, B_eq=\{u_sym.b_eq(lat)}, pd=\{ok}, free=\{adp_c.num_free_params}")
+```
+
+---
+
+### 8. サイト・結晶構造・周期近接探索（`SiteOccupancy`, `Site`, `CrystalStructure`）
+
+```moonbit
+pub fn SiteOccupancy::new(
+  species : Species,
+  occupancy~ : Double = 1.0,
+) -> SiteOccupancy raise CrystalError
+
+pub fn Site::single(
+  label : String,
+  species_str : String,
+  frac : Vec3,
+  occupancy~ : Double = 1.0,
+  b_iso~ : Double = 0.5,
+  aniso_u~ : AnisoU? = None,
+) -> Site raise CrystalError
+
+pub fn Site::mixed(
+  label : String,
+  occupancies : Array[SiteOccupancy],
+  frac : Vec3,
+  b_iso~ : Double = 0.5,
+  aniso_u~ : AnisoU? = None,
+) -> Site raise CrystalError
+
+pub fn Site::with_aniso_u(self : Site, u : AnisoU, lattice : Lattice) -> Site
+pub fn Site::total_occupancy(self : Site) -> Double
+
+pub fn CrystalStructure::new(
+  name : String,
+  lattice : Lattice,
+  space_group : SpaceGroup,
+  asymmetric_sites : Array[Site],
+) -> CrystalStructure
+
+pub fn CrystalStructure::expanded_sites(self : CrystalStructure, tol~ : Double = 1.0e-4) -> Array[Site]
+pub fn CrystalStructure::validate_occupancies(self : CrystalStructure, tol~ : Double = 1.0e-4) -> Unit raise CrystalError
+pub fn CrystalStructure::num_sites(self : CrystalStructure, tol~ : Double = 1.0e-4) -> Int32
+pub fn CrystalStructure::unit_cell_composition(self : CrystalStructure, tol~ : Double = 1.0e-4) -> Map[String, Double]
+pub fn CrystalStructure::unit_cell_molar_mass(self : CrystalStructure, tol~ : Double = 1.0e-4) -> Double
+pub fn CrystalStructure::density_g_cm3(self : CrystalStructure, tol~ : Double = 1.0e-4) -> Double
+
+pub fn CrystalStructure::neighbors(
+  self : CrystalStructure,
+  site_index : Int32,
+  radius : Double,
+  tol~ : Double = 1.0e-4,
+) -> Array[NeighborSite] raise CrystalError
+
+pub fn CrystalStructure::coordination_number(
+  self : CrystalStructure,
+  site_index : Int32,
+  radius : Double,
+  tol~ : Double = 1.0e-4,
+) -> Int32 raise CrystalError
+```
+
+- `SiteOccupancy::new(species, occupancy~)` — 非負・有限占有率を検証して構築（不正時は `InvalidStructure`）。
+- `Site::single(...)` / `Site::mixed(...)` — 単一種または混合占有（固溶体・無秩序）サイトを生成し、`frac` を $[0, 1)^3$ へ正規化します。
+- `Site::with_aniso_u(u, lattice)` — `aniso_u = Some(u)` を設定し、`b_iso` を `u.b_eq(lattice)` と同期させたコピーを返します。
+- `Site::total_occupancy()` — 当該サイト上の全化学種の占有率合計。
+- `CrystalStructure::expanded_sites(tol~)` — 非対称単位の全サイトを空間群で慣用単位胞へ展開します。
+  - **3 桁丸め CIF 特殊位置座標の自動スナップ:** 3 回軸上の `0.333, 0.667` のような丸め座標をサイト対称不動点の厳密平均へスナップし、多重度・結合長の破綻を防止します。
+  - **軌道レベル無秩序マージ:** 同一軌道位置に重なる別個の非対称単位エントリを 1 つの混合占有サイトへ自動統合し、`b_iso` および回転済み `aniso_u` を占有率加重ブレンドします。
+- `validate_occupancies(tol~)` — 展開（および無秩序マージ）後の全サイトで総占有率が `1.0 + 1e-3` を超えないことを検証し、超過時は `InvalidStructure` を送出します。
+- `num_sites(tol~)`, `unit_cell_composition(tol~)`, `unit_cell_molar_mass(tol~)`, `density_g_cm3(tol~)` — 慣用単位胞サイト数、元素別化学量論マップ、単位胞モル質量（$\text{g/mol}$）、および理論結晶密度 $\rho = M_{\text{cell}} / (N_A V_{\text{cell}} \times 10^{-24})$（$\text{g/cm}^3$）。
+- `neighbors(site_index, radius, tol~)` / `coordination_number(site_index, radius, tol~)` — 展開サイト `site_index` から半径 `radius`（$\text{\AA}$）以内の全周期近接サイトを距離昇順で返します（直交セルかつ `radius < min(a, b, c) / 2` では `Quietcatalpa/kdtree` による周期高速化、一般三斜晶では逆格子上界に基づく厳密周期像探索を使用）。
+
+```moonbit
+let lat = @crystal.Lattice::cubic(4.212)
+let sg = @crystal.SpaceGroup::from_number(225) // Fm-3m
+let mg_occ = @crystal.SiteOccupancy::new(@crystal.Species::parse("Mg2+"), occupancy=0.75)
+let ni_occ = @crystal.SiteOccupancy::new(@crystal.Species::parse("Ni2+"), occupancy=0.25)
+let cat = @crystal.Site::mixed("M1", [mg_occ, ni_occ], @crystal.Vec3::zero())
+  .with_aniso_u(@crystal.AnisoU::from_iso(0.008, lat), lat)
+let o_site = @crystal.Site::single("O1", "O2-", @crystal.Vec3::new(0.5, 0.5, 0.5))
+
+let solid_soln = @crystal.CrystalStructure::new("Mg0.75Ni0.25O", lat, sg, [cat, o_site])
+solid_soln.validate_occupancies()
+let sites = solid_soln.expanded_sites()
+let n_tot = solid_soln.num_sites()                 // 8
+let comp = solid_soln.unit_cell_composition()      // {"Mg": 3.0, "Ni": 1.0, "O": 4.0}
+let mw = solid_soln.unit_cell_molar_mass()
+let rho = solid_soln.density_g_cm3()
+let nbrs = solid_soln.neighbors(0, 2.5)
+let cn = solid_soln.coordination_number(0, 2.5)    // 6
+println("occ=\{cat.total_occupancy()}, sites=\{n_tot}, mw=\{mw}, rho=\{rho}, CN=\{cn}, nbrs=\{nbrs.length()}")
+```
+
+---
+
+### 9. 結晶化学（結合・配位多面体歪み・結合原子価和 BVS）
+
+```moonbit
+pub fn CrystalStructure::compute_bonds(
+  self : CrystalStructure,
+  cutoff~ : Double = 3.0,
+  min_dist~ : Double = 0.4,
+) -> Array[BondInfo] raise CrystalError
+
+pub fn CrystalStructure::coordination_polyhedron(
+  self : CrystalStructure,
+  site_index : Int32,
+  cutoff~ : Double = 2.6,
+  ligand_element~ : String = "",
+) -> PolyhedronMetrics raise CrystalError
+
+pub fn lookup_bvs_params(sp_a : Species, sp_b : Species) -> (Double, Double)?
+
+pub fn CrystalStructure::bond_valence_sum(
+  self : CrystalStructure,
+  site_index : Int32,
+  cutoff~ : Double = 3.2,
+) -> BvsResult raise CrystalError
+
+pub fn CrystalStructure::bvs_report(
+  self : CrystalStructure,
+  cutoff~ : Double = 3.2,
+) -> Array[BvsResult] raise CrystalError
+```
+
+- `compute_bonds(cutoff~, min_dist~)` — 展開単位胞内の結合長が `[min_dist, cutoff]`（$\text{\AA}$）に収まるすべての一意周期結合を抽出します。
+- `coordination_polyhedron(site_index, cutoff~, ligand_element~)` — 展開サイト `site_index` 周囲の配位数・Hoppe 有効配位数（ECoN）・最小/平均/最大結合長・Baur 結合長歪み指数 $D$・Robinson 結合角分散 $\sigma^2$・全結合長と結合角を算出します（`ligand_element` で `"O"` 等の配位子元素をフィルタ可能）。
+- `lookup_bvs_params(sp_a, sp_b)` — Brown & Altermatt (1985) / Brese & O'Keeffe (1991) の結合原子価パラメータ `(R0, B)`（$\text{\AA}$、特記なき限り $B = 0.37\,\text{\AA}$）を順不同で検索します。
+- `bond_valence_sum(site_index, cutoff~)` — 展開サイト `site_index` に対し、`cutoff`（$\text{\AA}$）内の対イオン結合について $V = \sum_j \exp((R_0 - R_{ij}) / B)$ を算出します。
+- `bvs_report(cutoff~)` — 非対称単位の全サイトについて一括で BVS バリデーションを実行します。
+
+```moonbit
+let params = @crystal.lookup_bvs_params(
+  @crystal.Species::parse("Ti4+"),
+  @crystal.Species::parse("O2-"),
+)
+let bonds = rutile.compute_bonds(cutoff=2.2, min_dist=0.5)
+let oct = rutile.coordination_polyhedron(0, cutoff=2.3, ligand_element="O")
+let ti_bvs = rutile.bond_valence_sum(0, cutoff=2.6)
+let report = rutile.bvs_report(cutoff=2.6)
+println(
+  "BVS params=\{params}, bonds=\{bonds.length()}, D=\{oct.distortion_index}, Ti BVS=\{ti_bvs.bvs}, report=\{report.length()}",
+)
+```
+
+---
+
+### 10. Niggli 簡約・基本胞抽出・P1 空間群自動判定
+
+DFT 構造最適化後の出力や原点シフト済み・歪み・スーパーセル状態の $P1$ 構造から、簡約セル・基本胞・全対称操作・標準 ITC 空間群を自動復元します。
+
+```moonbit
+pub fn niggli_reduce(
+  lattice : Lattice,
+  eps_rel~ : Double = 1.0e-5,
+) -> (Lattice, FixedArray[Int32]) raise CrystalError
+
+pub fn find_lattice_point_group(
+  lattice : Lattice,
+  symprec~ : Double = 1.0e-3,
+) -> Array[FixedArray[Int32]] raise CrystalError
+
+pub fn find_symmetry_operations(
+  structure : CrystalStructure,
+  symprec~ : Double = 1.0e-3,
+) -> Array[SymOp] raise CrystalError
+
+pub fn find_primitive_cell(
+  structure : CrystalStructure,
+  symprec~ : Double = 1.0e-3,
+) -> (CrystalStructure, FixedArray[Double]) raise CrystalError
+
+pub fn detect_space_group(
+  structure : CrystalStructure,
+  symprec~ : Double = 1.0e-3,
+) -> SymmetryDataset raise CrystalError
+
+pub fn CrystalStructure::symmetrize(
+  self : CrystalStructure,
+  symprec~ : Double = 1.0e-3,
+) -> CrystalStructure raise CrystalError
+```
+
+- `niggli_reduce(lattice, eps_rel~)` — Krivy–Gruber / Grosse-Kunstleve アルゴリズムにより Niggli 簡約を行い、`(reduced_lattice, P)`（$\det P = +1$ の列規約ユニモジュラー整数行列：$M_{\text{red}} = P^T M$、$\mathbf{x}_{\text{red}} = P^{-1}\mathbf{x}$）を返します。
+- `find_lattice_point_group(lattice, symprec~)` — `symprec`（$\text{\AA}$）内で計量テンソル $W^T G W = G$ を保つ全ユニモジュラー整数回転・鏡映（Bravais 格子ホロヘドリー、位数 2, 4, 8, 12, 16, 24, 48）を列挙します。
+- `find_symmetry_operations(structure, symprec~)` — `symprec`（$\text{\AA}$）内で構造を不変に保つ全アフィン対称操作 $(W, \mathbf{w})$ を検出します。
+- `find_primitive_cell(structure, symprec~)` — 純粋格子心並進およびスーパーセル並進を検出して整数 Hermite 標準形（HNF）で基本胞を抽出し、Niggli 簡約済み `(primitive_structure, P_prim)`（$\det P_{\text{prim}} = 1 / \text{multiplicity}$）を返します。
+- `detect_space_group(structure, symprec~)` — 32 点群分類と Smith 標準形（SNF）による厳密原点シフト探索で ITC 空間群・Hall セッティング・変換行列・非対称単位・Wyckoff ラベルを特定し、`SymmetryDataset` を返します。
+- `CrystalStructure::symmetrize(symprec~)` — `detect_space_group` の結果を用いて標準慣用格子・検出 `SpaceGroup`・対称平均化非対称単位を持つ `CrystalStructure` を返します。
+
+```moonbit
+let (red_lat, p_niggli) = @crystal.niggli_reduce(p1_struct.lattice, eps_rel=1.0e-5)
+let holohedry = @crystal.find_lattice_point_group(red_lat, symprec=1.0e-3)
+let ops = @crystal.find_symmetry_operations(p1_struct, symprec=1.0e-3)
+let (prim, p_prim) = @crystal.find_primitive_cell(p1_struct, symprec=1.0e-3)
 let ds = @crystal.detect_space_group(p1_struct, symprec=1.0e-3)
-println("Detected SG #\{ds.number} (\{ds.hm_symbol}), PG = \{ds.point_group}")
 let std_struct = p1_struct.symmetrize(symprec=1.0e-3)
+println(
+  "Holohedry=\{holohedry.length()}, ops=\{ops.length()}, prim_sites=\{prim.num_sites()}, SG=\{ds.hm_symbol}, std=\{std_struct.name}",
+)
 ```
 
-## 6. 結晶化学（配位多面体歪み・BVS）と近接探索
+---
 
-周期境界対応 k-d 木と厳密三斜晶最小像探索により、結合長・配位多面体の歪み・結合原子価和（Bond Valence Sum: BVS）を評価できます。
+### 11. マルチフォーマット結晶構造入出力（CIF 1.1 / VASP POSCAR / Quantum ESPRESSO / EXTXYZ）
 
-- **結合・近接探索**: `CrystalStructure::neighbors(site_idx, radius, tol?)`, `coordination_number`, `compute_bonds(cutoff?, min_dist?)`
-- **配位多面体歪み（`coordination_polyhedron` → `PolyhedronMetrics`）**:
-  - Baur 結合長歪み指数 $D = \frac{1}{n}\sum_i \frac{|l_i - \bar{l}|}{\bar{l}}$（`distortion_index`）
-  - Hoppe 有効配位数 $\text{ECoN}$（`effective_cn`）
-  - Robinson 結合角分散 $\sigma^2$（`angle_variance`）
-- **結合原子価和（BVS）**: Brown & Altermatt / Brese & O'Keeffe パラメータ表（`lookup_bvs_params`）を用い、$V_i = \sum_j \exp((R_0 - R_{ij})/B)$ を算出する `bond_valence_sum(site_idx, cutoff?)` および全サイト一括診断 `bvs_report(cutoff?)`
+#### CIF 1.1
 
 ```moonbit
-let poly = rutile.coordination_polyhedron(0, cutoff=2.3, ligand_element="O")
-println("TiO6 CN=\{poly.coordination_number}, ECoN=\{poly.effective_cn}, D=\{poly.distortion_index}")
-
-let bvs = rutile.bond_valence_sum(0, cutoff=2.5)
-println("BVS(\{bvs.label}) = \{bvs.bvs} (formal=\{bvs.formal_charge}, dev=\{bvs.deviation})")
+pub fn parse_cif(input : String) -> Array[CifBlock] raise CrystalError
+pub fn parse_cif_number(s : String) -> Double raise CrystalError
+pub fn CrystalStructure::from_cif_block(block : CifBlock) -> CrystalStructure raise CrystalError
+pub fn CrystalStructure::from_cif(input : String) -> CrystalStructure raise CrystalError
+pub fn parse_cif_structures(input : String) -> Array[CrystalStructure] raise CrystalError
+pub fn CrystalStructure::to_cif(self : CrystalStructure) -> String
 ```
 
-## 7. 結晶構造ファイル入出力（CIF / POSCAR / QE / EXTXYZ）
+- `parse_cif(input)` — 低レベル CIF 1.1 トークナイザ／パーサ。全 `data_` ブロックを `Array[CifBlock]` として返します。
+- `parse_cif_number(s)` — `"5.4309(5)"` のような末尾標準不確かさ（ESD）括弧を除去して `Double` へ変換します（`"."`・`"?"`・非数値は `InvalidCif`）。
+- `CrystalStructure::from_cif_block(block)` / `CrystalStructure::from_cif(input)` / `parse_cif_structures(input)` — 1 つまたは全データブロックを `CrystalStructure` へ変換します。空間群解決は次の ITC 優先順位で行います。
+  1. 明示的 `_space_group_symop_operation_xyz` / `_symmetry_equiv_pos_as_xyz` ループ（`_space_group_name_Hall` ヒントと併用して 530 セッティング表の厳密 `hall_number` を保持）、
+  2. Hall 記号（`_space_group_name_Hall`）、
+  3. Hermann–Mauguin 記号（`_space_group_name_H-M_alt` / `_symmetry_space_group_name_H-M`）。**菱面体晶の `H`/`R` 計量自動推定**（六方軸 $a \approx b, \alpha \approx \beta \approx 90^\circ, \gamma \approx 120^\circ$ か、菱面体軸 $a \approx b \approx c, \alpha \approx \beta \approx \gamma \ne 120^\circ$ か）および **単斜晶の主軸（$a/b/c$）自動推定** を自動適用、
+  4. IT 空間群番号（`_space_group_IT_number`、同様に菱面体晶 `H`/`R` 計量推定付き）、
+  5. デフォルト $P1$。
+  また、`_atom_site_occupancy`、`_atom_site_B_iso_or_equiv` / `_atom_site_U_iso_or_equiv`、`_atom_site_aniso_U_*` / `_atom_site_aniso_B_*` も完全読み込みに対応します。
+- `CrystalStructure::to_cif()` — 非対称単位に加え、`_space_group_IT_number`・`_space_group_name_H-M_alt`・`_space_group_name_Hall`・全 `_space_group_symop_operation_xyz`・特殊位置スナップ後の `_atom_site_symmetry_multiplicity` と `_atom_site_Wyckoff_symbol`・無秩序混合サイトの一意ラベル・`_atom_site_aniso_U_*` を出力し、`hall_number` と Wyckoff ラベルを完全に保持するラウンドトリップを保証します。
 
-| フォーマット | 読み込み API | 書き出し API | 備考 |
-| :--- | :--- | :--- | :--- |
-| **CIF 1.1** | `CrystalStructure::from_cif`, `from_cif_block`, `parse_cif`, `parse_cif_structures` | `CrystalStructure::to_cif` | Hall/HM/IT 番号/xyz 対称操作、`_atom_site_aniso_*`、Wyckoff 出力対応 |
-| **VASP POSCAR / CONTCAR** | `CrystalStructure::from_poscar(text, species_override?)` | `CrystalStructure::to_poscar(cartesian?)` | VASP 4/5 形式、Direct/Cartesian 座標対応 |
-| **Quantum ESPRESSO `pw.x`** | `CrystalStructure::from_qe_input`, `from_qe_output` | `CrystalStructure::to_qe_input(calculation?, ecutwfc?, ecutrho?, kpoints?)` | `pw.x` 入力および `vc-relax` 最終構造パース対応 |
-| **Extended XYZ (`EXTXYZ`)** | `CrystalStructure::from_extxyz` | `CrystalStructure::to_extxyz` | `Lattice="..."` 付きの周期 EXTXYZ 対応 |
+#### VASP `POSCAR` / `CONTCAR`
 
-<Aside type="tip" title="イオン種・部分占有サイトの記述">
-  `Site::single("Ti1", "Ti4+", frac, occupancy=1.0, b_iso=0.5)` は形式電荷付き種別（`"Ti4+"`, `"O2-"` 等）を自動パースし、`xrd` のイオン散乱因子や BVS に引き継ぎます。固溶体や欠損サイトには `Site::mixed(label, occupancies, frac, ...)` を使用します。
+```moonbit
+pub fn CrystalStructure::from_poscar(
+  input : String,
+  species_override~ : Array[String] = [],
+) -> CrystalStructure raise CrystalError
+
+pub fn CrystalStructure::to_poscar(
+  self : CrystalStructure,
+  cartesian~ : Bool = false,
+) -> String
+```
+
+- `from_poscar(input, species_override~)` — VASP 4 および VASP 5 形式の `POSCAR` / `CONTCAR` を $P1$ 構造として読み込みます。正のスケール因子、負の目標体積スケール、`Selective dynamics`、`Direct` / `Cartesian` 座標に対応。元素記号行がない VASP 4 ファイルには `species_override` を指定します。
+- `to_poscar(cartesian~)` — 慣用単位胞へ展開した全原子を VASP 5 形式で書き出します（デフォルト `Direct`、`cartesian=true` で `Cartesian`）。
+
+#### Quantum ESPRESSO `pw.x`
+
+```moonbit
+pub fn CrystalStructure::from_qe_input(input : String) -> CrystalStructure raise CrystalError
+pub fn CrystalStructure::from_qe_output(input : String) -> CrystalStructure raise CrystalError
+pub fn CrystalStructure::to_qe_input(
+  self : CrystalStructure,
+  calculation~ : String = "scf",
+  ecutwfc~ : Double = 60.0,
+  ecutrho~ : Double = 480.0,
+  kpoints~ : (Int32, Int32, Int32) = (6, 6, 6),
+) -> String
+```
+
+- `from_qe_input(input)` — Quantum ESPRESSO `pw.x` 入力ファイル（`.in` / `.pwi`）を $P1$ `CrystalStructure` として読み込みます。`ibrav = 0`（`CELL_PARAMETERS` の `angstrom`/`bohr`/`alat`）、および QE `Modules/latgen.f90`・`abc2celldm.f90` に完全準拠した **`ibrav = 1..14`**（負号付き **`-3, -5, -9, -12, -13`** を含む全 Bravais 格子、`celldm(1..6)` および `A, B, C, cosAB, cosAC, cosBC` の双方に対応）、ならびに `ATOMIC_POSITIONS`（`crystal`/`angstrom`/`bohr`/`alat`）をサポートします。
+- `from_qe_output(input)` — `pw.x` の `relax` / `vc-relax` 標準出力ログから最終構造を抽出します。
+- `to_qe_input(calculation~, ecutwfc~, ecutrho~, kpoints~)` — 展開済み単位胞から `ibrav = 0`・`CELL_PARAMETERS (angstrom)`・`ATOMIC_POSITIONS (crystal)` 形式の実行可能な `pw.x` 入力ファイルを生成します。
+
+#### Extended XYZ（`EXTXYZ`）
+
+```moonbit
+pub fn CrystalStructure::from_extxyz(input : String) -> CrystalStructure raise CrystalError
+pub fn CrystalStructure::to_extxyz(self : CrystalStructure) -> String
+```
+
+- `from_extxyz(input)` — ASE / OVITO 互換 Extended XYZ（コメント行の 9 数値 `Lattice="..."` 基底行列を解析）または通常 XYZ（非周期分子を 10 $\text{\AA}$ 真空層付きの斜方ボックスへ自動格納）を読み込みます。
+- `to_extxyz()` — 展開済み単位胞を `Lattice="..." Properties=species:S:1:pos:R:3 pbc="T T T"` 付き `EXTXYZ` 形式で書き出します。
+
+```moonbit
+// CIF 1.1 低レベル・高レベル I/O
+let blocks = @crystal.parse_cif(cif_text)
+let a_val = @crystal.parse_cif_number("5.4309(5)") // 5.4309
+let s_block = @crystal.CrystalStructure::from_cif_block(blocks[0])
+let s_all = @crystal.parse_cif_structures(cif_text)
+let cif_out = s_block.to_cif()
+
+// VASP POSCAR（VASP 5 および species_override 付き VASP 4）
+let poscar_cart = s_block.to_poscar(cartesian=true)
+let from_v5 = @crystal.CrystalStructure::from_poscar(poscar_cart)
+let from_v4 = @crystal.CrystalStructure::from_poscar(vasp4_text, species_override=["Si"])
+
+// Quantum ESPRESSO pw.x
+let qe_in = s_block.to_qe_input(calculation="vc-relax", ecutwfc=80.0, ecutrho=640.0, kpoints=(8, 8, 8))
+let from_qe_in = @crystal.CrystalStructure::from_qe_input(qe_in)
+let from_qe_out = @crystal.CrystalStructure::from_qe_output(qe_stdout_log)
+
+// Extended XYZ
+let xyz_text = s_block.to_extxyz()
+let from_xyz = @crystal.CrystalStructure::from_extxyz(xyz_text)
+```
+
+<Aside type="tip" title="DFT 構造最適化からの自動対称化">
+  `CrystalStructure::from_poscar`・`from_qe_output`・`from_extxyz` で読み込んだ $P1$ 構造に `.symmetrize(symprec=1.0e-3)` を続けて呼ぶだけで、厳密な ITC 空間群・Hall セッティング・Wyckoff 位置を自動復元し、そのまま標準 CIF 出力やリートベルト精密化へ引き継げます。
 </Aside>

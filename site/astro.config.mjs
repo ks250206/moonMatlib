@@ -40,13 +40,18 @@ export default defineConfig({
           translations: { ja: 'はじめに' },
           items: [
             {
-              label: 'Introduction & Installation',
-              translations: { ja: '概要・インストール' },
+              label: 'Introduction & Quick Start',
+              translations: { ja: 'クイックスタート・導入ガイド' },
               slug: 'guides/getting-started',
             },
             {
-              label: 'Architecture & Design',
-              translations: { ja: 'アーキテクチャ設計' },
+              label: 'Practical Workflows & Recipes',
+              translations: { ja: '実践ワークフロー・レシピ集' },
+              slug: 'guides/workflows',
+            },
+            {
+              label: 'Conventions, Units & Architecture',
+              translations: { ja: '単位・規約・エラー処理・アーキテクチャ' },
               slug: 'guides/architecture',
             },
           ],

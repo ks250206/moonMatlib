@@ -13,10 +13,45 @@ import { Aside } from '@astrojs/starlight/components';
 | --- | --- | --- |
 | `wasm-gc` | ✅ Supported | All in-memory SVG / PDF / EPS / PNG / TIFF / JPEG / BMP encoding &amp; rasterization |
 | `wasm` (linear) | ❌ Not supported | Depends on `riantr/moonbit_image` (`+native+js+wasm-gc`); use `wasm-gc` |
-| `js` | ✅ Supported | Browser &amp; Node.js in-memory `String`/`Bytes` API |
+| `js` | ✅ Supported | Browser &amp; Node.js in-memory `String` / `Bytes` API |
 | `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — zero external C FFI (CLI file writing in `examples/pub_figure` uses `moonbitlang/x/fs` on Native/Node) |
 
-The `plot` package produces **journal-ready scientific figures** directly from `moonMatlib` analysis results with zero external plotting or rendering dependencies. Every figure starts as exact vector SVG (`mm` → `pt`, `MM_TO_PT = 2.834645669291339`) and can be exported in pure MoonBit to **SVG**, **PDF 1.4**, **EPS 3.0**, and antialiased high-DPI **PNG / TIFF / JPEG / BMP**.
+The `plot` package produces **journal-ready scientific figures** directly from `moonMatlib` analysis results with zero external plotting or rendering dependencies (no Matplotlib, Inkscape, Ghostscript, Cairo, or `rsvg-convert`). Every figure starts as exact vector SVG (`mm` → `pt` via `MM_TO_PT = 2.834645669291339`) and can be exported in pure MoonBit to **SVG**, **PDF 1.4**, **EPS 3.0**, and antialiased high-DPI **PNG / TIFF / JPEG / BMP**.
+
+---
+
+## Quick Start
+
+```moonbit
+// 1. Render a VESTA-style crystal structure panel and compose a 2-panel Nature double-column figure
+let xrd_cfg = @plot.XrdPlotConfig::default(
+  preset=@plot.NatureDouble,
+  title="P25 TiO_{2} Rietveld",
+  show_phase_shading=true,
+)
+let xps_cfg = @plot.XpsPlotConfig::default(
+  preset=@plot.NatureDouble,
+  title="Ti 2p",
+  invert_x=true,
+)
+let fig_svg = @plot.compose_figure_svg(
+  [
+    @plot.MultiPhaseRietveld(two_theta, y_obs, mp_result, xrd_cfg),
+    @plot.XpsFit(ti_spec, ti_fit, xps_cfg),
+  ],
+  cols=2,
+  preset=@plot.NatureDouble,
+  gap_mm=3.5,
+)
+
+// 2. Export in pure MoonBit to manuscript-ready vector and high-DPI raster formats
+let pdf_bytes = @plot.export_pdf(fig_svg)
+let eps_text  = @plot.export_eps(fig_svg)
+let png_bytes = @plot.export_png(fig_svg, dpi=300)
+let tif_bytes = @plot.export_tiff(fig_svg, dpi=600)
+```
+
+---
 
 ## Live-Generated Showcase Figures
 
@@ -37,36 +72,838 @@ All figures below are generated verbatim by `examples/pub_figure` using `compose
   <figcaption><strong>6-panel characterization suite:</strong> <code>ExafsRPanel</code> + <code>XrrPanel</code> (with SLD inset) + <code>RsmPanel</code> (with strain overlay) + <code>AfmPanel</code> + <code>EisNyquistPanel</code> + <code>RamanPanel</code>.</figcaption>
 </figure>
 
-## Journal Presets, Palettes & Scientific Markup
+---
 
-### `JournalPreset` & `PlotStyle`
+## Constants & Errors
 
-`PlotStyle::from_preset(preset, palette?)` enforces exact publisher widths, font sizes, stroke weights, 4-sided closed frames with inward ticks, and panel-label formatting (`a, b, c` for Nature; `(a), (b), (c)` for ACS):
+### `MM_TO_PT`
 
-| Preset | Physical Width | Target Venue |
+```moonbit
+pub const MM_TO_PT : Double = 2.834645669291339
+```
+
+Exact PostScript point conversion factor: $1\;\text{mm} = \frac{72}{25.4}\;\text{pt} \approx 2.834645669291339\;\text{pt}$. Used throughout `PlotStyle`, `svg_begin`, `compose_figure_svg`, `export_pdf`, and `export_eps` so physical millimeter dimensions map accurately to PDF/PostScript points.
+
+### `ExportError`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) suberror ExportError {
+  InvalidSvg(String)
+  EncodeFailed(String)
+}
+```
+
+Error raised by `export_pdf`, `export_eps`, `rasterize_svg`, `export_png`, `export_tiff`, `export_jpeg`, `export_bmp`, and `export_image`.
+
+| Variant | Cause |
+| --- | --- |
+| `InvalidSvg(msg)` | Input SVG is malformed, missing a valid `<svg>` header, or lacks a parseable `viewBox` / physical dimensions. |
+| `EncodeFailed(msg)` | Underlying image encoder (`riantr/moonbit_image`) or vector serializer failed to produce the requested format. |
+
+---
+
+## Complete Types Reference
+
+### Journal Presets, Styling, Colors & Axis Primitives
+
+#### `JournalPreset`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) enum JournalPreset {
+  NatureSingle
+  NatureDouble
+  AcsSingle
+  AcsDouble
+  Presentation
+  Custom(Double, Double)
+}
+```
+
+Publisher-aligned physical canvas dimensions (`mm`), typography scales, default palette, and panel-label style.
+
+| Variant | Physical Size (`width_mm × height_mm`) | Default Palette | Panel Labels | Target Venue |
+| --- | --- | --- | --- | --- |
+| `NatureSingle` | `89.0 × 72.0` mm | `Palette::nature()` | `a, b, c` | Nature single-column figure |
+| `NatureDouble` | `183.0 × 88.0` mm | `Palette::nature()` | `a, b, c` | Nature double-column figure |
+| `AcsSingle` | `84.7 × 68.0` mm (`3.33 in`) | `Palette::acs()` | `(a), (b), (c)` | ACS single-column figure |
+| `AcsDouble` | `177.8 × 86.0` mm (`7.00 in`) | `Palette::acs()` | `(a), (b), (c)` | ACS double-column figure |
+| `Presentation` | `160.0 × 105.0` mm | `Palette::nature()` | `a, b, c` | Slides &amp; conference posters |
+| `Custom(w_mm, h_mm)` | `w_mm × h_mm` mm | `Palette::nature()` | `a, b, c` | Arbitrary figure geometry |
+
+#### `Palette`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct Palette {
+  background : String
+  frame : String
+  text : String
+  muted : String
+  obs : String
+  calc : String
+  residual : String
+  baseline : String
+  series : Array[String]
+}
+```
+
+Colorblind-safe scientific color palette storing CSS/SVG hex strings (`#RRGGBB`).
+
+| Field | Role |
+| --- | --- |
+| `background` | Canvas fill (`#FFFFFF`) |
+| `frame` | Axis box and tick stroke |
+| `text` | Axis labels, titles, and tick numbers |
+| `muted` | Subtle guides, grid lines, and secondary annotations |
+| `obs` | Experimental observation points/markers |
+| `calc` | Calculated/fitted model curve |
+| `residual` | Difference curve $Y_{\text{obs}} - Y_{\text{calc}}$ |
+| `baseline` | Background / Shirley / Tougaard baseline |
+| `series` | Ordered categorical colors for phases, deconvolved peaks, and multi-series curves |
+
+**Methods:**
+- `Palette::nature() -> Palette` — Nature Publishing Group (NPG) inspired colorblind-safe palette (8 categorical series colors).
+- `Palette::acs() -> Palette` — Okabe–Ito universal colorblind-safe palette widely used in ACS &amp; Physical Review (8 categorical series colors).
+- `Palette::series_color(self : Palette, idx : Int32) -> String` — Cycles through `self.series` modulo its length (falls back to `self.calc` if `series` is empty).
+
+#### `ColorMap`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) enum ColorMap {
+  Viridis
+  Inferno
+  GwyddionGold
+  Grayscale
+}
+```
+
+Perceptually designed scientific colormaps sampled via `sample_colormap_hex`:
+- `Viridis`: Perceptually uniform dark-purple → teal → yellow (general-purpose heatmaps).
+- `Inferno`: Perceptually uniform black → magenta → orange → pale yellow (default for `RsmPlotConfig`).
+- `GwyddionGold`: Classic SPM/AFM gold-brown height ramp (default for `AfmPlotConfig`).
+- `Grayscale`: Monochrome intensity ramp for microscopy and high-contrast print.
+
+#### `PlotStyle`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct PlotStyle {
+  width_mm : Double
+  height_mm : Double
+  width_pt : Double
+  height_pt : Double
+  font_family : String
+  tick_font_pt : Double
+  label_font_pt : Double
+  title_font_pt : Double
+  legend_font_pt : Double
+  annotation_font_pt : Double
+  panel_label_pt : Double
+  frame_stroke_pt : Double
+  tick_major_len_pt : Double
+  tick_minor_len_pt : Double
+  data_stroke_pt : Double
+  palette : Palette
+  acs_panel_parens : Bool
+}
+```
+
+Complete visual typography and stroke specification derived from a `JournalPreset`. All `*_pt` fields are in PostScript points (`mm * MM_TO_PT`). When `acs_panel_parens` is `true`, `compose_figure_svg` formats panel labels as `(a), (b), (c)` instead of `a, b, c`.
+
+**Constructor:**
+- `PlotStyle::from_preset(preset : JournalPreset, palette~ : Palette? = None) -> PlotStyle`
+
+#### `PlotRect`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct PlotRect {
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+}
+```
+
+Rectangular plotting region `(x, y, w, h)` in SVG point coordinates, where `(x, y)` is the top-left corner of the data frame.
+
+#### `AxisTicks`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct AxisTicks {
+  major : Array[Double]
+  minor : Array[Double]
+  step : Double
+}
+```
+
+Major and minor tick positions plus major spacing `step` generated by Heckbert's "Nice Numbers" algorithm (`compute_nice_ticks`).
+
+#### `AxisMap`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct AxisMap {
+  rect : PlotRect
+  x_min : Double
+  x_max : Double
+  y_min : Double
+  y_max : Double
+  invert_x : Bool
+}
+```
+
+Linear data-to-SVG coordinate mapper for a `PlotRect`. Setting `invert_x = true` maps higher $x$ values to the left (standard XPS binding-energy convention).
+
+**Methods:**
+- `AxisMap::sx(self : AxisMap, x : Double) -> Double` — Maps data coordinate `x` to SVG x-coordinate in points.
+- `AxisMap::sy(self : AxisMap, y : Double) -> Double` — Maps data coordinate `y` to SVG y-coordinate in points (top-down SVG orientation).
+
+---
+
+### Crystal 3D Rendering Types
+
+#### `FractionalBounds`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct FractionalBounds {
+  x_min : Double
+  x_max : Double
+  y_min : Double
+  y_max : Double
+  z_min : Double
+  z_max : Double
+}
+```
+
+Arbitrary fractional-coordinate clipping box $[x_{\min}, x_{\max}] \times [y_{\min}, y_{\max}] \times [z_{\min}, z_{\max}]$, matching VESTA's Boundary dialog (supports negative and non-integer bounds such as `[-0.1, 1.1]`).
+
+**Constructors:**
+- `FractionalBounds::new(x_min : Double, x_max : Double, y_min : Double, y_max : Double, z_min : Double, z_max : Double) -> FractionalBounds`
+- `FractionalBounds::uniform(lo : Double, hi : Double) -> FractionalBounds` — Symmetric bounds `[lo, hi]` along all three crystallographic axes.
+
+#### `UnitCellBox`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) enum UnitCellBox {
+  SingleUnitCell
+  SupercellBox
+  Both
+  Hidden
+}
+```
+
+Controls which crystallographic wireframe box(es) are drawn when `CrystalPlotConfig.show_unit_cell` is `true`:
+- `SingleUnitCell`: Draws only the fundamental $[0, 1]^3$ unit cell (classic VESTA style inside supercells).
+- `SupercellBox`: Draws only the outer supercell / fractional-bounds box.
+- `Both`: Draws the fundamental $[0, 1]^3$ unit cell in solid dark lines and the outer boundary box in muted dashed lines.
+- `Hidden`: Suppresses all cell wireframes.
+
+#### `PolyhedronSpec`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct PolyhedronSpec {
+  center_element : String
+  ligand_element : String
+  max_bond_length : Double
+  color : String
+  opacity : Double
+}
+```
+
+Coordination polyhedron specification for VESTA-style 3D convex-hull rendering (e.g., $\text{TiO}_6$ octahedra with `center_element = "Ti"`, `ligand_element = "O"`, `max_bond_length = 2.2`). Setting `color = ""` automatically inherits the center element's CPK/VESTA color.
+
+**Constructor:**
+- `PolyhedronSpec::new(center_element : String, ligand_element : String, max_bond_length : Double, color~ : String = "", opacity~ : Double = 0.56) -> PolyhedronSpec`
+
+#### `CrystalPlotConfig`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct CrystalPlotConfig {
+  style : PlotStyle
+  title : String
+  azimuth_deg : Double
+  elevation_deg : Double
+  view_along : (Int32, Int32, Int32)?
+  up_along : (Int32, Int32, Int32)?
+  repeat : (Int32, Int32, Int32)
+  bounds : FractionalBounds?
+  bond_cutoff : Double
+  hetero_bonds_only : Bool
+  polyhedra : Array[PolyhedronSpec]
+  atom_radius_scale : Double
+  show_unit_cell : Bool
+  unit_cell_box : UnitCellBox
+  show_axes_triad : Bool
+  show_legend : Bool
+  show_ellipsoids : Bool
+  ellipsoid_probability : Double
+  element_colors : Map[String, String]
+}
+```
+
+Full configuration for `render_crystal_structure_svg`.
+- Camera orientation uses `(azimuth_deg, elevation_deg)` unless `view_along = Some((u, v, w))` is specified (optionally paired with `up_along = Some((u2, v2, w2))`).
+- Expansion uses `repeat = (na, nb, nc)` unless `bounds = Some(FractionalBounds)` overrides it.
+- Setting `bond_cutoff <= 0.0` hides bond cylinders; `hetero_bonds_only = true` suppresses homonuclear bonds (e.g., O–O clutter).
+- `show_ellipsoids = true` draws ORTEP-style thermal ellipsoid wireframe rings along the principal axes of `aniso_u` at probability level `ellipsoid_probability` (default `0.5`, i.e. 50% probability; reduce `atom_radius_scale` if needed to keep true-size ellipsoids unobstructed).
+- `element_colors` overrides default VESTA/CPK element colors by element symbol (e.g., `"Ti" -> "#3C8DBC"`).
+
+**Constructor:**
+- `CrystalPlotConfig::default(...) -> CrystalPlotConfig` (see [Crystal 3D Rendering](#crystal-3d-rendering)).
+
+---
+
+### Domain Plot Configs & Markers
+
+#### `XrdPlotConfig`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct XrdPlotConfig {
+  preset : JournalPreset
+  palette : Palette?
+  title : String
+  x_label : String
+  y_label : String
+  show_hkl_labels : Bool
+  max_hkl_labels : Int32
+  show_phase_shading : Bool
+  show_legend : Bool
+  show_stats : Bool
+  max_obs_markers : Int32
+  x_min : Double?
+  x_max : Double?
+}
+```
+
+Configuration for `plot_rietveld_svg` and `plot_multiphase_rietveld_svg`. Supports automatic or fixed $2\theta$ cropping (`x_min`, `x_max`), automatic $(hkl)$ peak labeling (`show_hkl_labels`, `max_hkl_labels`), translucent per-phase area shading (`show_phase_shading`), agreement-factor box ($R_{wp}, R_p, \text{GOF}$ via `show_stats`), and thinned open-circle observation markers (`max_obs_markers`).
+
+#### `XrdStackSeries`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct XrdStackSeries {
+  label : String
+  two_theta : Array[Double]
+  intensity : Array[Double]
+}
+```
+
+One pattern entry for `plot_xrd_stack_svg`. Constructed with `XrdStackSeries::new(label, two_theta, intensity)`.
+
+#### `XpsPlotConfig`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct XpsPlotConfig {
+  preset : JournalPreset
+  palette : Palette?
+  title : String
+  x_label : String
+  y_label : String
+  invert_x : Bool
+  show_peak_labels : Bool
+  show_legend : Bool
+  show_area_percent : Bool
+  show_stats : Bool
+  max_obs_markers : Int32
+}
+```
+
+Configuration for `plot_xps_svg`. Defaults to `invert_x = true` (higher binding energy on the left), displays peak names, optional area-% percentages (`show_area_percent`), legend, residual sub-panel, and fit statistics (`show_stats`).
+
+#### `SaedPlotConfig`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct SaedPlotConfig {
+  style : PlotStyle
+  title : String
+  dark_field : Bool
+  max_labeled_spots : Int32
+  show_scale_bar : Bool
+}
+```
+
+Configuration for `render_saed_svg`. `dark_field = true` renders an authentic dark-field TEM plate (`#0B0F17`); `false` renders a white-background print mode (`#FFFFFF`). `max_labeled_spots` limits the strongest non-zero $(hkl)$ spot labels; `show_scale_bar` draws a calibrated $\text{nm}^{-1}$ bar.
+
+#### `StereogramPlotConfig`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct StereogramPlotConfig {
+  style : PlotStyle
+  title : String
+  show_wulff_net : Bool
+  wulff_step_deg : Double
+  max_label_index_sum : Int32
+}
+```
+
+Configuration for `render_stereogram_svg`. Draws an optional Wulff net spaced every `wulff_step_deg` degrees and suppresses text labels on poles with $\lvert h \rvert + \lvert k \rvert + \lvert l \rvert > \text{max\_label\_index\_sum}$ to avoid crowding.
+
+#### `PdfBondMarker` & `PdfPlotConfig`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct PdfBondMarker {
+  r_angstrom : Double
+  label : String
+}
+
+#derive(@debug.Debug)
+pub struct PdfPlotConfig {
+  style : PlotStyle
+  title : String
+  q_max_label : String
+  bond_markers : Array[PdfBondMarker]
+}
+```
+
+`PdfBondMarker` marks a specific interatomic distance $r$ (in Å) with a vertical dashed guide and text label on a reduced Pair Distribution Function $G(r)$ plot (`render_pdf_svg`). `q_max_label` displays a badge such as `"*{Q}_{max} = 26 Å^{-1}"`.
+
+#### `WilliamsonHallPlotConfig`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct WilliamsonHallPlotConfig {
+  style : PlotStyle
+  title : String
+  show_hkl_labels : Bool
+  show_stats_box : Bool
+}
+```
+
+Configuration for `render_williamson_hall_svg` ($\beta \cos\theta$ vs. $4\sin\theta$), with optional $(hkl)$ point annotations and crystallite-size / microstrain / $R^2$ summary box.
+
+#### `XafsPlotConfig`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct XafsPlotConfig {
+  style : PlotStyle
+  title : String
+  k_weight : Double
+  show_window : Bool
+  show_real_part : Bool
+}
+```
+
+Shared configuration for `render_xafs_norm_svg`, `render_exafs_k_svg`, and `render_exafs_r_svg`. `k_weight` controls the $k^w \chi(k)$ exponent, `show_window` overlays the Fourier-transform window, and `show_real_part` adds $\operatorname{Re}[\tilde{\chi}(R)]$ alongside $\lvert \tilde{\chi}(R) \rvert$.
+
+#### `XrrPlotConfig`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct XrrPlotConfig {
+  style : PlotStyle
+  title : String
+  porod_q4 : Bool
+  sld_inset : @xrr.SldProfile?
+}
+```
+
+Configuration for `render_xrr_svg`. Set `porod_q4 = true` for Porod $R q_z^4$ display instead of $\log_{10}(R)$, and supply `sld_inset = Some(profile)` to embed an SLD depth profile inset box in the upper-right corner.
+
+#### `RsmPlotConfig`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct RsmPlotConfig {
+  style : PlotStyle
+  title : String
+  colormap : ColorMap
+  log_scale : Bool
+  strain_overlay : @xrd.EpitaxialStrainResult?
+}
+```
+
+Configuration for `render_rsm_svg`. Renders a 2D $(Q_x, Q_z)$ reciprocal-space intensity heatmap (log or linear) with colorbar and optional pseudomorphic / fully-relaxed epitaxial reference lines when `strain_overlay` is `Some(...)`.
+
+#### `AfmPlotConfig`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct AfmPlotConfig {
+  style : PlotStyle
+  title : String
+  colormap : ColorMap
+  show_scale_bar : Bool
+  show_roughness_badge : Bool
+}
+```
+
+Configuration for `render_afm_svg`. Defaults to `GwyddionGold`, calibrated lateral scale bar, and $S_a / S_q$ roughness badge.
+
+#### `SemPlotConfig`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct SemPlotConfig {
+  style : PlotStyle
+  title : String
+  show_scale_bar : Bool
+  particles_overlay : @sem.SemParticleStats?
+}
+```
+
+Configuration for `render_sem_svg`. Supplying `particles_overlay = Some(stats)` overlays detected particle outlines directly on the grayscale SEM micrograph.
+
+#### `EisPlotConfig`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct EisPlotConfig {
+  style : PlotStyle
+  title : String
+  equal_aspect : Bool
+}
+```
+
+Configuration for `render_eis_nyquist_svg` and `render_eis_drt_svg`. `equal_aspect = true` enforces 1:1 $\Omega$-per-point scaling on Nyquist plots so ideal semicircles remain circular.
+
+#### `RamanPlotConfig`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct RamanPlotConfig {
+  style : PlotStyle
+  title : String
+  show_peak_labels : Bool
+  show_components : Bool
+}
+```
+
+Configuration for `render_raman_svg`. Controls translucent deconvolved band shading (`show_components`) and peak-position callouts (`show_peak_labels`).
+
+---
+
+### Multi-Panel & Export Types
+
+#### `FigurePanel`
+
+```moonbit
+#derive(@debug.Debug)
+pub(all) enum FigurePanel {
+  SingleRietveld(Array[Double], Array[Double], @xrd.RietveldResult, XrdPlotConfig)
+  MultiPhaseRietveld(Array[Double], Array[Double], @xrd.MultiPhaseRietveldResult, XrdPlotConfig)
+  XpsFit(@xps.XpsSpectrum, @xps.XpsFitResult, XpsPlotConfig)
+  CrystalPanel(@crystal.CrystalStructure, CrystalPlotConfig)
+  SaedPanel(@tem.SaedPattern, SaedPlotConfig)
+  StereogramPanel(@tem.Stereogram, StereogramPlotConfig)
+  PdfPanel(@xrd.PdfPattern, PdfPlotConfig)
+  WilliamsonHallPanel(@xrd.WilliamsonHallResult, WilliamsonHallPlotConfig)
+  XafsNormPanel(@xafs.NormalizedXafs, XafsPlotConfig)
+  ExafsKPanel(@xafs.ExafsFitResult, XafsPlotConfig)
+  ExafsRPanel(@xafs.ExafsFitResult, XafsPlotConfig)
+  XrrPanel(@xrr.ReflectivityFitResult, XrrPlotConfig)
+  RsmPanel(@xrd.RsmMap, RsmPlotConfig)
+  AfmPanel(@afm.AfmImage, AfmPlotConfig)
+  SemPanel(@sem.SemImage, SemPlotConfig)
+  SemHistogramPanel(@sem.SemParticleStats, String)
+  EisNyquistPanel(@eis.EisSpectrum, @eis.EisSpectrum?, EisPlotConfig)
+  EisDrtPanel(@eis.DrtResult, EisPlotConfig)
+  RamanPanel(@raman.RamanSpectrum, @raman.RamanFitResult, RamanPlotConfig)
+}
+```
+
+Heterogeneous panel descriptor passed to `compose_figure_svg`. Every characterization domain in `moonMatlib` has a dedicated variant:
+
+| Variant | Standalone Equivalent | Panel Content |
 | --- | --- | --- |
-| `NatureSingle` | $89.0\;\text{mm}$ | Nature single-column figure |
-| `NatureDouble` | $183.0\;\text{mm}$ | Nature double-column figure |
-| `AcsSingle` | $84.7\;\text{mm}$ ($3.33\;\text{in}$) | ACS single-column figure |
-| `AcsDouble` | $177.8\;\text{mm}$ ($7.00\;\text{in}$) | ACS double-column figure |
-| `Presentation` | Wide slide ratio | Talks &amp; posters |
-| `Custom(w_mm, h_mm)` | User-specified mm | Arbitrary multi-panel grids |
+| `SingleRietveld` | `plot_rietveld_svg` | Single-phase XRD Rietveld fit + residual panel |
+| `MultiPhaseRietveld` | `plot_multiphase_rietveld_svg` | Multi-phase XRD Rietveld fit + phase shading + wt.% |
+| `XpsFit` | `plot_xps_svg` | XPS deconvolution with inverted BE axis &amp; residuals |
+| `CrystalPanel` | `render_crystal_structure_svg` | VESTA-style 3D→2D crystal structure |
+| `SaedPanel` | `render_saed_svg` | TEM SAED diffraction pattern |
+| `StereogramPanel` | `render_stereogram_svg` | Crystallographic stereographic projection |
+| `PdfPanel` | `render_pdf_svg` | Reduced X-ray PDF $G(r)$ |
+| `WilliamsonHallPanel` | `render_williamson_hall_svg` | Williamson–Hall linear regression |
+| `XafsNormPanel` | `render_xafs_norm_svg` | Normalized XANES/XAFS $\mu(E)$ |
+| `ExafsKPanel` | `render_exafs_k_svg` | EXAFS $k^w \chi(k)$ fit &amp; window |
+| `ExafsRPanel` | `render_exafs_r_svg` | EXAFS R-space $\lvert\tilde{\chi}(R)\rvert$ fit |
+| `XrrPanel` | `render_xrr_svg` | XRR/NRR reflectivity + optional SLD inset |
+| `RsmPanel` | `render_rsm_svg` | 2D XRD RSM heatmap + optional strain lines |
+| `AfmPanel` | `render_afm_svg` | AFM topography map + colorbar + roughness badge |
+| `SemPanel` | `render_sem_svg` | SEM micrograph + scale bar + particle overlay |
+| `SemHistogramPanel` | `render_sem_histogram_svg` | SEM particle-size histogram + log-normal curve (2nd arg is `title`) |
+| `EisNyquistPanel` | `render_eis_nyquist_svg` | EIS Nyquist ($-Z''$ vs. $Z'$) with optional fit |
+| `EisDrtPanel` | `render_eis_drt_svg` | EIS DRT spectrum $\gamma(\ln\tau)$ |
+| `RamanPanel` | `render_raman_svg` | Raman deconvolution fit &amp; peak bands |
 
-### Palettes, Colormaps & Rich Scientific Text
+#### `ExportFormat`
 
-- **Colorblind-safe palettes**: `Palette::nature()` (NPG palette) and `Palette::acs()` (Okabe–Ito / ACS palette), with `palette.series_color(i)`.
-- **Scientific colormaps**: `ColorMap::{Viridis, Inferno, GwyddionGold, Grayscale}` evaluated with `sample_colormap_hex(cmap, t)`.
-- **Inline `<tspan>` scientific markup** (`render_sci_text`): write `"TiO_{2} (*{I}4_{1}/*{amd}), *{Q}_{max} = 26 Å^{-1}"` in titles, axis labels, and legends to automatically render subscripts (`_{...}`), superscripts (`^{...}`), and italics (`*{...}`).
-- **Low-level SVG axis utilities**: `compute_nice_ticks` (Heckbert nice numbers), `AxisMap`, `draw_frame_and_ticks`, `build_polyline_path`, `build_band_path`, `draw_open_circles`, `choose_y_multiplier`, `svg_begin`, `fmt_fixed`, `fmt_tick`, `xml_escape`.
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) enum ExportFormat {
+  Svg
+  Pdf
+  Eps
+  Png
+  Tiff
+  Jpeg
+  Bmp
+}
+```
 
-## VESTA-Style 3D→2D Crystal Renderer (`render_crystal_structure_svg`)
+Output format selector for `export_image`. Covers raw vector `Svg` (UTF-8 bytes), `Pdf` (PDF 1.4), `Eps` (EPS 3.0 UTF-8 bytes), and antialiased raster `Png`, `Tiff`, `Jpeg`, and `Bmp`.
 
-Render any `@crystal.CrystalStructure` with painter's-algorithm depth sorting, specular shaded spheres, bond cylinders, translucent 3D convex-hull coordination polyhedra, **ORTEP thermal ellipsoids** along the principal axes of `AnisoU` (50% probability by default; set `ellipsoid_probability` for another level, and a smaller `atom_radius_scale` to keep true-size ellipsoids visible), crystallographic `(a, b, c)` orientation triad, and customizable unit-cell / supercell wireframes:
+---
 
-- **Camera control**: spherical angles (`azimuth_deg`, `elevation_deg`) or exact crystallographic viewing directions `view_along=Some((u, v, w))` with optional `up_along=Some((u2, v2, w2))`
-- **Supercell &amp; arbitrary cropping**: `repeat=(nx, ny, nz)` or arbitrary `bounds=Some(FractionalBounds::new(x_min, x_max, y_min, y_max, z_min, z_max))` (or `FractionalBounds::uniform(min, max)`)
-- **Wireframe modes (`UnitCellBox`)**: `SingleUnitCell`, `SupercellBox`, `Both`, `Hidden`
-- **Polyhedra (`PolyhedronSpec::new(center_el, ligand_el, max_bond_length, color?, opacity?)`)**: automatically computes 3D convex hulls around each coordination polyhedron with depth-sorted shaded faces and crisp edges.
+## Complete Functions & Methods Reference
+
+### Core Canvas, Styling, Typography, Colormaps & Nice Ticks
+
+#### `PlotStyle::from_preset`
+
+```moonbit
+pub fn PlotStyle::from_preset(
+  preset : JournalPreset,
+  palette~ : Palette? = None,
+) -> PlotStyle
+```
+
+Creates a `PlotStyle` with exact publisher millimeter and point dimensions, font hierarchy, and stroke widths. Pass `palette=Some(...)` to override the preset's default `Palette`.
+
+#### `Palette::nature`, `Palette::acs`, `Palette::series_color`
+
+```moonbit
+pub fn Palette::nature() -> Palette
+pub fn Palette::acs() -> Palette
+pub fn Palette::series_color(self : Palette, idx : Int32) -> String
+```
+
+Returns the built-in NPG or Okabe–Ito colorblind-safe palette, or fetches the `idx`-th categorical series color (wrapping modulo `self.series.length()`).
+
+#### `AxisMap::sx` & `AxisMap::sy`
+
+```moonbit
+pub fn AxisMap::sx(self : AxisMap, x : Double) -> Double
+pub fn AxisMap::sy(self : AxisMap, y : Double) -> Double
+```
+
+Projects data coordinates `(x, y)` into SVG point coordinates inside `self.rect`, respecting `self.invert_x` for the horizontal axis.
+
+#### `compute_nice_ticks`
+
+```moonbit
+pub fn compute_nice_ticks(
+  min_val : Double,
+  max_val : Double,
+  target_count~ : Int32 = 6,
+  minor_subdivisions~ : Int32 = 4,
+) -> AxisTicks
+```
+
+Computes publication-grade major and minor tick positions inside `[min_val, max_val]` using Heckbert's "Nice Numbers" algorithm (`1, 2, 5 × 10^n` steps).
+
+#### `svg_begin`
+
+```moonbit
+pub fn svg_begin(buf : StringBuilder, style : PlotStyle) -> Unit
+```
+
+Writes the opening `<svg>` header (with physical `mm` width/height and matching `viewBox` in `pt`), embedded publication CSS rules, and canvas background `<rect>` into `buf`.
+
+#### `draw_frame_and_ticks`
+
+```moonbit
+pub fn draw_frame_and_ticks(
+  buf : StringBuilder,
+  amap : AxisMap,
+  style : PlotStyle,
+  x_ticks : AxisTicks,
+  y_ticks : AxisTicks,
+  show_x_labels~ : Bool = true,
+  show_y_labels~ : Bool = true,
+  show_top_ticks~ : Bool = true,
+  show_right_ticks~ : Bool = true,
+  y_scale_divisor~ : Double = 1.0,
+) -> Unit
+```
+
+Draws a 4-sided closed publication frame with inward major/minor ticks on all four edges, optional bottom x-tick labels, and optional left y-tick labels scaled by `y_scale_divisor`.
+
+#### `build_polyline_path` & `build_band_path`
+
+```moonbit
+pub fn build_polyline_path(
+  amap : AxisMap,
+  xs : Array[Double],
+  ys : Array[Double],
+) -> String
+
+pub fn build_band_path(
+  amap : AxisMap,
+  xs : Array[Double],
+  y_top : Array[Double],
+  y_bot : Array[Double],
+) -> String
+```
+
+- `build_polyline_path`: Builds a compact SVG path `M x0 y0 L x1 y1 ...` from `(xs, ys)`.
+- `build_band_path`: Builds a closed SVG polygon path between upper curve `y_top` and lower curve `y_bot` (used for shading XPS peaks above a Shirley/Tougaard baseline or XRD phase envelopes).
+
+#### `draw_open_circles`
+
+```moonbit
+pub fn draw_open_circles(
+  buf : StringBuilder,
+  amap : AxisMap,
+  xs : Array[Double],
+  ys : Array[Double],
+  color : String,
+  radius~ : Double = 1.05,
+  stroke_width~ : Double = 0.55,
+  max_markers~ : Int32 = 260,
+) -> Unit
+```
+
+Draws open-circle experimental observation markers in classic Rietveld/XPS style, automatically thinning dense arrays evenly to at most `max_markers` points.
+
+#### `choose_y_multiplier`
+
+```moonbit
+pub fn choose_y_multiplier(max_abs : Double) -> (Double, Int32)
+```
+
+Computes a clean power-of-10 scaling `(divisor, exponent)` whenever `max_abs >= 10000.0` (e.g., `12500.0 -> (1000.0, 3)` so the axis ticks read `0, 2, ..., 12` with `×10³` in the axis title). Returns `(1.0, 0)` otherwise.
+
+#### `sample_colormap_hex`
+
+```moonbit
+pub fn sample_colormap_hex(cmap : ColorMap, t_in : Double) -> String
+```
+
+Samples `cmap` at normalized value `t_in` (clamped to `[0.0, 1.0]`) and returns a `#RRGGBB` hex string.
+
+#### `render_sci_text` & `xml_escape`
+
+```moonbit
+pub fn render_sci_text(s : String) -> String
+pub fn xml_escape(s : String) -> String
+```
+
+- `render_sci_text`: Converts compact scientific markup into SVG `<tspan>` elements (`_{sub}` → subscript, `^{sup}` → superscript, `*{ital}` → italic) while XML-escaping plain text.
+- `xml_escape`: Escapes `&`, `<`, `>`, `"`, and `'` for safe embedding in SVG text nodes and XML attributes.
+
+#### `fmt_fixed` & `fmt_tick`
+
+```moonbit
+pub fn fmt_fixed(v : Double, decimals : Int32) -> String
+pub fn fmt_tick(v : Double, step : Double) -> String
+```
+
+- `fmt_fixed`: Formats `v` with exactly `decimals` fractional digits for compact SVG coordinates and statistics badges.
+- `fmt_tick`: Formats an axis tick value cleanly relative to `step`, stripping redundant trailing zeros and normalizing `-0` to `0`.
+
+**Example (Custom Low-Level SVG Plot):**
+
+```moonbit
+let style = @plot.PlotStyle::from_preset(@plot.NatureSingle, palette=Some(@plot.Palette::acs()))
+let rect : @plot.PlotRect = { x: 34.0, y: 14.0, w: 205.0, h: 155.0 }
+let amap : @plot.AxisMap = { rect, x_min: 0.0, x_max: 10.0, y_min: 0.0, y_max: 25000.0, invert_x: false }
+let (y_div, y_exp) = @plot.choose_y_multiplier(25000.0)
+let xt = @plot.compute_nice_ticks(0.0, 10.0)
+let yt = @plot.compute_nice_ticks(0.0, 25000.0)
+let buf = StringBuilder()
+@plot.svg_begin(buf, style)
+@plot.draw_frame_and_ticks(buf, amap, style, xt, yt, y_scale_divisor=y_div)
+let d = @plot.build_polyline_path(amap, xs, ys)
+let band = @plot.build_band_path(amap, xs, ys, baseline)
+let col = style.palette.series_color(0)
+let heat = @plot.sample_colormap_hex(@plot.Viridis, 0.75)
+buf.write_string("<path d=\"\{band}\" fill=\"\{heat}\" fill-opacity=\"0.2\"/>")
+buf.write_string("<path d=\"\{d}\" fill=\"none\" stroke=\"\{col}\" stroke-width=\"1.0\"/>")
+@plot.draw_open_circles(buf, amap, xs, ys, style.palette.obs)
+let title_svg = @plot.render_sci_text("TiO_{2} (×10^{\{y_exp}}), " + @plot.xml_escape("A & B"))
+let px = @plot.fmt_fixed(amap.sx(5.0), 2)
+let py = @plot.fmt_fixed(amap.sy(12500.0), 2)
+let lbl = @plot.fmt_tick(12500.0 / y_div, yt.step / y_div)
+buf.write_string("<text x=\"\{px}\" y=\"\{py}\">\{title_svg} (\{lbl})</text></svg>")
+```
+
+---
+
+### Crystal 3D Rendering
+
+#### `FractionalBounds::new` & `FractionalBounds::uniform`
+
+```moonbit
+pub fn FractionalBounds::new(
+  x_min : Double,
+  x_max : Double,
+  y_min : Double,
+  y_max : Double,
+  z_min : Double,
+  z_max : Double,
+) -> FractionalBounds
+
+pub fn FractionalBounds::uniform(lo : Double, hi : Double) -> FractionalBounds
+```
+
+Constructs custom per-axis or symmetric fractional clipping bounds for crystal visualization.
+
+#### `PolyhedronSpec::new`
+
+```moonbit
+pub fn PolyhedronSpec::new(
+  center_element : String,
+  ligand_element : String,
+  max_bond_length : Double,
+  color~ : String = "",
+  opacity~ : Double = 0.56,
+) -> PolyhedronSpec
+```
+
+Defines a coordination polyhedron rule (3D convex hull around each `center_element` using nearby `ligand_element` atoms within `max_bond_length` Å).
+
+#### `CrystalPlotConfig::default`
+
+```moonbit
+pub fn CrystalPlotConfig::default(
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+  azimuth_deg~ : Double = 22.0,
+  elevation_deg~ : Double = 16.0,
+  view_along~ : (Int32, Int32, Int32)? = None,
+  up_along~ : (Int32, Int32, Int32)? = None,
+  repeat~ : (Int32, Int32, Int32) = (1, 1, 1),
+  bounds~ : FractionalBounds? = None,
+  bond_cutoff~ : Double = 2.35,
+  hetero_bonds_only~ : Bool = true,
+  polyhedra~ : Array[PolyhedronSpec] = [],
+  atom_radius_scale~ : Double = 0.36,
+  show_unit_cell~ : Bool = true,
+  unit_cell_box~ : UnitCellBox = SingleUnitCell,
+  show_axes_triad~ : Bool = true,
+  show_legend~ : Bool = true,
+  show_ellipsoids~ : Bool = false,
+  ellipsoid_probability~ : Double = 0.5,
+) -> CrystalPlotConfig
+```
+
+Builds a `CrystalPlotConfig` with VESTA-calibrated defaults.
+
+#### `render_crystal_structure_svg`
+
+```moonbit
+pub fn render_crystal_structure_svg(
+  structure : @crystal.CrystalStructure,
+  config~ : CrystalPlotConfig = CrystalPlotConfig::default(),
+) -> String
+```
+
+Renders a VESTA-style 3D→2D vector SVG of `structure` with painter's-algorithm depth sorting, specular-shaded atom spheres, bond cylinders, translucent 3D convex-hull coordination polyhedra, optional 50%-probability ORTEP thermal ellipsoids, `(a, b, c)` orientation triad, element legend, and unit-cell/supercell wireframes.
 
 ```moonbit
 let crystal_svg = @plot.render_crystal_structure_svg(
@@ -75,9 +912,10 @@ let crystal_svg = @plot.render_crystal_structure_svg(
     preset=@plot.NatureSingle,
     title="Anatase TiO_{2} (*{I}4_{1}/*{amd})",
     view_along=Some((1, 0, 0)),
-    repeat=(2, 2, 1),
-    unit_cell_box=@plot.SingleUnitCell,
-    polyhedra=[@plot.PolyhedronSpec::new("Ti", "O", 2.2)],
+    up_along=Some((0, 0, 1)),
+    bounds=Some(@plot.FractionalBounds::uniform(-0.05, 1.05)),
+    unit_cell_box=@plot.Both,
+    polyhedra=[@plot.PolyhedronSpec::new("Ti", "O", 2.2, opacity=0.55)],
     show_ellipsoids=true,
     show_axes_triad=true,
     show_legend=true,
@@ -85,60 +923,521 @@ let crystal_svg = @plot.render_crystal_structure_svg(
 )
 ```
 
-## Complete Domain Plotter Catalog
+---
 
-Every characterization package has a dedicated single-panel SVG plotter and a corresponding `FigurePanel` enum variant for multi-panel layout:
+### XRD, Rietveld, Stack, RSM, PDF & Williamson–Hall Plotters
 
-| Domain | Standalone Renderer | `FigurePanel` Variant | Key Features |
-| --- | --- | --- | --- |
-| **XRD Rietveld (1-phase)** | `plot_rietveld_svg` | `SingleRietveld` | $Y_{\text{obs}}$, $Y_{\text{calc}}$, Bragg ticks, difference panel, $R_{wp}/\text{GOF}$ stats, $(hkl)$ labels |
-| **XRD Rietveld (N-phase)** | `plot_multiphase_rietveld_svg` | `MultiPhaseRietveld` | Shaded per-phase profiles, multi-row Bragg ticks, wt.% legend |
-| **XRD Stack** | `plot_xrd_stack_svg` | — | Vertically offset multi-pattern waterfall comparison (`XrdStackSeries`) |
-| **XRD 2D RSM** | `render_rsm_svg` | `RsmPanel` | Log/linear $(Q_x, Q_z)$ heatmap + `EpitaxialStrainResult` pseudomorphic/relaxed lines |
-| **X-ray PDF $G(r)$** | `render_pdf_svg` | `PdfPanel` | Reduced PDF with `PdfBondMarker` callouts and $Q_{\max}$ badge |
-| **Williamson–Hall** | `render_williamson_hall_svg` | `WilliamsonHallPanel` | $\beta\cos\theta$ vs $4\sin\theta$ linear regression with $D$, $\varepsilon$, $R^2$ box |
-| **Crystal 3D** | `render_crystal_structure_svg` | `CrystalPanel` | VESTA-style polyhedra, bonds, ORTEP ellipsoids, supercells, triad |
-| **TEM SAED** | `render_saed_svg` | `SaedPanel` | Dark/bright-field diffraction pattern, indexed spots, reciprocal scale bar |
-| **TEM Stereogram** | `render_stereogram_svg` | `StereogramPanel` | Unit disk, Wulff net, indexed poles |
-| **XPS** | `plot_xps_svg` | `XpsFit` | Inverted BE axis, Shirley/Tougaard baseline, shaded peaks, area-% table, residuals |
-| **XAFS** | `render_xafs_norm_svg`, `render_exafs_k_svg`, `render_exafs_r_svg` | `XafsNormPanel`, `ExafsKPanel`, `ExafsRPanel` | Normalized $\mu(E)$, $k^n\chi(k)$ + FT window, $\lvert\tilde{\chi}(R)\rvert$ + optional $\operatorname{Re}\tilde{\chi}(R)$ |
-| **XRR / NRR** | `render_xrr_svg` | `XrrPanel` | Log $R(q_z)$ or Porod $R q_z^4$ + optional embedded `SldProfile` depth inset |
-| **AFM** | `render_afm_svg` | `AfmPanel` | False-color height map, colorbar, scale bar, $S_a/S_q$ badge |
-| **SEM** | `render_sem_svg`, `render_sem_histogram_svg` | `SemPanel`, `SemHistogramPanel` | Micrograph with scale bar &amp; detected particle outlines; size histogram + log-normal curve |
-| **EIS** | `render_eis_nyquist_svg`, `render_eis_drt_svg` | `EisNyquistPanel`, `EisDrtPanel` | Equal-aspect Nyquist ($-Z''$ vs $Z'$) and DRT $\gamma(\tau)$ spectrum |
-| **Raman** | `render_raman_svg` | `RamanPanel` | Observed/fit envelope, shaded deconvolved bands, peak callouts |
-
-## Multi-Panel Composition (`compose_figure_svg`)
-
-Combine any heterogeneous sequence of `FigurePanel` entries into an automatically labeled (`a, b, c, ...` or `(a), (b), (c), ...`) publication grid:
+#### `XrdPlotConfig::default`
 
 ```moonbit
-let fig_svg = @plot.compose_figure_svg(
+pub fn XrdPlotConfig::default(
+  preset~ : JournalPreset = NatureSingle,
+  palette~ : Palette? = None,
+  title~ : String = "",
+  x_label~ : String = "2θ (degrees)",
+  y_label~ : String = "Intensity",
+  show_hkl_labels~ : Bool = true,
+  max_hkl_labels~ : Int32 = 6,
+  show_phase_shading~ : Bool = true,
+  show_legend~ : Bool = true,
+  show_stats~ : Bool = true,
+  max_obs_markers~ : Int32 = 280,
+  x_min~ : Double? = None,
+  x_max~ : Double? = None,
+) -> XrdPlotConfig
+```
+
+#### `plot_rietveld_svg`
+
+```moonbit
+pub fn plot_rietveld_svg(
+  two_theta : Array[Double],
+  y_obs : Array[Double],
+  result : @xrd.RietveldResult,
+  config~ : XrdPlotConfig = XrdPlotConfig::default(),
+) -> String
+```
+
+Renders a single-phase Rietveld refinement SVG with observed open circles, calculated fit curve, background, Bragg tick lane, top `(hkl)` labels, agreement metrics ($R_{wp}, R_p, \text{GOF}$), and a shared-axis difference panel.
+
+#### `plot_multiphase_rietveld_svg`
+
+```moonbit
+pub fn plot_multiphase_rietveld_svg(
+  two_theta : Array[Double],
+  y_obs : Array[Double],
+  result : @xrd.MultiPhaseRietveldResult,
+  config~ : XrdPlotConfig = XrdPlotConfig::default(),
+) -> String
+```
+
+Renders a multi-phase Rietveld refinement SVG with color-coded per-phase translucent shading, stacked Bragg tick lanes, Hill–Howard wt.% legend entries, and difference panel.
+
+#### `XrdStackSeries::new` & `plot_xrd_stack_svg`
+
+```moonbit
+pub fn XrdStackSeries::new(
+  label : String,
+  two_theta : Array[Double],
+  intensity : Array[Double],
+) -> XrdStackSeries
+
+pub fn plot_xrd_stack_svg(
+  series : Array[XrdStackSeries],
+  preset~ : JournalPreset = NatureSingle,
+  palette~ : Palette? = None,
+  title~ : String = "",
+  x_label~ : String = "2θ (degrees)",
+) -> String
+```
+
+Renders a vertically offset waterfall comparison of multiple powder XRD patterns (each normalized to its own peak maximum).
+
+```moonbit
+let stack_svg = @plot.plot_xrd_stack_svg(
   [
-    @plot.MultiPhaseRietveld(grid, obs_y, mp_res, @plot.XrdPlotConfig::default(title="P25 TiO_{2}")),
-    @plot.XpsFit(spec_ti, fit_ti, @plot.XpsPlotConfig::default(title="Ti 2p")),
+    @plot.XrdStackSeries::new("As-synthesized", tt, y_raw),
+    @plot.XrdStackSeries::new("Annealed 600 °C", tt, y_600),
   ],
-  cols=2,
-  preset=@plot.NatureDouble,
-  gap_mm=3.5,
+  preset=@plot.AcsSingle,
+  title="Calcination Series",
 )
 ```
 
-## Pure-MoonBit Multi-Format Export
+#### `RsmPlotConfig::default` & `render_rsm_svg`
 
-Every SVG string produced by `plot` can be converted directly into vector or raster formats in memory — with **zero** external CLI dependencies (`rsvg-convert`, `Inkscape`, `Ghostscript`, or `Cairo` are not required):
+```moonbit
+pub fn RsmPlotConfig::default(
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+  colormap~ : ColorMap = Inferno,
+  log_scale~ : Bool = true,
+  strain_overlay~ : @xrd.EpitaxialStrainResult? = None,
+) -> RsmPlotConfig
 
-| Function | Output | Notes |
-| --- | --- | --- |
-| `export_pdf(svg) -> Bytes raise ExportError` | **PDF 1.4** | True vector graphics, Helvetica/Symbol metrics, exact per-element fill and stroke opacity, direct manuscript submission |
-| `export_eps(svg) -> String raise ExportError` | **EPS 3.0** | Encapsulated PostScript with exact `%%BoundingBox`; 7-bit ASCII output with WinAnsi-re-encoded Helvetica, so Latin-1 text such as `Å`, `µ`, `·` prints correctly (EPS has no transparency, so translucent paint is pre-blended on white) |
-| `export_png(svg, dpi?) -> Bytes raise ExportError` | **PNG** | Antialiased rasterization at arbitrary DPI (e.g., `dpi=300` or `600`); the DPI is recorded in every raster format (PNG `pHYs`, TIFF resolution tags, JPEG JFIF density, BMP pixels per metre) |
-| `export_tiff(svg, dpi?) -> Bytes raise ExportError` | **TIFF** | High-DPI lossless TIFF required by Nature / ACS / Science |
-| `export_jpeg(svg, dpi?) -> Bytes raise ExportError` | **JPEG** | Compact raster output |
-| `export_bmp(svg, dpi?) -> Bytes raise ExportError` | **BMP** | Uncompressed bitmap |
-| `export_image(svg, format : ExportFormat, dpi?) -> Bytes` | Unified dispatcher | Dispatches over `Svg`, `Pdf`, `Eps`, `Png`, `Tiff`, `Jpeg`, `Bmp` |
-| `rasterize_svg(svg, dpi?) -> @moonbit_image.Image` | In-memory RGBA image | Direct pixel access for custom post-processing |
+pub fn render_rsm_svg(
+  rsm : @xrd.RsmMap,
+  config~ : RsmPlotConfig = RsmPlotConfig::default(),
+) -> String
+```
+
+Renders a 2D XRD Reciprocal Space Map $(Q_x, Q_z)$ heatmap with colorbar and optional pseudomorphic / fully-relaxed epitaxial reference lines.
+
+#### `PdfBondMarker::new`, `PdfPlotConfig::default` & `render_pdf_svg`
+
+```moonbit
+pub fn PdfBondMarker::new(r_angstrom : Double, label : String) -> PdfBondMarker
+
+pub fn PdfPlotConfig::default(
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+  q_max_label~ : String = "",
+  bond_markers~ : Array[PdfBondMarker] = [],
+) -> PdfPlotConfig
+
+pub fn render_pdf_svg(
+  pdf : @xrd.PdfPattern,
+  config~ : PdfPlotConfig = PdfPlotConfig::default(),
+) -> String
+```
+
+Renders a reduced X-ray Pair Distribution Function $G(r)$ plot with zero baseline, optional $Q_{\max}$ badge, and annotated interatomic bond-length markers.
+
+```moonbit
+let pdf_svg = @plot.render_pdf_svg(
+  rutile_pdf,
+  config=@plot.PdfPlotConfig::default(
+    title="Rutile TiO_{2} PDF",
+    q_max_label="*{Q}_{max} = 26 Å^{-1}",
+    bond_markers=[
+      @plot.PdfBondMarker::new(1.96, "Ti–O"),
+      @plot.PdfBondMarker::new(2.96, "Ti–Ti"),
+    ],
+  ),
+)
+```
+
+#### `WilliamsonHallPlotConfig::default` & `render_williamson_hall_svg`
+
+```moonbit
+pub fn WilliamsonHallPlotConfig::default(
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+  show_hkl_labels~ : Bool = true,
+  show_stats_box~ : Bool = true,
+) -> WilliamsonHallPlotConfig
+
+pub fn render_williamson_hall_svg(
+  wh : @xrd.WilliamsonHallResult,
+  config~ : WilliamsonHallPlotConfig = WilliamsonHallPlotConfig::default(),
+) -> String
+```
+
+Renders a Williamson–Hall linear regression plot ($\beta \cos\theta$ vs. $4\sin\theta$) with fitted line, optional $(hkl)$ labels, and crystallite size $D$, microstrain $\varepsilon$, and $R^2$ summary box.
+
+---
+
+### TEM SAED & Stereogram Plotters
+
+#### `SaedPlotConfig::default` & `render_saed_svg`
+
+```moonbit
+pub fn SaedPlotConfig::default(
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+  dark_field~ : Bool = true,
+  max_labeled_spots~ : Int32 = 8,
+  show_scale_bar~ : Bool = true,
+) -> SaedPlotConfig
+
+pub fn render_saed_svg(
+  saed : @tem.SaedPattern,
+  config~ : SaedPlotConfig = SaedPlotConfig::default(),
+) -> String
+```
+
+Renders a TEM Selected-Area Electron Diffraction (SAED) pattern with intensity-scaled diffraction spots, indexed $(hkl)$ labels, zone-axis header, and reciprocal-space scale bar in $\text{nm}^{-1}$.
+
+#### `StereogramPlotConfig::default` & `render_stereogram_svg`
+
+```moonbit
+pub fn StereogramPlotConfig::default(
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+  show_wulff_net~ : Bool = true,
+  wulff_step_deg~ : Double = 15.0,
+  max_label_index_sum~ : Int32 = 3,
+) -> StereogramPlotConfig
+
+pub fn render_stereogram_svg(
+  stereo : @tem.Stereogram,
+  config~ : StereogramPlotConfig = StereogramPlotConfig::default(),
+) -> String
+```
+
+Renders a crystallographic stereographic projection with unit circle, optional Wulff net meridians/parallels, and indexed crystallographic poles.
+
+```moonbit
+let saed_svg = @plot.render_saed_svg(
+  si_saed,
+  config=@plot.SaedPlotConfig::default(title="Si [110] SAED", dark_field=true),
+)
+let stereo_svg = @plot.render_stereogram_svg(
+  si_stereo,
+  config=@plot.StereogramPlotConfig::default(title="Cubic (001) Stereogram", wulff_step_deg=15.0),
+)
+```
+
+---
+
+### Spectroscopy, Reflectometry & Electrochemistry Plotters
+
+#### `XpsPlotConfig::default` & `plot_xps_svg`
+
+```moonbit
+pub fn XpsPlotConfig::default(
+  preset~ : JournalPreset = NatureSingle,
+  palette~ : Palette? = None,
+  title~ : String = "",
+  x_label~ : String = "Binding Energy (eV)",
+  y_label~ : String = "Intensity",
+  invert_x~ : Bool = true,
+  show_peak_labels~ : Bool = true,
+  show_legend~ : Bool = true,
+  show_area_percent~ : Bool = true,
+  show_stats~ : Bool = true,
+  max_obs_markers~ : Int32 = 220,
+) -> XpsPlotConfig
+
+pub fn plot_xps_svg(
+  spectrum : @xps.XpsSpectrum,
+  fit : @xps.XpsFitResult,
+  config~ : XpsPlotConfig = XpsPlotConfig::default(),
+) -> String
+```
+
+Renders a publication-quality XPS deconvolution SVG with inverted binding-energy axis, Shirley/Tougaard baseline, translucent peak component fills, total envelope, area-% annotations, and residual panel.
+
+#### `XafsPlotConfig::default`, `render_xafs_norm_svg`, `render_exafs_k_svg`, `render_exafs_r_svg`
+
+```moonbit
+pub fn XafsPlotConfig::default(
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+  k_weight~ : Double = 2.0,
+  show_window~ : Bool = true,
+  show_real_part~ : Bool = true,
+) -> XafsPlotConfig
+
+pub fn render_xafs_norm_svg(
+  norm : @xafs.NormalizedXafs,
+  config~ : XafsPlotConfig = XafsPlotConfig::default(),
+) -> String
+
+pub fn render_exafs_k_svg(
+  fit : @xafs.ExafsFitResult,
+  config~ : XafsPlotConfig = XafsPlotConfig::default(),
+) -> String
+
+pub fn render_exafs_r_svg(
+  fit : @xafs.ExafsFitResult,
+  config~ : XafsPlotConfig = XafsPlotConfig::default(),
+) -> String
+```
+
+- `render_xafs_norm_svg`: Plots normalized XANES/XAFS $\mu(E)$ with the absorption edge $E_0$ marker.
+- `render_exafs_k_svg`: Plots $k$-weighted EXAFS $k^w \chi(k)$ (observed vs. fit) with optional Fourier-transform window overlay.
+- `render_exafs_r_svg`: Plots $R$-space EXAFS magnitude $\lvert \tilde{\chi}(R) \rvert$ (observed vs. fit) and optional $\operatorname{Re}[\tilde{\chi}(R)]$.
+
+#### `XrrPlotConfig::default` & `render_xrr_svg`
+
+```moonbit
+pub fn XrrPlotConfig::default(
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+  porod_q4~ : Bool = false,
+  sld_inset~ : @xrr.SldProfile? = None,
+) -> XrrPlotConfig
+
+pub fn render_xrr_svg(
+  fit : @xrr.ReflectivityFitResult,
+  config~ : XrrPlotConfig = XrrPlotConfig::default(),
+) -> String
+```
+
+Renders an XRR/NRR reflectometry fit (`log10(R)` or Porod `R * q_z^4` vs. `q_z`) with an optional embedded SLD depth profile inset.
+
+#### `RamanPlotConfig::default` & `render_raman_svg`
+
+```moonbit
+pub fn RamanPlotConfig::default(
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+  show_peak_labels~ : Bool = true,
+  show_components~ : Bool = true,
+) -> RamanPlotConfig
+
+pub fn render_raman_svg(
+  spec : @raman.RamanSpectrum,
+  fit : @raman.RamanFitResult,
+  config~ : RamanPlotConfig = RamanPlotConfig::default(),
+) -> String
+```
+
+Renders a Raman deconvolution SVG with observed spectrum, shaded component bands, total fitted envelope, and peak-shift labels.
+
+#### `EisPlotConfig::default`, `render_eis_nyquist_svg`, `render_eis_drt_svg`
+
+```moonbit
+pub fn EisPlotConfig::default(
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+  equal_aspect~ : Bool = true,
+) -> EisPlotConfig
+
+pub fn render_eis_nyquist_svg(
+  obs : @eis.EisSpectrum,
+  calc~ : @eis.EisSpectrum? = None,
+  config~ : EisPlotConfig = EisPlotConfig::default(),
+) -> String
+
+pub fn render_eis_drt_svg(
+  drt : @eis.DrtResult,
+  config~ : EisPlotConfig = EisPlotConfig::default(),
+) -> String
+```
+
+- `render_eis_nyquist_svg`: Plots electrochemical impedance $-Z''$ vs. $Z'$ ($\Omega$) with optional fitted curve `calc` and 1:1 aspect ratio.
+- `render_eis_drt_svg`: Plots the Distribution of Relaxation Times $\gamma(\ln\tau)$ vs. $\log_{10}(\tau / \text{s})$.
+
+```moonbit
+let xrr_svg = @plot.render_xrr_svg(
+  xrr_fit,
+  config=@plot.XrrPlotConfig::default(title="SiO_{2}/Si XRR", sld_inset=Some(sld)),
+)
+let nyq_svg = @plot.render_eis_nyquist_svg(
+  eis_obs,
+  calc=Some(eis_calc),
+  config=@plot.EisPlotConfig::default(title="Randles Nyquist", equal_aspect=true),
+)
+let drt_svg = @plot.render_eis_drt_svg(drt_res, config=@plot.EisPlotConfig::default(title="DRT"))
+let raman_svg = @plot.render_raman_svg(
+  raman_spec,
+  raman_fit,
+  config=@plot.RamanPlotConfig::default(title="Graphene D/G/2D"),
+)
+```
+
+---
+
+### Microscopy Plotters (AFM & SEM)
+
+#### `AfmPlotConfig::default` & `render_afm_svg`
+
+```moonbit
+pub fn AfmPlotConfig::default(
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+  colormap~ : ColorMap = GwyddionGold,
+  show_scale_bar~ : Bool = true,
+  show_roughness_badge~ : Bool = true,
+) -> AfmPlotConfig
+
+pub fn render_afm_svg(
+  img : @afm.AfmImage,
+  config~ : AfmPlotConfig = AfmPlotConfig::default(),
+) -> String
+```
+
+Renders a false-color AFM 2D height topography map with height colorbar, lateral scale bar, and $S_a / S_q$ roughness badge.
+
+#### `SemPlotConfig::default`, `render_sem_svg`, `render_sem_histogram_svg`
+
+```moonbit
+pub fn SemPlotConfig::default(
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+  show_scale_bar~ : Bool = true,
+  particles_overlay~ : @sem.SemParticleStats? = None,
+) -> SemPlotConfig
+
+pub fn render_sem_svg(
+  img : @sem.SemImage,
+  config~ : SemPlotConfig = SemPlotConfig::default(),
+) -> String
+
+pub fn render_sem_histogram_svg(
+  stats : @sem.SemParticleStats,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "Particle Size Distribution",
+) -> String
+```
+
+- `render_sem_svg`: Renders a grayscale SEM micrograph with calibrated scale bar and optional colored particle outlines from `particles_overlay`.
+- `render_sem_histogram_svg`: Renders a particle-size distribution histogram with log-normal PDF curve overlay.
+
+```moonbit
+let afm_svg = @plot.render_afm_svg(
+  afm_img,
+  config=@plot.AfmPlotConfig::default(title="Thin Film AFM", colormap=@plot.GwyddionGold),
+)
+let sem_svg = @plot.render_sem_svg(
+  sem_img,
+  config=@plot.SemPlotConfig::default(title="Au Nanoparticles", particles_overlay=Some(stats)),
+)
+let hist_svg = @plot.render_sem_histogram_svg(stats, preset=@plot.NatureSingle, title="Diameter Distribution")
+```
+
+---
+
+### Multi-Panel Figure Composition
+
+#### `compose_figure_svg`
+
+```moonbit
+pub fn compose_figure_svg(
+  panels : Array[FigurePanel],
+  cols~ : Int32 = 2,
+  preset~ : JournalPreset = NatureDouble,
+  palette~ : Palette? = None,
+  gap_mm~ : Double = 3.5,
+) -> String
+```
+
+Arranges any heterogeneous `Array[FigurePanel]` into a publication grid of `cols` columns with physical `gap_mm` spacing and bold panel labels (`a, b, c, ...` for Nature/Presentation/Custom; `(a), (b), (c), ...` for ACS presets). Strips each sub-panel's outer `<svg>` wrapper and embeds it cleanly into a single self-contained vector SVG.
+
+```moonbit
+let grid_svg = @plot.compose_figure_svg(
+  [
+    @plot.CrystalPanel(anatase, @plot.CrystalPlotConfig::default(title="Anatase TiO_{2}")),
+    @plot.SaedPanel(si_saed, @plot.SaedPlotConfig::default(title="Si [110] SAED")),
+    @plot.StereogramPanel(si_stereo, @plot.StereogramPlotConfig::default(title="Stereogram")),
+    @plot.PdfPanel(rutile_pdf, @plot.PdfPlotConfig::default(title="Rutile PDF")),
+  ],
+  cols=2,
+  preset=@plot.NatureDouble,
+  gap_mm=4.0,
+)
+```
+
+---
+
+### Pure-MoonBit Multi-Format Vector & Raster Export
+
+Every SVG string produced by `plot` converts directly in memory to vector or antialiased raster output with zero external CLI tools.
+
+#### `export_pdf`
+
+```moonbit
+pub fn export_pdf(svg : String) -> Bytes raise ExportError
+```
+
+Exports any `plot`-generated SVG into a standalone **PDF 1.4** vector document with exact physical `MediaBox` (in `pt`), Type1 Helvetica &amp; Symbol fonts, cubic-Bezier circles, clipping, dashes, true alpha transparency via `ExtGState`, and valid cross-reference table.
+
+#### `export_eps`
+
+```moonbit
+pub fn export_eps(svg : String) -> String raise ExportError
+```
+
+Exports any `plot`-generated SVG into **EPS 3.0** (Encapsulated PostScript) with exact `%%BoundingBox` / `%%HiResBoundingBox` headers suitable for LaTeX / ACS / APS manuscripts.
+
+#### `rasterize_svg`
+
+```moonbit
+pub fn rasterize_svg(
+  svg : String,
+  dpi~ : Int32 = 300,
+) -> @moonbit_image.Image raise ExportError
+```
+
+Rasterizes a `plot`-generated SVG into an in-memory RGB8 `@moonbit_image.Image` at the requested DPI (default `300`) using the built-in antialiased software rasterizer and smooth vector stroke font.
+
+#### `export_png`, `export_tiff`, `export_jpeg`, `export_bmp`
+
+```moonbit
+pub fn export_png(svg : String, dpi~ : Int32 = 300) -> Bytes raise ExportError
+pub fn export_tiff(svg : String, dpi~ : Int32 = 300) -> Bytes raise ExportError
+pub fn export_jpeg(svg : String, dpi~ : Int32 = 300) -> Bytes raise ExportError
+pub fn export_bmp(svg : String, dpi~ : Int32 = 300) -> Bytes raise ExportError
+```
+
+Encodes a `plot`-generated SVG into high-DPI antialiased **PNG**, lossless **TIFF** (required by Nature / ACS / Science), **JPEG**, or uncompressed **BMP** bytes.
+
+#### `export_image`
+
+```moonbit
+pub fn export_image(
+  svg : String,
+  format : ExportFormat,
+  dpi~ : Int32 = 300,
+) -> Bytes raise ExportError
+```
+
+Unified format dispatcher supporting all `ExportFormat` variants (`Svg`, `Pdf`, `Eps`, `Png`, `Tiff`, `Jpeg`, `Bmp`). The `dpi` parameter applies to raster formats and is ignored for `Svg`, `Pdf`, and `Eps`.
+
+```moonbit
+// Unified multi-format export pipeline
+let formats : Array[(@plot.ExportFormat, String)] = [
+  (@plot.Svg, "fig1.svg"),
+  (@plot.Pdf, "fig1.pdf"),
+  (@plot.Eps, "fig1.eps"),
+  (@plot.Png, "fig1.png"),
+  (@plot.Tiff, "fig1.tiff"),
+  (@plot.Jpeg, "fig1.jpg"),
+  (@plot.Bmp, "fig1.bmp"),
+]
+for pair in formats {
+  let (fmt, _filename) = pair
+  let bytes = @plot.export_image(fig_svg, fmt, dpi=300)
+  ignore(bytes)
+}
+
+// Or obtain raw pixels for custom post-processing
+let rgba_img = @plot.rasterize_svg(fig_svg, dpi=150)
+ignore(rgba_img)
+```
 
 <Aside type="tip">
-  Because `export_pdf`, `export_eps`, and `export_png` return `Bytes` / `String` purely in memory, you can trigger direct browser downloads of publication-quality PDFs and 300 DPI PNGs from a Wasm-GC or JS web app without any backend server.
+  Because `export_pdf`, `export_eps`, `export_png`, `export_tiff`, `export_jpeg`, `export_bmp`, and `export_image` return `Bytes` or `String` purely in memory, you can trigger direct browser downloads of publication-quality PDFs and 300–600 DPI TIFFs/PNGs from a Wasm-GC or JS web app without any backend server.
 </Aside>

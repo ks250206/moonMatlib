@@ -1,87 +1,541 @@
 ---
 title: afm — AFM Surface Metrology
-description: Complete API reference for ks250206/moonMatlib/afm covering GSF/ASCII grid I/O, plane/polynomial leveling, row alignment, scar removal, ISO 25178 areal roughness, line profiles & step heights, grain segmentation, and height-height correlation H(r).
+description: Exhaustive API reference for ks250206/moonMatlib/afm covering genuine Gwyddion GSF 1.0 binary I/O, ASCII grid I/O, strict physical length-unit validation, plane/polynomial leveling, row alignment, scar removal, ISO 25178 areal roughness, line profiles & step heights, 4-connected grain segmentation, and height-height correlation H(r).
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
 **Package:** `ks250206/moonMatlib/afm`
 
-### Target & OS Support
+The `afm` package provides Gwyddion-grade **Atomic Force Microscopy (AFM)** topography I/O, preprocessing, and quantitative surface metrology in pure MoonBit: genuine **Gwyddion Simple Field (GSF 1.0)** binary serialization/parsing with strict physical length-unit validation, ASCII height-grid I/O, global plane and 2D polynomial leveling, scan-line row alignment, horizontal tip-scar removal, **ISO 25178** areal surface roughness, bilinear line profiles & atomic step-height measurement, 4-connected grain/nano-island segmentation, and **height–height correlation function $H(r)$** scaling analysis.
+
+## Target & OS Support
 
 | Target | Status | Notes |
 | --- | --- | --- |
-| `wasm-gc` | ✅ Supported | Browser / Node / Wasmtime |
+| `wasm-gc` | ✅ Supported | Browser / Node.js / Wasmtime |
 | `wasm` (linear) | ✅ Supported | Pure MoonBit |
 | `js` | ✅ Supported | Browser / Node.js / Deno / Bun |
 | `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — pure MoonBit, zero external C FFI |
 
-The `afm` package provides Gwyddion-style **Atomic Force Microscopy (AFM)** topography preprocessing and quantitative surface metrology in pure MoonBit: GSF/ASCII grid I/O, global plane and polynomial leveling, scan-line row alignment, horizontal scar removal, **ISO 25178** areal roughness, line profiles &amp; atomic step-height measurement, 4-connected grain/island segmentation, and **height–height correlation function $H(r)$** analysis.
-
-## Image Model & Grid I/O
-
-`AfmImage` stores a row-major height field `z_nm : Array[Double]` of size `nx * ny` spanning physical scan dimensions `(width_nm, height_nm)`:
-
-- `AfmImage::new(nx, ny, width_nm, height_nm, z_nm) -> AfmImage raise AfmError`
-- `img.dx_nm()` / `img.dy_nm()` / `img.get(x, y)`
-- **Gwyddion GSF 1.0 binary I/O**: `parse_gsf_bytes(data)` / `AfmImage::from_gsf_bytes(data)` and `to_gsf_bytes(img)` / `img.to_gsf_bytes()` implement the exact Gwyddion Simple Field 1.0 specification (header, 4-byte NUL alignment, IEEE-754 little-endian `float32` payload) with strict physical length-unit validation (`m`, `mm`, `um`, `µm`, `nm`, `pm`, `Å`; the unit `A` is read as Ångström, not ampere).
-- **ASCII grid serialization**: `from_ascii_grid(text)` / `to_ascii_grid(img)` for plain-text metadata + height matrices.
-
-## Gwyddion-Style Leveling & Artifact Removal
-
-| Function | Operation | Use Case |
-| --- | --- | --- |
-| `level_plane(img)` | Global 2D least-squares plane fit &amp; subtraction | Remove global sample tilt |
-| `level_polynomial(img, order?)` | 2D polynomial background subtraction (`order` 1–3) | Remove piezo scanner bow / curvature |
-| `align_rows_median(img)` | Row-by-row median height matching | Remove thermal $z$-drift between fast-scan lines |
-| `align_rows_poly(img, order?)` | Row-by-row polynomial detrending | Remove per-line scanner creep |
-| `remove_scars(img, threshold_sigma?)` | Horizontal streak detection &amp; vertical interpolation | Heal transient tip-sticking / feedback scars |
+## Quick Start
 
 ```moonbit
-let leveled = raw_afm
-  |> @afm.level_plane()
-  |> @afm.align_rows_median()
-  |> @afm.remove_scars(threshold_sigma=3.5)
+fn main {
+  // 1. Construct a 64x64 AFM height map (500 nm x 500 nm) with a tilted 0.35 nm atomic step
+  let nx = 64
+  let ny = 64
+  let z = Array::makei(nx * ny, fn(idx) {
+    let x = idx % nx
+    let y = idx / nx
+    let tilt = 0.02 * x.to_double() - 0.01 * y.to_double()
+    let step = if x >= 32 { 0.35 } else { 0.0 }
+    tilt + step
+  })
+  let raw = @afm.AfmImage::new(nx, ny, 500.0, 500.0, z) catch { _ => return }
+
+  // 2. Round-trip through genuine Gwyddion GSF 1.0 binary format
+  let gsf_bytes = raw.to_gsf_bytes()
+  let loaded = @afm.parse_gsf_bytes(gsf_bytes) catch { _ => return }
+
+  // 3. Leveling, scan-line drift alignment, and scar healing
+  let clean = loaded
+    |> @afm.level_plane()
+    |> @afm.align_rows_median()
+    |> @afm.remove_scars(threshold_sigma=3.5) catch {
+    _ => return
+  }
+
+  // 4. Quantitative surface metrology
+  let rough = @afm.surface_roughness(clean)
+  let prof = @afm.extract_line_profile(
+    clean, 25.0, 250.0, 475.0, 250.0, samples=120, strip_width_px=5,
+  ) catch {
+    _ => return
+  }
+  let step = @afm.measure_step_height(prof, split_fraction=0.5) catch {
+    _ => return
+  }
+  let grains = @afm.detect_grains(clean, min_pixels=6) catch { _ => return }
+  let hhcf = @afm.height_height_correlation(clean, max_lag_px=24) catch {
+    _ => return
+  }
+  println(
+    "Sa=\{rough.sa_nm} nm, step=\{step.step_height_nm} nm, grains=\{grains.count}, xi=\{hhcf.xi_nm} nm",
+  )
+}
 ```
 
-## ISO 25178 Areal Roughness (`surface_roughness`)
+---
 
-`surface_roughness(img) -> SurfaceRoughness` computes the complete set of standard ISO 25178 height parameters over all $N = n_x n_y$ pixels relative to the mean plane $\bar{z}$:
+## Errors
+
+### `AfmError`
+
+```moonbit
+pub(all) suberror AfmError {
+  InvalidImage(String)
+  InvalidFormat(String)
+  InvalidParameter(String)
+}
+```
+
+| Variant | When Raised |
+| --- | --- |
+| `InvalidImage(String)` | Non-positive pixel dimensions or physical scan size, `z_nm.length() != nx * ny`, or non-finite height samples. |
+| `InvalidFormat(String)` | Malformed GSF 1.0 binary header, invalid NUL alignment, truncated/mismatched `float32` payload, unrecognized physical length unit, or invalid ASCII grid syntax. |
+| `InvalidParameter(String)` | Out-of-bounds pixel coordinates, unsupported polynomial degree (`order` outside `0..=3`), invalid `threshold_sigma`, `samples`, `strip_width_px`, `split_fraction`, `min_pixels`, or `max_lag_px`. |
+
+---
+
+## Types Reference
+
+### `AfmImage`
+
+2D AFM topography height map stored in row-major order (`y * nx + x`) with lateral scan dimensions and heights normalized to nanometers ($\text{nm}$).
+
+```moonbit
+pub struct AfmImage {
+  nx : Int32
+  ny : Int32
+  width_nm : Double
+  height_nm : Double
+  z_nm : Array[Double]
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `nx` | `Int32` | px | Number of pixels along the fast-scan X axis. |
+| `ny` | `Int32` | px | Number of pixels along the slow-scan Y axis. |
+| `width_nm` | `Double` | $\text{nm}$ | Physical scan width along X. |
+| `height_nm` | `Double` | $\text{nm}$ | Physical scan height along Y. |
+| `z_nm` | `Array[Double]` | $\text{nm}$ | Row-major height array of length `nx * ny`. |
+
+### `SurfaceRoughness`
+
+ISO 25178 areal surface texture height parameters computed relative to the mean plane $\bar{z}$.
+
+```moonbit
+pub struct SurfaceRoughness {
+  mean_nm : Double
+  sa_nm : Double
+  sq_nm : Double
+  sz_nm : Double
+  sp_nm : Double
+  sv_nm : Double
+  skewness : Double
+  kurtosis : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `mean_nm` | `Double` | $\text{nm}$ | Mean surface height $\bar{z} = \frac{1}{N}\sum z_i$. |
+| `sa_nm` | `Double` | $\text{nm}$ | Arithmetic mean height $S_a = \frac{1}{N}\sum \lvert z_i - \bar{z} \rvert$. |
+| `sq_nm` | `Double` | $\text{nm}$ | Root-mean-square height (RMS roughness) $S_q = \sqrt{\frac{1}{N}\sum (z_i - \bar{z})^2}$. |
+| `sz_nm` | `Double` | $\text{nm}$ | Maximum height $S_z = S_p + S_v = \max(z) - \min(z)$. |
+| `sp_nm` | `Double` | $\text{nm}$ | Maximum peak height above the mean plane $S_p = \max(z_i - \bar{z}, 0) \ge 0$. |
+| `sv_nm` | `Double` | $\text{nm}$ | Maximum pit/valley depth below the mean plane $S_v = \max(\bar{z} - z_i, 0) \ge 0$. |
+| `skewness` | `Double` | dimensionless | Height distribution skewness $S_{sk}$ (`0.0` for symmetric Gaussian surfaces). |
+| `kurtosis` | `Double` | dimensionless | Raw fourth standardized moment $S_{ku}$ (`3.0` for Gaussian surfaces, `1.5` for pure sinusoidal waves). |
+
+### `LineProfile`
+
+Extracted 1D height transect across an `AfmImage`.
+
+```moonbit
+pub struct LineProfile {
+  distance_nm : Array[Double]
+  height_nm : Array[Double]
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `distance_nm` | `Array[Double]` | $\text{nm}$ | Cumulative arc distance along the transect starting at `0.0`. |
+| `height_nm` | `Array[Double]` | $\text{nm}$ | Bilinearly interpolated (and optionally strip-averaged) surface heights. |
+
+### `StepHeightResult`
+
+Robust terrace step-height measurement derived from a `LineProfile`.
+
+```moonbit
+pub struct StepHeightResult {
+  step_height_nm : Double
+  lower_terrace_nm : Double
+  upper_terrace_nm : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `step_height_nm` | `Double` | $\text{nm}$ | Non-negative step height $\lvert z_{\text{upper}} - z_{\text{lower}} \rvert$. |
+| `lower_terrace_nm` | `Double` | $\text{nm}$ | Median height of the lower terrace. |
+| `upper_terrace_nm` | `Double` | $\text{nm}$ | Median height of the upper terrace. |
+
+### `AfmGrain`
+
+Geometric and height descriptor of an individual 4-connected surface grain or nano-island.
+
+```moonbit
+pub struct AfmGrain {
+  id : Int32
+  pixel_count : Int32
+  area_nm2 : Double
+  equiv_diameter_nm : Double
+  max_height_nm : Double
+  mean_height_nm : Double
+  centroid_x_nm : Double
+  centroid_y_nm : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `id` | `Int32` | — | 1-based segmented grain label. |
+| `pixel_count` | `Int32` | px | Number of pixels belonging to the grain. |
+| `area_nm2` | `Double` | $\text{nm}^2$ | Projected lateral area $\text{pixel\_count} \cdot \Delta x \cdot \Delta y$. |
+| `equiv_diameter_nm` | `Double` | $\text{nm}$ | Area-equivalent circular diameter $d_{\text{eq}} = 2\sqrt{A / \pi}$. |
+| `max_height_nm` | `Double` | $\text{nm}$ | Maximum height inside the grain. |
+| `mean_height_nm` | `Double` | $\text{nm}$ | Mean height inside the grain. |
+| `centroid_x_nm` | `Double` | $\text{nm}$ | Physical X centroid coordinate. |
+| `centroid_y_nm` | `Double` | $\text{nm}$ | Physical Y centroid coordinate. |
+
+### `AfmGrainStats`
+
+Population-level grain/island segmentation summary returned by `detect_grains`.
+
+```moonbit
+pub struct AfmGrainStats {
+  threshold_nm : Double
+  grains : Array[AfmGrain]
+  count : Int32
+  coverage_pct : Double
+  mean_diameter_nm : Double
+  mean_height_nm : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `threshold_nm` | `Double` | $\text{nm}$ | Height threshold applied (Otsu-computed or user-supplied). |
+| `grains` | `Array[AfmGrain]` | — | List of retained grains meeting `min_pixels`. |
+| `count` | `Int32` | — | Total number of detected grains (`grains.length()`). |
+| `coverage_pct` | `Double` | $\%$ | Surface area coverage percentage occupied by retained grains. |
+| `mean_diameter_nm` | `Double` | $\text{nm}$ | Mean equivalent diameter across all retained grains. |
+| `mean_height_nm` | `Double` | $\text{nm}$ | Mean of per-grain `mean_height_nm`. |
+
+### `HhcfResult`
+
+Result of the 1D isotropic Height–Height Correlation Function $H(r) = \langle [z(\mathbf{x} + \mathbf{r}) - z(\mathbf{x})]^2 \rangle$ and fitted self-affine scaling parameters.
+
+```moonbit
+pub struct HhcfResult {
+  r_nm : Array[Double]
+  h_r : Array[Double]
+  sigma_nm : Double
+  xi_nm : Double
+  alpha : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `r_nm` | `Array[Double]` | $\text{nm}$ | Lateral lag distances $r_k > 0$. |
+| `h_r` | `Array[Double]` | $\text{nm}^2$ | Evaluated height–height correlation values $H(r_k)$. |
+| `sigma_nm` | `Double` | $\text{nm}$ | Estimated RMS interface width $\sigma$. |
+| `xi_nm` | `Double` | $\text{nm}$ | Estimated lateral correlation length $\xi$. |
+| `alpha` | `Double` | dimensionless | Estimated Hurst roughness exponent $\alpha \in (0, 1]$. |
+
+---
+
+## Functions & Methods Reference
+
+### Image Construction & Pixel Access
+
+#### `AfmImage::new`
+
+```moonbit
+pub fn AfmImage::new(
+  nx : Int32,
+  ny : Int32,
+  width_nm : Double,
+  height_nm : Double,
+  z_nm : Array[Double],
+) -> AfmImage raise AfmError
+```
+
+Constructs a validated `AfmImage` from pixel dimensions `(nx, ny)`, physical scan size `(width_nm, height_nm)` in nanometers, and a row-major height array `z_nm` of length `nx * ny`.
+
+```moonbit
+let img = @afm.AfmImage::new(2, 2, 20.0, 20.0, [0.1, 0.2, 0.3, 0.4])
+```
+
+#### `AfmImage::get`, `AfmImage::dx_nm`, `AfmImage::dy_nm`
+
+```moonbit
+pub fn AfmImage::get(self : AfmImage, x : Int32, y : Int32) -> Double raise AfmError
+pub fn AfmImage::dx_nm(self : AfmImage) -> Double
+pub fn AfmImage::dy_nm(self : AfmImage) -> Double
+```
+
+- `get(x, y)`: Returns height in nanometers at pixel `(x, y)`; raises `InvalidParameter` if out of bounds.
+- `dx_nm()` / `dy_nm()`: Lateral pixel pitch along fast-scan X (`width_nm / nx`) and slow-scan Y (`height_nm / ny`) in nanometers.
+
+```moonbit
+let z00 = img.get(0, 0)
+let dx = img.dx_nm()
+let dy = img.dy_nm()
+```
+
+---
+
+### Gwyddion GSF 1.0 Binary & ASCII Grid I/O
+
+<Aside type="note" title="Strict Physical Length-Unit Validation">
+  Both `parse_gsf_bytes` and `from_ascii_grid` strictly validate `XYUnits` and `ZUnits` and convert values into nanometers. Supported physical length units are `m`, `mm`, `um`, `µm`, `μm`, `nm`, `pm`, `A` (Ångström, not Ampere), `Å`, and `angstrom`. Unrecognized or non-length units (e.g., `V`, `nA`, `deg`) raise `AfmError::InvalidFormat` instead of silently misinterpreting heights.
+</Aside>
+
+#### `to_gsf_bytes` / `AfmImage::to_gsf_bytes`
+
+```moonbit
+pub fn to_gsf_bytes(img : AfmImage) -> Bytes
+pub fn AfmImage::to_gsf_bytes(self : AfmImage) -> Bytes
+```
+
+Serializes an `AfmImage` into the genuine **Gwyddion Simple Field (GSF 1.0)** binary specification:
+1. UTF-8 magic header line `Gwyddion Simple Field 1.0\n`
+2. ASCII `Key = Value\n` metadata fields (`XRes`, `YRes`, `XReal`, `YReal`, `XYUnits = nm`, `ZUnits = nm`)
+3. 1 to 4 NUL (`0x00`) padding bytes aligning the start of binary data to a 4-byte boundary
+4. `XRes * YRes` IEEE-754 little-endian 32-bit `float32` height samples in row-major order.
+
+```moonbit
+let bytes_a = @afm.to_gsf_bytes(img)
+let bytes_b = img.to_gsf_bytes()
+```
+
+#### `parse_gsf_bytes` / `AfmImage::from_gsf_bytes`
+
+```moonbit
+pub fn parse_gsf_bytes(data : Bytes) -> AfmImage raise AfmError
+pub fn AfmImage::from_gsf_bytes(data : Bytes) -> AfmImage raise AfmError
+```
+
+Parses a genuine binary Gwyddion Simple Field (GSF 1.0) file into an `AfmImage`. Validates the `Gwyddion Simple Field 1.0\n` magic line, 1..4 NUL 4-byte alignment padding, strict physical length units, and exact `XRes * YRes * 4`-byte IEEE-754 little-endian `float32` payload size. Raises `InvalidFormat` on malformed files.
+
+```moonbit
+let loaded_a = @afm.parse_gsf_bytes(bytes_a)
+let loaded_b = @afm.AfmImage::from_gsf_bytes(bytes_b)
+```
+
+#### `to_ascii_grid` / `AfmImage::to_ascii_grid`
+
+```moonbit
+pub fn to_ascii_grid(img : AfmImage) -> String
+pub fn AfmImage::to_ascii_grid(self : AfmImage) -> String
+```
+
+Serializes an `AfmImage` into a plain-text header + whitespace-separated row-major ASCII height matrix in nanometers (for human-readable inspection, CSV/text pipelines, or Gwyddion ASCII exports).
+
+```moonbit
+let txt_a = @afm.to_ascii_grid(img)
+let txt_b = img.to_ascii_grid()
+```
+
+#### `from_ascii_grid` / `AfmImage::from_ascii_grid`
+
+```moonbit
+pub fn from_ascii_grid(text : String) -> AfmImage raise AfmError
+pub fn AfmImage::from_ascii_grid(text : String) -> AfmImage raise AfmError
+```
+
+Parses a plain-text ASCII height matrix into an `AfmImage`. Supports both `Key = Value` headers (`XRes`, `YRes`, `XReal`, `YReal`, `XYUnits`, `ZUnits`) and `# Key: Value` comment headers (e.g., Gwyddion ASCII export headers), with strict length-unit conversion to nanometers.
+
+```moonbit
+let grid_a = @afm.from_ascii_grid(txt_a)
+let grid_b = @afm.AfmImage::from_ascii_grid(txt_b)
+```
+
+---
+
+### Leveling, Row Alignment & Scar Removal
+
+#### `level_plane`
+
+```moonbit
+pub fn level_plane(img : AfmImage) -> AfmImage raise AfmError
+```
+
+Fits and subtracts the global best-fit 2D plane $z_{\text{bg}}(x, y) = a + b x + c y$ via `@linalg.lstsq` to remove global sample tilt.
+
+```moonbit
+let flat = @afm.level_plane(raw)
+```
+
+#### `level_polynomial`
+
+```moonbit
+pub fn level_polynomial(
+  img : AfmImage,
+  order~ : Int32 = 2,
+) -> AfmImage raise AfmError
+```
+
+Fits and subtracts a global 2D polynomial background surface of total degree `order` (`0`, `1`, `2`, or `3`; default `2` for quadratic piezo scanner bow). Raises `InvalidParameter` for unsupported orders.
+
+```moonbit
+let unbowed = @afm.level_polynomial(raw, order=2)
+```
+
+#### `align_rows_median`
+
+```moonbit
+pub fn align_rows_median(img : AfmImage) -> AfmImage
+```
+
+Subtracts each horizontal scanline's median height to remove slow-axis thermal piezo Z-drift while preserving step edges crossing the fast-scan axis.
+
+```moonbit
+let aligned = @afm.align_rows_median(flat)
+```
+
+#### `align_rows_poly`
+
+```moonbit
+pub fn align_rows_poly(
+  img : AfmImage,
+  order~ : Int32 = 1,
+) -> AfmImage raise AfmError
+```
+
+Independently fits and subtracts a 1D least-squares polynomial of degree `order` (`0..=3`, default `1`) from each horizontal fast-scan row to remove per-line scanner creep or bow.
+
+```moonbit
+let detrended = @afm.align_rows_poly(flat, order=1)
+```
+
+#### `remove_scars`
+
+```moonbit
+pub fn remove_scars(
+  img : AfmImage,
+  threshold_sigma~ : Double = 3.5,
+) -> AfmImage raise AfmError
+```
+
+Detects single-row horizontal tip-skip / feedback scars using robust vertical-neighbor residual statistics (`threshold_sigma > 0.0`) and heals affected pixels via vertical linear interpolation between adjacent rows.
+
+```moonbit
+let healed = @afm.remove_scars(aligned, threshold_sigma=3.5)
+```
+
+---
+
+### Surface Roughness, Line Profiles, Grains & $H(r)$
+
+#### `surface_roughness`
+
+```moonbit
+pub fn surface_roughness(img : AfmImage) -> SurfaceRoughness
+```
+
+Computes the full set of ISO 25178 areal height parameters ($S_a$, $S_q$, $S_z$, $S_p$, $S_v$, $S_{sk}$, $S_{ku}$):
 
 $$
-S_a = \frac{1}{N} \sum_i |z_i - \bar{z}|, \qquad S_q = \sqrt{\frac{1}{N} \sum_i (z_i - \bar{z})^2}, \qquad S_{sk} = \frac{1}{N S_q^3} \sum_i (z_i - \bar{z})^3, \qquad S_{ku} = \frac{1}{N S_q^4} \sum_i (z_i - \bar{z})^4
-$$
-
-Returned fields on `SurfaceRoughness`: `mean_nm`, `sa_nm`, `sq_nm`, `sz_nm` ($S_p - S_v$), `sp_nm` (max peak), `sv_nm` (min valley), `skewness` ($S_{sk}$), and `kurtosis` ($S_{ku}$).
-
-## Line Profiles & Atomic Step-Height Measurement
-
-- `extract_line_profile(img, x0_nm, y0_nm, x1_nm, y1_nm, samples?, strip_width_px?) -> LineProfile` — Extracts a bilinearly interpolated height transect (`distance_nm`, `height_nm`), optionally averaged across a perpendicular strip of width `strip_width_px` to reduce noise.
-- `measure_step_height(profile, split_fraction?) -> StepHeightResult` — Separates lower and upper terraces around `split_fraction` and reports `step_height_nm`, `lower_terrace_nm`, and `upper_terrace_nm`.
-
-## Grain / Island Segmentation (`detect_grains`)
-
-`detect_grains(img, threshold_nm?, min_pixels?) -> AfmGrainStats` performs 4-connected component labeling above `threshold_nm` (auto-estimated when omitted), filtering small noise islands below `min_pixels`.
-
-- `AfmGrainStats`: `threshold_nm`, `grains : Array[AfmGrain]`, `count`, `coverage_pct`, `mean_diameter_nm`, `mean_height_nm`.
-- Each `AfmGrain` reports `id`, `pixel_count`, `area_nm2`, `equiv_diameter_nm`, `max_height_nm`, `mean_height_nm`, `centroid_x_nm`, and `centroid_y_nm`.
-
-## Height–Height Correlation Function $H(r)$
-
-`height_height_correlation(img, max_lag_px?) -> HhcfResult` evaluates the 1D fast-scan height–height correlation function and extracts self-affine scaling parameters (interface width $\sigma$, lateral correlation length $\xi$, and Hurst roughness exponent $\alpha$):
-
-$$
-H(r) = \left\langle \left[z(x + r) - z(x)\right]^2 \right\rangle \approx 2\sigma^2 \left[1 - \exp\!\left(-\left(\frac{r}{\xi}\right)^{2\alpha}\right)\right]
+S_a = \frac{1}{N} \sum_i \lvert z_i - \bar{z} \rvert, \qquad S_q = \sqrt{\frac{1}{N} \sum_i (z_i - \bar{z})^2}, \qquad S_{sk} = \frac{1}{N S_q^3} \sum_i (z_i - \bar{z})^3, \qquad S_{ku} = \frac{1}{N S_q^4} \sum_i (z_i - \bar{z})^4
 $$
 
 ```moonbit
-let rough = @afm.surface_roughness(leveled)
-let prof = @afm.extract_line_profile(leveled, 50.0, 300.0, 550.0, 300.0, strip_width_px=5)
-let step = @afm.measure_step_height(prof)
-let grains = @afm.detect_grains(leveled, min_pixels=6)
-let hhcf = @afm.height_height_correlation(leveled, max_lag_px=32)
+let r = @afm.surface_roughness(healed)
+println("Sa = \{r.sa_nm} nm, Sq = \{r.sq_nm} nm, Sz = \{r.sz_nm} nm, Sku = \{r.kurtosis}")
+```
+
+#### `extract_line_profile`
+
+```moonbit
+pub fn extract_line_profile(
+  img : AfmImage,
+  x0_nm : Double,
+  y0_nm : Double,
+  x1_nm : Double,
+  y1_nm : Double,
+  samples~ : Int32 = 200,
+  strip_width_px~ : Int32 = 1,
+) -> LineProfile raise AfmError
+```
+
+Extracts a 1D height transect from `(x0_nm, y0_nm)` to `(x1_nm, y1_nm)` using bilinear interpolation. Setting `strip_width_px > 1` averages perpendicular to the line segment to suppress high-frequency tip noise.
+
+```moonbit
+let profile = @afm.extract_line_profile(
+  healed,
+  40.0,
+  250.0,
+  460.0,
+  250.0,
+  samples=200,
+  strip_width_px=5,
+)
+```
+
+#### `measure_step_height`
+
+```moonbit
+pub fn measure_step_height(
+  profile : LineProfile,
+  split_fraction~ : Double = 0.5,
+) -> StepHeightResult raise AfmError
+```
+
+Measures the step height between two terraces separated at `split_fraction` $\in (0, 1)$ along `profile` using robust median heights on each side of the transition.
+
+```moonbit
+let step = @afm.measure_step_height(profile, split_fraction=0.5)
+println("Step = \{step.step_height_nm} nm (\{step.lower_terrace_nm} -> \{step.upper_terrace_nm})")
+```
+
+#### `detect_grains`
+
+```moonbit
+pub fn detect_grains(
+  img : AfmImage,
+  threshold_nm~ : Double? = None,
+  min_pixels~ : Int32 = 4,
+) -> AfmGrainStats raise AfmError
+```
+
+Segments raised surface grains / nano-islands using an automatic Otsu height threshold (when `threshold_nm = None`) or an explicit `Some(h_nm)` threshold, followed by 4-connected component labeling and size filtering (`pixel_count >= min_pixels`).
+
+```moonbit
+// Automatic Otsu threshold
+let auto_grains = @afm.detect_grains(healed, min_pixels=6)
+
+// Explicit threshold at 1.2 nm
+let fixed_grains = @afm.detect_grains(healed, threshold_nm=Some(1.2), min_pixels=6)
+println("Count = \{fixed_grains.count}, coverage = \{fixed_grains.coverage_pct}%")
+```
+
+#### `height_height_correlation`
+
+```moonbit
+pub fn height_height_correlation(
+  img : AfmImage,
+  max_lag_px~ : Int32 = 40,
+) -> HhcfResult raise AfmError
+```
+
+Evaluates the Height–Height Correlation Function $H(r)$ along X and Y lag directions up to `max_lag_px` and extracts the self-affine scaling parameters ($\sigma$, $\xi$, $\alpha$):
+
+$$
+H(r) = \left\langle \left[z(\mathbf{x} + \mathbf{r}) - z(\mathbf{x})\right]^2 \right\rangle \approx 2\sigma^2 \left[1 - \exp\!\left(-\left(\frac{r}{\xi}\right)^{2\alpha}\right)\right]
+$$
+
+```moonbit
+let hhcf = @afm.height_height_correlation(healed, max_lag_px=40)
+println("sigma = \{hhcf.sigma_nm} nm, xi = \{hhcf.xi_nm} nm, alpha = \{hhcf.alpha}")
 ```
 
 <Aside type="tip">
-  Render false-color AFM topography maps with `GwyddionGold`, `Viridis`, or `Inferno` colormaps, calibrated scale bars, and an optional $S_a/S_q$ badge via `@plot.render_afm_svg(leveled)`.
+  Render false-color AFM topography maps with `GwyddionGold`, `Viridis`, or `Inferno` colormaps, calibrated scale bars, and an optional $S_a/S_q$ badge via `@plot.render_afm_svg(healed)`.
 </Aside>

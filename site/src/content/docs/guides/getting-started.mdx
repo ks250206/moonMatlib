@@ -1,75 +1,123 @@
 ---
-title: Introduction & Installation
-description: Install moonMatlib, target Wasm-GC / JS / Native, run an end-to-end crystal-to-Rietveld-to-figure workflow, and execute examples/pub_figure.
+title: Introduction & Quick Start
+description: Set up moonMatlib in 5 minutes, choose the right package for your data, run your first crystal-to-Rietveld-to-figure pipeline, and build for Wasm-GC, JS, or Native.
 ---
 
-import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
-`moonMatlib` is a pure MoonBit materials science library spanning crystallography, powder & epitaxial diffraction, electron diffraction, reflectometry, photoelectron/X-ray/vibrational spectroscopy, electrochemistry, scanning probe & electron microscopy, and publication-grade vector/raster plotting.
+`moonMatlib` is a pure MoonBit materials science library spanning crystallography, powder & epitaxial diffraction, reflectometry, electron diffraction, photoelectron/X-ray/vibrational spectroscopy, electrochemistry, scanning probe & electron microscopy, and publication-grade Nature/ACS plotting.
 
-Because every numerical solver, space-group engine, image decoder, and PDF/EPS/PNG exporter is written in pure MoonBit without mandatory C FFI, the exact same analysis pipeline compiles cleanly to **Wasm-GC**, **JavaScript**, and **Native** binaries.
+Because every numerical solver, space-group engine, image decoder, and vector/raster figure exporter is written in pure MoonBit with **zero mandatory C FFI**, the exact same analysis code compiles cleanly to **Wasm-GC**, **JavaScript**, and **Native** binaries.
 
-## Installation
+## 5-Minute Setup
 
-Add `ks250206/moonMatlib` to your project's `moon.mod`:
+<Steps>
 
-```moonbit
-// moon.mod
-import {
-  "ks250206/moonMatlib@0.1.0",
-}
-```
+1. **Create a MoonBit project** (or open an existing one):
 
-Then import only the subpackages your package needs in `moon.pkg`:
+   ```bash
+   moon new my-materials-app
+   cd my-materials-app
+   ```
 
-```moonbit
-// moon.pkg
-import {
-  "ks250206/moonMatlib/crystal",
-  "ks250206/moonMatlib/xrd",
-  "ks250206/moonMatlib/plot",
-}
-```
+2. **Add `ks250206/moonMatlib` to `moon.mod`** (or run `moon add ks250206/moonMatlib`):
 
-You can verify the installed library version at runtime via the root package:
+   ```moonbit
+   // moon.mod
+   name = "your-org/my-materials-app"
+   version = "0.1.0"
+   preferred_target = "wasm-gc"
 
-```moonbit
-let v = @moonMatlib.version()
-```
+   import {
+     "ks250206/moonMatlib@0.1.0",
+   }
+   ```
+
+3. **Import only the packages you need in `moon.pkg`**:
+
+   ```moonbit
+   // moon.pkg
+   import {
+     "ks250206/moonMatlib",
+     "ks250206/moonMatlib/crystal",
+     "ks250206/moonMatlib/xrd",
+     "ks250206/moonMatlib/plot",
+   }
+
+   // Required ONLY if your package imports `sem` or `plot`
+   supported_targets = "+native+js+wasm-gc"
+
+   pkgtype(kind: "executable")
+   ```
+
+   <Aside type="note" title="When is supported_targets needed?">
+     Nine core packages (`crystal`, `xrd`, `xrr`, `tem`, `xps`, `xafs`, `raman`, `eis`, `afm`) support **all four targets**, including linear `wasm`. Only `sem` and `plot` depend on `riantr/moonbit_image` and therefore restrict targets to `+native+js+wasm-gc`. If your package does not import `sem` or `plot`, you can omit `supported_targets`.
+   </Aside>
+
+4. **Verify your setup** by checking the installed library version from the root package:
+
+   ```moonbit
+   fn main {
+     println("moonMatlib version: \{@moonMatlib.version()}")
+   }
+   ```
+
+   ```bash
+   moon run . --target native
+   ```
+
+</Steps>
+
+## Which Package Should I Use?
+
+Start from the experimental file or physical problem you have in front of you:
+
+| What you have / want to do | Package | Key entry points | Reference |
+| :--- | :--- | :--- | :--- |
+| CIF 1.1, VASP `POSCAR`/`CONTCAR`, Quantum ESPRESSO `.in`/`.out`, or EXTXYZ file; need space group, Wyckoff sites, coordination polyhedra, or BVS | `crystal` | `CrystalStructure::from_cif`, `from_poscar`, `detect_space_group`, `symmetrize`, `coordination_polyhedron`, `bvs_report` | [crystal →](/moonMatlib/reference/crystal/) |
+| Powder XRD `.xy`/`.xye`/`.xrdml` scan; need Rietveld (single/multi-phase), Le Bail, Scherrer/Williamson–Hall, 2D epitaxial RSM, or X-ray PDF $G(r)$ | `xrd` | `parse_xrdml`, `parse_xrd_xy`, `refine_rietveld`, `refine_multiphase_rietveld`, `refine_lebail`, `rsm_from_scans`, `simulate_pdf` | [xrd →](/moonMatlib/reference/xrd/) |
+| Thin-film X-ray or neutron reflectivity curve $R(q_z)$ / $R(2\theta)$; need thickness, SLD, and roughness | `xrr` | `Layer::from_structure`, `simulate_reflectivity`, `fit_reflectivity`, `compute_sld_profile` | [xrr →](/moonMatlib/reference/xrr/) |
+| Crystal structure + TEM accelerating voltage & zone axis `[u v w]`; need indexed SAED or stereographic projection | `tem` | `simulate_saed`, `stereographic_projection`, `interplanar_angle_deg`, `wulff_net_curves` | [tem →](/moonMatlib/reference/tem/) |
+| XPS VAMAS ISO 14976 (`.vms`) or `.xy` spectrum; need Shirley/Tougaard background, doublet deconvolution, and atomic % | `xps` | `parse_vamas`, `parse_xps_xy`, `shirley_background`, `add_spin_orbit_doublet`, `fit_xps`, `quantify_atomic_percent` | [xps →](/moonMatlib/reference/xps/) |
+| Transmission/fluorescence XAS scan + optional `feffNNNN.dat`; need Athena normalization, XANES LCF, AUTOBK $\chi(k)$, or EXAFS $R$-space fit | `xafs` | `XafsSpectrum::from_transmission`, `normalize_xafs`, `fit_xanes_lcf`, `extract_exafs`, `parse_feff_dat`, `fit_exafs_rspace` | [xafs →](/moonMatlib/reference/xafs/) |
+| Raman / FTIR spectrum; need cosmic-ray despiking, AsLS/SNIP baseline, peak fitting, graphene $L_a/L_D$, or Si stress | `raman` | `despike_whitaker_hayes`, `subtract_baseline_asls`, `fit_raman`, `graphene_defect_analysis`, `silicon_biaxial_stress_mpa` | [raman →](/moonMatlib/reference/raman/) |
+| Electrochemical impedance $(f, Z', Z'')$ spectrum; need Lin-KK causality check, DRT inversion, or Randles / Dual-RC CNLS fit | `eis` | `kramers_kronig_check`, `compute_drt`, `fit_randles`, `fit_dual_rc`, `simulate_circuit` | [eis →](/moonMatlib/reference/eis/) |
+| AFM height map (Gwyddion GSF 1.0 binary or ASCII grid); need leveling, scar removal, ISO 25178 roughness, step heights, or grains | `afm` | `parse_gsf_bytes`, `level_plane`, `align_rows_median`, `remove_scars`, `surface_roughness`, `measure_step_height`, `detect_grains` | [afm →](/moonMatlib/reference/afm/) |
+| 8/12/16-bit TIFF/PNG/JPEG SEM micrograph; need bar removal, Otsu/adaptive segmentation, particle D10/D50/D90, or ASTM E112 grain size | `sem` | `SemImage::from_image_bytes`, `exclude_bottom_bar`, `otsu_threshold`, `analyze_particles`, `heyn_grain_size` | [sem →](/moonMatlib/reference/sem/) |
+| Any `moonMatlib` result ready for publication; need Nature/ACS SVG, multi-panel figures, PDF 1.4, EPS 3.0, or 300 DPI PNG/TIFF | `plot` | `compose_figure_svg`, `render_*_svg`, `plot_*_svg`, `export_pdf`, `export_eps`, `export_png`, `export_tiff` | [plot →](/moonMatlib/reference/plot/) |
 
 ## Target & OS Support
 
-`moonMatlib` compiles cleanly across MoonBit's backends (`wasm-gc` is the module's `preferred_target`) and runs natively on **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, and **Windows (x86_64)** with zero external C FFI.
-
-### Package Compatibility Matrix
+`moonMatlib` compiles cleanly across MoonBit backends (`wasm-gc` is the module's `preferred_target`) and runs natively on **Linux (x86\_64 / arm64)**, **macOS (Apple Silicon / Intel)**, and **Windows (x86\_64)** with zero C FFI.
 
 | Package | `wasm-gc` | `wasm` (linear) | `js` | `native` (Linux / macOS / Windows) | Notes |
-| --- | --- | --- | --- | --- | --- |
-| `crystal` | ✅ Supported | ✅ Supported | ✅ Supported | ✅ Supported | Pure MoonBit; Browser / Node / Wasmtime / Native |
-| `xrd` | ✅ Supported | ✅ Supported | ✅ Supported | ✅ Supported | Pure MoonBit; Browser / Node / Wasmtime / Native |
-| `xrr` | ✅ Supported | ✅ Supported | ✅ Supported | ✅ Supported | Pure MoonBit; Browser / Node / Wasmtime / Native |
-| `tem` | ✅ Supported | ✅ Supported | ✅ Supported | ✅ Supported | Pure MoonBit; Browser / Node / Wasmtime / Native |
-| `xps` | ✅ Supported | ✅ Supported | ✅ Supported | ✅ Supported | Pure MoonBit; Browser / Node / Wasmtime / Native |
-| `xafs` | ✅ Supported | ✅ Supported | ✅ Supported | ✅ Supported | Pure MoonBit; Browser / Node / Wasmtime / Native |
-| `raman` | ✅ Supported | ✅ Supported | ✅ Supported | ✅ Supported | Pure MoonBit; Browser / Node / Wasmtime / Native |
-| `eis` | ✅ Supported | ✅ Supported | ✅ Supported | ✅ Supported | Pure MoonBit; Browser / Node / Wasmtime / Native |
-| `afm` | ✅ Supported | ✅ Supported | ✅ Supported | ✅ Supported | Pure MoonBit; Browser / Node / Wasmtime / Native |
-| `sem` | ✅ Supported | ❌ Not supported | ✅ Supported | ✅ Supported | Uses `riantr/moonbit_image` (`+native+js+wasm-gc`); use `wasm-gc` |
-| `plot` | ✅ Supported | ❌ Not supported | ✅ Supported | ✅ Supported | Uses `riantr/moonbit_image` (`+native+js+wasm-gc`); all SVG/PDF/EPS/PNG/TIFF/JPEG/BMP export runs in memory |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| `crystal` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit; Browser / Node / Wasmtime / Native |
+| `xrd` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit; Browser / Node / Wasmtime / Native |
+| `xrr` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit; Browser / Node / Wasmtime / Native |
+| `tem` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit; Browser / Node / Wasmtime / Native |
+| `xps` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit; Browser / Node / Wasmtime / Native |
+| `xafs` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit; Browser / Node / Wasmtime / Native |
+| `raman` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit; Browser / Node / Wasmtime / Native |
+| `eis` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit; Browser / Node / Wasmtime / Native |
+| `afm` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit; Browser / Node / Wasmtime / Native |
+| `sem` | ✅ | ❌ | ✅ | ✅ | Uses `riantr/moonbit_image` (`+native+js+wasm-gc`); use `wasm-gc` for WebAssembly |
+| `plot` | ✅ | ❌ | ✅ | ✅ | Uses `riantr/moonbit_image` (`+native+js+wasm-gc`); all SVG/PDF/EPS/PNG/TIFF/JPEG/BMP export runs in memory |
 
-- **Supported Native OSes**: **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, and **Windows (x86_64)** — pure MoonBit with zero mandatory external C FFI.
-- **Supported JS / Wasm Runtimes**: Browser, Node.js, Deno, Bun (`js`), and Browser / Node / Wasmtime (`wasm-gc`).
+- **Native OSes**: Linux (`x86_64` / `arm64`), macOS (Apple Silicon / Intel), and Windows (`x86_64`).
+- **JS / Wasm Runtimes**: Browser, Node.js, Deno, Bun (`js`), and Browser / Node.js / Wasmtime (`wasm-gc`).
 
 <Tabs>
-  <TabItem label="Wasm-GC">
+  <TabItem label="Wasm-GC (Recommended)">
     ```bash
     moon check --target wasm-gc --deny-warn
     moon test --target wasm-gc
+    moon build --target wasm-gc
     ```
   </TabItem>
   <TabItem label="Wasm (linear)">
     ```bash
-    # Supported for crystal, xrd, xrr, tem, xps, xafs, raman, eis, afm
+    # Supported for the 9 pure-computation packages (excludes sem & plot)
     moon test --target wasm crystal xrd xrr tem xps xafs raman eis afm
     ```
   </TabItem>
@@ -77,119 +125,159 @@ let v = @moonMatlib.version()
     ```bash
     moon check --target js --deny-warn
     moon test --target js
+    moon build --target js
     ```
   </TabItem>
-  <TabItem label="Native">
+  <TabItem label="Native (CLI / Batch)">
     ```bash
     moon check --target native --deny-warn
     moon test --target native
+    moon build --target native
     ```
   </TabItem>
 </Tabs>
 
-<Aside type="tip">
-  All pure-computation packages work identically in browser Wasm-GC/JS environments using in-memory `String` / `Bytes` APIs. CLI file writing in `examples/pub_figure` uses `moonbitlang/x/fs` on Native/Node.
-</Aside>
+## First End-to-End Example
 
-## End-to-End Quickstart
-
-The snippet below builds an Anatase $\text{TiO}_2$ crystal structure ($I4_1/amd$, Space Group No. 141), simulates a noisy $\text{Cu } K\alpha$ powder XRD pattern, runs a space-group-constrained Rietveld refinement, renders a Nature single-column SVG figure, and exports both **PDF 1.4** and **300 DPI PNG** byte buffers in pure MoonBit.
+The complete program below constructs Anatase $\text{TiO}_2$ ($I4_1/amd$, Space Group #141), simulates a $\text{Cu } K\alpha$ powder XRD pattern, runs a space-group-constrained Rietveld refinement from perturbed initial parameters, generates a Nature single-column SVG figure, and encodes **PDF 1.4** and **300 DPI PNG** buffers in memory — with explicit `try { ... } catch { ... }` error handling.
 
 ```moonbit
-fn run_quickstart() -> (String, Bytes, Bytes) raise {
-  // 1. Build Anatase TiO2 (I4_1/amd, space group #141)
-  let sg = @crystal.SpaceGroup::from_number(141)
-  let lat = @crystal.Lattice::tetragonal(3.7845, 9.5143)
-  let anatase = @crystal.CrystalStructure::new("Anatase", lat, sg, [
-    @crystal.Site::single("Ti1", "Ti4+", @crystal.Vec3::new(0.0, 0.75, 0.125), b_iso=0.5),
-    @crystal.Site::single("O1", "O2-", @crystal.Vec3::new(0.0, 0.75, 0.3331), b_iso=0.7),
-  ])
+fn main {
+  try {
+    println("Using moonMatlib \{@moonMatlib.version()}")
 
-  // 2. Simulate a Cu Ka powder diffraction pattern
-  let grid = @xrd.two_theta_grid(20.0, 75.0, 0.05)
-  let cfg = @xrd.DiffractionConfig::default(
-    radiation=@xrd.CuKa,
-    two_theta_min=18.0,
-    two_theta_max=78.0,
-  )
-  let true_prof = @xrd.ProfileParams::pseudo_voigt(u=0.01, v=0.0, w=0.05, eta0=0.45)
-  let true_bg = @xrd.BackgroundParams::chebyshev([180.0, -35.0, 12.0])
-  let sim = @xrd.simulate_pattern(
-    anatase,
-    grid,
-    cfg,
-    true_prof,
-    background=true_bg,
-    scale=0.12,
-    zero_shift=0.03,
-  )
+    // 1. Build Anatase TiO2 (I4_1/amd, ITC #141, origin choice 2)
+    let sg = @crystal.SpaceGroup::from_number(141)
+    let lat = @crystal.Lattice::tetragonal(3.7845, 9.5143)
+    let anatase = @crystal.CrystalStructure::new("Anatase", lat, sg, [
+      @crystal.Site::single(
+        "Ti1",
+        "Ti4+",
+        @crystal.Vec3::new(0.0, 0.75, 0.125),
+        b_iso=0.5,
+      ),
+      @crystal.Site::single(
+        "O1",
+        "O2-",
+        @crystal.Vec3::new(0.0, 0.75, 0.3331),
+        b_iso=0.7,
+      ),
+    ])
+    println("Wyckoff sites: \{anatase.wyckoff_labels()}")
+    println("Theoretical density: \{anatase.density_g_cm3()} g/cm^3")
 
-  // 3. Perturb lattice parameters and run Rietveld refinement
-  let perturbed = @crystal.CrystalStructure::new(
-    "Anatase",
-    @crystal.Lattice::tetragonal(3.798, 9.485),
-    sg,
-    anatase.asymmetric_sites,
-  )
-  let flags = @xrd.RefinementFlags::basic(
-    refine_scale=true,
-    refine_zero_shift=true,
-    refine_background=true,
-    refine_lattice=true,
-    refine_profile_w=true,
-    refine_positions=true,
-  )
-  let res = @xrd.refine_rietveld(
-    perturbed,
-    grid,
-    sim.intensity,
-    cfg,
-    @xrd.ProfileParams::pseudo_voigt(u=0.01, v=0.0, w=0.07, eta0=0.45),
-    @xrd.BackgroundParams::chebyshev([150.0, 0.0, 0.0]),
-    initial_scale=0.10,
-    flags=flags,
-  )
+    // 2. Simulate a Cu Ka powder diffraction pattern
+    let grid = @xrd.two_theta_grid(20.0, 75.0, 0.05)
+    let cfg = @xrd.DiffractionConfig::default(
+      radiation=@xrd.CuKa,
+      two_theta_min=18.0,
+      two_theta_max=78.0,
+    )
+    let true_prof = @xrd.ProfileParams::pseudo_voigt(
+      u=0.01,
+      v=0.0,
+      w=0.05,
+      eta0=0.45,
+    )
+    let true_bg = @xrd.BackgroundParams::chebyshev([180.0, -35.0, 12.0])
+    let sim = @xrd.simulate_pattern(
+      anatase,
+      grid,
+      cfg,
+      true_prof,
+      background=true_bg,
+      scale=0.12,
+      zero_shift=0.03,
+    )
 
-  // 4. Render publication SVG and export pure-MoonBit PDF & PNG
-  let svg = @plot.plot_rietveld_svg(
-    grid,
-    sim.intensity,
-    res,
-    config=@plot.XrdPlotConfig::default(
-      preset=@plot.NatureSingle,
-      title="Anatase TiO_{2} (Cu K\u03b1)",
-      show_hkl_labels=true,
-    ),
-  )
-  let pdf_bytes = @plot.export_pdf(svg)
-  let png_bytes = @plot.export_png(svg, dpi=300)
-  (svg, pdf_bytes, png_bytes)
+    // 3. Perturb lattice parameters and run space-group-constrained Rietveld refinement
+    let perturbed = @crystal.CrystalStructure::new(
+      "Anatase",
+      @crystal.Lattice::tetragonal(3.798, 9.485),
+      sg,
+      anatase.asymmetric_sites,
+    )
+    let res = @xrd.refine_rietveld(
+      perturbed,
+      grid,
+      sim.intensity,
+      cfg,
+      @xrd.ProfileParams::pseudo_voigt(u=0.01, v=0.0, w=0.07, eta0=0.45),
+      @xrd.BackgroundParams::chebyshev([150.0, 0.0, 0.0]),
+      initial_scale=0.10,
+      flags=@xrd.RefinementFlags::basic(
+        refine_scale=true,
+        refine_zero_shift=true,
+        refine_background=true,
+        refine_lattice=true,
+        refine_profile_w=true,
+        refine_positions=true,
+      ),
+    )
+    println("Converged: \{res.converged}, Rwp = \{res.metrics.r_wp}%, GOF = \{res.metrics.gof}")
+    println("Refined a = \{res.structure.lattice.a} A, c = \{res.structure.lattice.c} A")
+
+    // 4. Render publication SVG and encode PDF 1.4 & 300 DPI PNG in memory
+    let svg = @plot.plot_rietveld_svg(
+      grid,
+      sim.intensity,
+      res,
+      config=@plot.XrdPlotConfig::default(
+        preset=@plot.NatureSingle,
+        title="Anatase TiO_{2} (Cu K\u03b1)",
+        show_hkl_labels=true,
+      ),
+    )
+    let pdf_bytes = @plot.export_pdf(svg)
+    let png_bytes = @plot.export_png(svg, dpi=300)
+    println("SVG: \{svg.length()} chars, PDF: \{pdf_bytes.length()} B, PNG: \{png_bytes.length()} B")
+  } catch {
+    e => println("Analysis error: \{e}")
+  }
 }
 ```
 
-<Aside type="note">
-  In `refine_rietveld`, space-group symmetry constraints are enforced automatically: for tetragonal $I4_1/amd$, only $(a, c)$ vary with $a = b$ and $\alpha = \beta = \gamma = 90^\circ$, while $\text{Ti1}$ stays locked on Wyckoff site `4a` and $\text{O1}$ only moves along the free $z$ coordinate of Wyckoff site `8e`.
+<Aside type="note" title="Automatic symmetry constraints">
+  Inside `refine_rietveld`, `xrd` inspects `SpaceGroup` automatically: for tetragonal $I4_1/amd$, only $(a, c)$ vary with $a = b$ and $\alpha = \beta = \gamma = 90^\circ$, $\text{Ti1}$ remains fixed on Wyckoff site `4a`, and $\text{O1}$ varies strictly along the single free $z$ axis of Wyckoff site `8e`.
 </Aside>
+
+## File I/O on Native vs. In-Memory Buffers on Wasm-GC / JS
+
+Every parser and exporter in `moonMatlib` operates on pure in-memory `String` or `Bytes` values (`parse_cif`, `parse_xrdml`, `parse_vamas`, `parse_gsf_bytes`, `SemImage::from_image_bytes`, `export_pdf`, `export_png`). This keeps library packages completely portable across browsers, serverless workers, and desktop CLIs:
+
+- **Native CLI / Batch Scripts**: Import `moonbitlang/x/fs` in your application's `moon.pkg` and read/write files with `@fs.read_file_to_string`, `@fs.read_file_to_bytes`, `@fs.write_string_to_file`, and `@fs.write_bytes_to_file`.
+- **Browser Wasm-GC / JavaScript**: Pass uploaded `File` contents (`await file.text()` or `new Uint8Array(await file.arrayBuffer())`) directly into `moonMatlib` parsers, and pass the returned SVG `String` or PDF/PNG `Bytes` directly into DOM `<svg>` elements or `new Blob([bytes])` downloads.
+
+```moonbit
+// Native CLI file I/O example (requires "moonbitlang/x/fs" in your app's moon.pkg)
+fn save_outputs(prefix : String, svg : String) -> Unit raise {
+  @fs.write_string_to_file("\{prefix}.svg", svg)
+  @fs.write_bytes_to_file("\{prefix}.pdf", @plot.export_pdf(svg))
+  @fs.write_string_to_file("\{prefix}.eps", @plot.export_eps(svg))
+  @fs.write_bytes_to_file("\{prefix}.png", @plot.export_png(svg, dpi=300))
+}
+```
 
 ## Running `examples/pub_figure`
 
-The repository includes a complete executable demonstration in `examples/pub_figure` that runs multi-phase P25 $\text{TiO}_2$ Rietveld refinement, Ti 2p XPS fitting, VESTA-style 3D crystal rendering, Si `[110]` SAED, Anatase stereographic projection, Rutile X-ray PDF, Fe K-edge EXAFS, $\text{TiO}_2/\text{Si}$ XRR, BTO/STO (103) RSM, AFM, EIS, and Graphene Raman, then exports publication figures in every supported format.
+The repository includes an end-to-end showcase binary in `examples/pub_figure` that executes multi-phase P25 $\text{TiO}_2$ Rietveld refinement, $\text{Ti } 2p$ XPS doublet fitting, VESTA-style 3D crystal rendering, Si `[110]` SAED, Anatase stereographic projection, Rutile X-ray PDF, Fe K-edge EXAFS, $\text{TiO}_2/\text{Si}$ XRR, BTO/STO (103) RSM, AFM, Randles EIS, and Graphene Raman, then exports publication figures in every supported format.
 
 ```bash
 # Print the 2-panel Rietveld + XPS SVG figure to stdout
 moon run examples/pub_figure --target native > figure.svg
 
-# Export all three multi-panel figures across SVG, PDF, EPS, PNG, TIFF, and JPEG
+# Write all three multi-panel figures across SVG, PDF, EPS, PNG, TIFF, and JPEG
 moon run examples/pub_figure --target native -- out/demo
 ```
 
 Passing a file prefix (`out/demo`) generates:
 
-- `out/demo.{svg,pdf,eps,png,tiff,jpg}` — 2-panel P25 $\text{TiO}_2$ Rietveld + Ti 2p XPS figure
+- `out/demo.{svg,pdf,eps,png,tiff,jpg}` — 2-panel P25 $\text{TiO}_2$ multi-phase Rietveld + Ti 2p XPS figure
 - `out/demo_crystal_tem.{svg,pdf,png}` — 4-panel Anatase 3D crystal + Si `[110]` SAED + Anatase `[001]` stereogram + Rutile PDF figure
 - `out/demo_suite.{svg,pdf,png}` — 6-panel EXAFS + XRR/SLD + 2D RSM + AFM + Randles EIS + Graphene Raman figure
 
 ## Next Steps
 
-- Understand the cross-target design and dependency stack in [Architecture & Design](/moonMatlib/guides/architecture/).
-- Dive directly into [crystal](/moonMatlib/reference/crystal/), [xrd](/moonMatlib/reference/xrd/), or [plot](/moonMatlib/reference/plot/).
+- Explore 8 copy-pasteable real-data recipes in [Practical Workflows & Recipes](/moonMatlib/guides/workflows/).
+- Check physical units, sign conventions, error types, and package dependencies in [Conventions, Units & Architecture](/moonMatlib/guides/architecture/).
+- Browse detailed API documentation starting with [crystal](/moonMatlib/reference/crystal/), [xrd](/moonMatlib/reference/xrd/), or [plot](/moonMatlib/reference/plot/).

@@ -1,96 +1,68 @@
 ---
 title: tem — 電子回折（SAED）・ステレオ投影
-description: ks250206/moonMatlib/tem パッケージの完全リファレンス。相対論的電子波長、Mott-Bethe 電子散乱因子、任意晶帯軸の制限視野電子回折（SAED）シミュレーション、全 7 晶系対応ステレオ投影・面間角・Wulff ネット。
+description: ks250206/moonMatlib/tem パッケージの完全 API リファレンス。相対論的電子波長、Mott-Bethe 電子散乱因子、任意晶帯軸の制限視野電子回折（SAED）シミュレーション、全 7 晶系対応ステレオ投影・面間角・方向間角・Wulff ネット。
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-`ks250206/moonMatlib/tem` は、透過型電子顕微鏡（TEM）解析の中核となる**制限視野電子回折（SAED）**の運動学的シミュレーションと、全 7 晶系に対応した**ステレオ投影（極点図・Wulff ネット）**を提供するパッケージです。
+**パッケージ:** `ks250206/moonMatlib/tem`
+
+`ks250206/moonMatlib/tem` は、透過型電子顕微鏡（TEM）解析の中核となる運動学的**制限視野電子回折（SAED）**シミュレーションと、三斜晶から立方晶までの**全 7 晶系対応ステレオ投影（極点図・Wulff ネット）**を提供するパッケージです。`ks250206/moonMatlib/crystal` の厳密な空間群対称性と、`ks250206/moonMatlib/xrd` の Waasmaier–Kirfel 散乱因子に基づく Mott–Bethe 電子散乱因子、相対論的電子光学、エワルド球励起誤差、薄膜レルロッド変調を統合しています。
 
 ## 対応ターゲット・対応 OS
 
 | ターゲット | 対応 | 動作環境・備考 |
 | :--- | :---: | :--- |
-| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
+| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（純粋 MoonBit、外部 C FFI 不要） |
 | **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム |
 | **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
-| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
+| **`native`** | ✅ | **Linux** (x86_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86_64) |
 
-## 1. 相対論的電子波長と Mott-Bethe 電子散乱因子
-
-加速電圧 $V$ [$\text{kV}$]（80–300 kV 等）の高速電子に対し、相対論的補正を含むド・ブロイ波長 $\lambda_e$ $[\text{\AA}]$ を厳密計算します（`electron_wavelength_angstrom(voltage_kv)`）。
-
-$$
-\lambda_e(V) = \frac{h}{\sqrt{2 m_0 e V \left(1 + \frac{e V}{2 m_0 c^2}\right)}}
-$$
-
-原子の電子散乱因子 $f_e(s)$ は、`xrd` の Waasmaier-Kirfel X 線散乱因子 $f_X(s)$ から **Mott-Bethe 公式**（`electron_form_factor(element, s)`）により算出されます（$s \to 0$ での解析的極限処理を含みます）。
-
-$$
-f_e(s) = \frac{m_0 e^2}{8\pi^2 \varepsilon_0 h^2} \frac{Z - f_X(s)}{s^2}
-$$
-
-## 2. 任意晶帯軸 SAED シミュレーション（`simulate_saed`）
-
-実格子の任意の晶帯軸 $\mathbf{B} = [u\, v\, w]$ に対して直交検出器座標系（`detector_x`, `detector_y`, `beam_dir`）を構築し、エワルド球（半径 $K = 1/\lambda_e$）との交差による励起誤差（excitation error）$s_g$ と薄膜形状因子（レルロッド $\operatorname{sinc}^2(\pi t s_g)$）を考慮した SAED パターンを計算します。
-
-- **空間群消滅則の厳密反映**: 非対称単位を展開して複素電子構造因子 $|F_e(hkl)|^2$ を計算するため、禁制反射は正確に消滅します。
-- **ZOLZ / HOLZ 対応**: `max_laue_zone` を $0$ にすれば零次ラウエ帯（ZOLZ）のみ、$1$ 以上にすれば高次ラウエ帯（FOLZ / HOLZ）のスポットも含めて計算できます。
-- **面内回転基準**: `x_ref_hkl` を指定すると、特定の反射 $(hkl)$ が検出器の $+x$ 軸方向を向くように方位を揃えられます。
-
-### `SaedConfig` の主なフィールド
-
-| フィールド | 意味 |
-| :--- | :--- |
-| `voltage_kv` | 加速電圧 [$\text{kV}$]（例: `200.0`） |
-| `g_max` | 最大逆格子ベクトル長 $g = 1/d_{hkl}$ $[\text{\AA}^{-1}]$ |
-| `max_excitation_error` | 許容する最大励起誤差 $\lvert s_g \rvert$ $[\text{\AA}^{-1}]$ |
-| `foil_thickness_angstrom` | 試料薄膜厚さ $t$ $[\text{\AA}]$（レルロッド変調に使用） |
-| `max_laue_zone` | 最大ラウエ帯次数 $N = \lvert hu + kv + lw \rvert$ |
-| `x_ref_hkl` | 検出器 $+x$ 軸に整列させる基準反射 `Option[(Int32, Int32, Int32)]` |
-| `min_rel_intensity` | 出力する最小相対強度しきい値 |
+## クイックスタート
 
 ```moonbit
+// 1. ダイヤモンド型 Si (Fd-3m, #227) の 200 kV [110] 晶帯軸 SAED をシミュレーション
 let si = @crystal.CrystalStructure::new(
   "Si",
   @crystal.Lattice::cubic(5.431),
   @crystal.SpaceGroup::from_number(227),
-  [@crystal.Site::single("Si1", "Si", @crystal.Vec3::new(0.125, 0.125, 0.125))],
+  [
+    @crystal.Site::single(
+      "Si1",
+      "Si",
+      @crystal.Vec3::new(0.125, 0.125, 0.125),
+      b_iso=0.45,
+    ),
+  ],
 )
+
 let saed = @tem.simulate_saed(
   si,
   (1, 1, 0),
   config=@tem.SaedConfig::default(
     voltage_kv=200.0,
     g_max=0.95,
-    foil_thickness_angstrom=150.0,
+    max_excitation_error=0.02,
+    foil_thickness_angstrom=120.0,
+    max_laue_zone=0,
     x_ref_hkl=Some((0, 0, 2)),
+    min_rel_intensity=0.2,
   ),
 )
-println("λ_e = \{saed.wavelength_angstrom} Å, spots = \{saed.spots.length()}")
-```
+println("λ_e = \{saed.wavelength_angstrom} Å, スポット数 = \{saed.spots.length()}")
 
-## 3. ステレオ投影・面間角・Wulff ネット
-
-三斜晶を含む **全 7 晶系** に対して、結晶面法線（`PoleKind::PlaneNormal`, $(hkl)$）および結晶方向（`PoleKind::Direction`, $[uvw]$）の厳密な角度計算とステレオ投影（等角投影）を行います。
-
-- `reciprocal_vector_cart(lattice, h, k, l)` — 逆格子ベクトル $\mathbf{g}_{hkl}$ の直交座標表現
-- `interplanar_angle_deg(lattice, h1, k1, l1, h2, k2, l2)` — 面 $(h_1 k_1 l_1)$ と $(h_2 k_2 l_2)$ の面間角 [度]
-- `interdirectional_angle_deg(lattice, u1, v1, w1, u2, v2, w2)` — 方向 $[u_1 v_1 w_1]$ と $[u_2 v_2 w_2]$ のなす角 [度]
-- `stereographic_projection(lattice, center_idx, center_kind?, pole_kind?, max_index?, north_ref?)` — 上半球極点の投影座標 $(x, y) \in D^2$ と極角 `polar_angle_deg` を含む `Stereogram` を生成
-- `wulff_net_curves(step_deg?, samples?)` — 任意角度刻みの大円（子午線）・小円（緯線）曲線座標列を生成
-
-```moonbit
-// 正方晶アナターゼ [001] 中心ステレオ投影と面間角計算
-let lat = @crystal.Lattice::tetragonal(3.7845, 9.5143)
-let angle = @tem.interplanar_angle_deg(lat, 1, 0, 1, 0, 0, 1) // ~68.3 deg
+// 2. 正方晶アナターゼ [001] 中心ステレオ投影と面間角・Wulff ネットの生成
+let anatase_lat = @crystal.Lattice::tetragonal(3.7845, 9.5143)
 let stereo = @tem.stereographic_projection(
-  lat,
+  anatase_lat,
   (0, 0, 1),
   center_kind=@tem.Direction,
   pole_kind=@tem.PlaneNormal,
   max_index=2,
 )
+let angle = @tem.interplanar_angle_deg(anatase_lat, 0, 0, 1, 1, 0, 1)
+let net = @tem.wulff_net_curves(step_deg=15.0, samples=72)
+println("極点数 = \{stereo.poles.length()}, ∠(001,101) = \{angle}°, Wulff 曲線数 = \{net.length()}")
 ```
 
 <figure class="figure-card">
@@ -98,6 +70,432 @@ let stereo = @tem.stereographic_projection(
   <figcaption>パネル b: Si [110] 制限視野電子回折（SAED）のダークフィールド描画（指数ラベル・逆空間スケールバー付き）。パネル c: アナターゼ [001] ステレオ投影と Wulff ネット。</figcaption>
 </figure>
 
+---
+
+## エラー型
+
+### `TemError`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) suberror TemError {
+  InvalidZoneAxis(String)
+  InvalidVoltage(String)
+  InvalidParameter(String)
+  ScatteringFailure(String)
+}
+```
+
+| バリアント | 発生条件 |
+| :--- | :--- |
+| `InvalidZoneAxis(String)` | 零ベクトル `(0, 0, 0)` の晶帯軸・投影中心・面指数・方向指数、または入射軸／中心軸に平行な `x_ref_hkl` / `north_ref` が指定された場合。 |
+| `InvalidVoltage(String)` | 加速電圧 `voltage_kv <= 0.0` または非有限値が指定された場合。 |
+| `InvalidParameter(String)` | 設定パラメータが不正な場合（`g_max <= 0`, `max_excitation_error <= 0`, `foil_thickness_angstrom < 0`, `max_laue_zone < 0`, `max_index < 1`, または負の `s` など）。 |
+| `ScatteringFailure(String)` | Mott–Bethe 電子散乱因子の評価に失敗した場合（Waasmaier–Kirfel テーブル未登録元素など）。 |
+
+---
+
+## 型リファレンス
+
+### `PoleKind`
+
+ステレオ投影における極点・中心軸の種類（結晶面法線 $(hkl)$ か結晶方向 $[uvw]$ か）を表します。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) enum PoleKind {
+  PlaneNormal
+  Direction
+}
+```
+
+| バリアント | 表記 | ベクトル定義 |
+| :--- | :--- | :--- |
+| `PlaneNormal` | `(hkl)` | 逆格子ベクトル $\mathbf{g}_{hkl} = h\mathbf{a}^* + k\mathbf{b}^* + l\mathbf{c}^*$ |
+| `Direction` | `[uvw]` | 実格子ベクトル $\mathbf{r}_{uvw} = u\mathbf{a} + v\mathbf{b} + w\mathbf{c}$ |
+
+### `SaedConfig`
+
+運動学的制限視野電子回折（SAED）シミュレーションの計算条件を保持します。
+
+```moonbit
+#derive(@debug.Debug)
+pub struct SaedConfig {
+  voltage_kv : Double
+  g_max : Double
+  max_excitation_error : Double
+  foil_thickness_angstrom : Double
+  max_laue_zone : Int32
+  x_ref_hkl : (Int32, Int32, Int32)?
+  min_rel_intensity : Double
+}
+```
+
+| フィールド | 型 | デフォルト | 単位 | 説明 |
+| :--- | :--- | :--- | :--- | :--- |
+| `voltage_kv` | `Double` | `200.0` | $\text{kV}$ | TEM 加速電圧。相対論的電子波長 $\lambda_e(V)$ の算出に使用します。 |
+| `g_max` | `Double` | `1.2` | $\text{\AA}^{-1}$ | 最大逆格子ベクトル長 $\lvert\mathbf{g}\rvert_{\max} = 1/d_{\min}$（$1.2\;\text{\AA}^{-1} = 12\;\text{nm}^{-1}$）。 |
+| `max_excitation_error` | `Double` | `0.025` | $\text{\AA}^{-1}$ | エワルド球との交差判定に用いる最大励起誤差 $\lvert s_g \rvert$。 |
+| `foil_thickness_angstrom` | `Double` | `120.0` | $\text{\AA}$ | 運動学的レルロッド変調 $\operatorname{sinc}^2(\pi t s_g)$ に使用する試料薄膜厚さ $t$（`0.0` でレルロッド変調を無効化）。 |
+| `max_laue_zone` | `Int32` | `0` | — | 最大ラウエ帯次数 $N = \lvert hu + kv + lw \rvert$（`0` は ZOLZ のみ、`1` 以上で FOLZ / HOLZ を含める）。 |
+| `x_ref_hkl` | `(Int32, Int32, Int32)?` | `None` | — | 検出器の $+x$ 軸方向へ整列させる任意の基準反射 $(h, k, l)$。 |
+| `min_rel_intensity` | `Double` | `0.2` | $\%$ | 出力に含める最小相対強度しきい値（最強度回折スポットを `100.0` とした百分率）。 |
+
+### `SaedSpot`
+
+SAED パターン内の個々のブラッグ回折スポット（および透過 `(0, 0, 0)` ビーム）を表します。
+
+```moonbit
+#derive(@debug.Debug)
+pub struct SaedSpot {
+  h : Int32
+  k : Int32
+  l : Int32
+  laue_zone : Int32
+  gx : Double
+  gy : Double
+  g_norm : Double
+  d_spacing : Double
+  excitation_error : Double
+  f_sq : Double
+  rel_intensity : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `h`, `k`, `l` | `Int32` | — | 回折スポットのミラー指数 $(h, k, l)$。 |
+| `laue_zone` | `Int32` | — | 符号付きラウエ帯次数 $N = hu + kv + lw$（`0` が ZOLZ、$\pm 1$ が FOLZ）。 |
+| `gx` | `Double` | $\text{\AA}^{-1}$ | 検出器水平座標 $g_x = \mathbf{g} \cdot \hat{\mathbf{e}}_x$。 |
+| `gy` | `Double` | $\text{\AA}^{-1}$ | 検出器垂直座標 $g_y = \mathbf{g} \cdot \hat{\mathbf{e}}_y$。 |
+| `g_norm` | `Double` | $\text{\AA}^{-1}$ | 逆格子ベクトル長 $\lvert\mathbf{g}\rvert = 1 / d_{hkl}$（透過 `(000)` は `0.0`）。 |
+| `d_spacing` | `Double` | $\text{\AA}$ | 格子面間隔 $d_{hkl} = 1 / \lvert\mathbf{g}\rvert$（透過 `(000)` は `0.0`）。 |
+| `excitation_error` | `Double` | $\text{\AA}^{-1}$ | エワルド球励起誤差（偏差パラメータ）$s_g$。 |
+| `f_sq` | `Double` | $\text{\AA}^2$ | 運動学的電子構造因子の絶対値二乗 $\lvert F_e(hkl) \rvert^2$。 |
+| `rel_intensity` | `Double` | $\%$ | 最強度の非零回折スポットを `100.0` として正規化した相対強度（透過 `(000)` も `100.0`）。 |
+
+### `SaedPattern`
+
+`simulate_saed` が返す完全な SAED シミュレーション結果です。
+
+```moonbit
+#derive(@debug.Debug)
+pub struct SaedPattern {
+  zone_axis : (Int32, Int32, Int32)
+  voltage_kv : Double
+  wavelength_angstrom : Double
+  g_max : Double
+  detector_x : @crystal.Vec3
+  detector_y : @crystal.Vec3
+  beam_dir : @crystal.Vec3
+  spots : Array[SaedSpot]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `zone_axis` | `(Int32, Int32, Int32)` | — | 実格子の入射晶帯軸 $[u\,v\,w]$。 |
+| `voltage_kv` | `Double` | $\text{kV}$ | 加速電圧。 |
+| `wavelength_angstrom` | `Double` | $\text{\AA}$ | 相対論的電子ド・ブロイ波長 $\lambda_e$。 |
+| `g_max` | `Double` | $\text{\AA}^{-1}$ | 逆空間探索半径の上限 $\lvert\mathbf{g}\rvert_{\max}$。 |
+| `detector_x` | `@crystal.Vec3` | — | 直交結晶座標系における検出器 $+x$ 単位ベクトル。 |
+| `detector_y` | `@crystal.Vec3` | — | 直交結晶座標系における検出器 $+y$ 単位ベクトル。 |
+| `beam_dir` | `@crystal.Vec3` | — | 晶帯軸 $[u\,v\,w]$ に沿う入射電子ビーム単位ベクトル。 |
+| `spots` | `Array[SaedSpot]` | — | 透過 `(000)` スポットおよび励起条件・強度しきい値を満たすすべての回折スポット。 |
+
+### `StereogramPole`
+
+単位ステレオ円盤（$x^2 + y^2 \le 1$）上に投影された単一の極点です。
+
+```moonbit
+#derive(@debug.Debug)
+pub struct StereogramPole {
+  h : Int32
+  k : Int32
+  l : Int32
+  kind : PoleKind
+  label : String
+  x : Double
+  y : Double
+  polar_angle_deg : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `h`, `k`, `l` | `Int32` | — | 既約ミラー指数 $(hkl)$（`PlaneNormal`）または方向指数 $[uvw]$（`Direction`）。 |
+| `kind` | `PoleKind` | — | 極点種別（`PlaneNormal` または `Direction`）。 |
+| `label` | `String` | — | 整形済み結晶学的ラベル（例: `"(101)"`, `"[110]"`）。 |
+| `x` | `Double` | — | ステレオ投影 $x$ 座標（$[-1, 1]$）。 |
+| `y` | `Double` | — | ステレオ投影 $y$ 座標（$[-1, 1]$）。 |
+| `polar_angle_deg` | `Double` | $\text{deg}$ | 投影中心軸からの極角 $\phi \in [0^\circ, 90^\circ]$（投影半径 $r = \tan(\phi / 2)$）。 |
+
+### `Stereogram`
+
+`stereographic_projection` が返すステレオ投影データ全体です。
+
+```moonbit
+#derive(@debug.Debug)
+pub struct Stereogram {
+  center_label : String
+  center_kind : PoleKind
+  poles : Array[StereogramPole]
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `center_label` | `String` | 投影中心軸の整形済みラベル（例: `"[001]"` や `"(001)"`）。 |
+| `center_kind` | `PoleKind` | 中心軸の種別（`Direction` または `PlaneNormal`）。 |
+| `poles` | `Array[StereogramPole]` | $\lvert h \rvert, \lvert k \rvert, \lvert l \rvert \le \text{max\_index}$ を満たす上半球のすべての既約極点。 |
+
+---
+
+## 関数・メソッド完全リファレンス
+
+### 相対論的電子光学・Mott–Bethe 散乱
+
+#### `electron_wavelength_angstrom`
+
+```moonbit
+pub fn electron_wavelength_angstrom(
+  voltage_kv : Double,
+) -> Double raise TemError
+```
+
+加速電圧 `voltage_kv`（$V$ [$\text{kV}$]）に対する相対論的電子ド・ブロイ波長 $\lambda_e$（$\text{\AA}$）を厳密計算します。
+
+$$
+\lambda_e(V) = \frac{h}{\sqrt{2 m_e e V \left(1 + \frac{e V}{2 m_e c^2}\right)}}
+$$
+
+代表値: $120\;\text{kV} \to 0.033492\;\text{\AA}$、$200\;\text{kV} \to 0.025079\;\text{\AA}$、$300\;\text{kV} \to 0.019687\;\text{\AA}$。`voltage_kv <= 0.0` または非有限値で `TemError::InvalidVoltage` を送出します。
+
+```moonbit
+let wl_120 = @tem.electron_wavelength_angstrom(120.0) // ~0.033492 Å
+let wl_200 = @tem.electron_wavelength_angstrom(200.0) // ~0.025079 Å
+let wl_300 = @tem.electron_wavelength_angstrom(300.0) // ~0.019687 Å
+```
+
+#### `electron_form_factor`
+
+```moonbit
+pub fn electron_form_factor(
+  element : @crystal.Element,
+  s : Double,
+) -> Double raise TemError
+```
+
+散乱変数 $s = \sin\theta / \lambda = \lvert\mathbf{g}\rvert / 2$（$\text{\AA}^{-1}$）における中性原子の弾性電子散乱因子 $f_e(s)$（$\text{\AA}$）を、Waasmaier–Kirfel X 線散乱因子 $f_X(s)$ から **Mott–Bethe 公式**で算出します。
+
+$$
+f_e(s) = \frac{m_e e^2}{8 \pi^2 \varepsilon_0 h^2} \cdot \frac{Z - f_X(s)}{s^2} \approx 0.023933754 \cdot \frac{Z - f_X(s)}{s^2}
+$$
+
+$s \to 0$ では Waasmaier–Kirfel パラメータの解析的極限 $\sum_{i=1}^5 a_i b_i$ へ滑らかに接続します。$s < 0$ で `TemError::InvalidParameter`、未登録元素で `TemError::ScatteringFailure` を送出します。
+
+```moonbit
+let fe_si_0 = @tem.electron_form_factor(@crystal.Si, 0.0)      // 前方散乱の解析的極限
+let fe_si_220 = @tem.electron_form_factor(@crystal.Si, 0.2604) // Si (220) での値
+```
+
+#### `reciprocal_vector_cart`
+
+```moonbit
+pub fn reciprocal_vector_cart(
+  lattice : @crystal.Lattice,
+  h : Int32,
+  k : Int32,
+  l : Int32,
+) -> @crystal.Vec3
+```
+
+ミラー指数 $(h, k, l)$ を結晶学的規約（$2\pi$ なし、$\mathbf{a}_i \cdot \mathbf{a}^*_j = \delta_{ij}$）での直交座標系逆格子ベクトル $\mathbf{g}_{hkl}$ [$\text{\AA}^{-1}$] に変換します。ノルムは厳密に $\lvert\mathbf{g}_{hkl}\rvert = 1 / d_{hkl}$ となり、全 7 晶系で成立します。
+
+```moonbit
+let lat = @crystal.Lattice::hexagonal(3.189, 5.185) // ウルツ鉱型 GaN
+let g_101 = @tem.reciprocal_vector_cart(lat, 1, 0, 1)
+let d_101 = 1.0 / g_101.norm()
+```
+
+---
+
+### 晶帯軸 SAED シミュレーション
+
+#### `SaedConfig::default`
+
+```moonbit
+pub fn SaedConfig::default(
+  voltage_kv~ : Double = 200.0,
+  g_max~ : Double = 1.2,
+  max_excitation_error~ : Double = 0.025,
+  foil_thickness_angstrom~ : Double = 120.0,
+  max_laue_zone~ : Int32 = 0,
+  x_ref_hkl~ : (Int32, Int32, Int32)? = None,
+  min_rel_intensity~ : Double = 0.2,
+) -> SaedConfig
+```
+
+標準的な 200 kV ZOLZ TEM 条件の `SaedConfig` を生成します。任意のオプション引数だけを上書きできます。
+
+```moonbit
+let cfg_zolz = @tem.SaedConfig::default()
+let cfg_holz = @tem.SaedConfig::default(
+  voltage_kv=300.0,
+  g_max=1.6,
+  max_excitation_error=0.03,
+  foil_thickness_angstrom=80.0,
+  max_laue_zone=1,
+  x_ref_hkl=Some((2, 0, 0)),
+  min_rel_intensity=0.1,
+)
+```
+
+#### `simulate_saed`
+
+```moonbit
+pub fn simulate_saed(
+  structure : @crystal.CrystalStructure,
+  zone_axis : (Int32, Int32, Int32),
+  config~ : SaedConfig = SaedConfig::default(),
+) -> SaedPattern raise TemError
+```
+
+実格子の任意の晶帯軸 $\mathbf{B} = [u\,v\,w]$ に沿った運動学的 SAED パターンを計算します。
+
+1. $\hat{\mathbf{b}} = \mathbf{B} / \lvert\mathbf{B}\rvert$ をビーム方向とする直交検出器基底 $(\hat{\mathbf{e}}_x, \hat{\mathbf{e}}_y, \hat{\mathbf{b}})$ を構築します。`x_ref_hkl` が指定されていれば、その反射の面内射影が $+x$ 軸と一致するよう方位を合わせます。
+2. `structure.space_group` から単位胞内の全対称等価サイトを展開し、Mott–Bethe 電子散乱因子とデバイ・ワラー因子を含む複素電子構造因子 $F_e(\mathbf{g})$ を計算するため、空間群消滅則が厳密に反映されます。
+3. 各反射についてエワルド球励起誤差 $s_g$（ZOLZ $N = 0$ および `max_laue_zone` までの HOLZ）と薄膜形状因子（レルロッド）による運動学的強度を評価します。
+   $$
+   I(\mathbf{g}) \propto \lvert F_e(\mathbf{g}) \rvert^2 \, \operatorname{sinc}^2(\pi t s_g)
+   $$
+4. 最強度の非零回折スポットを `rel_intensity = 100.0` に正規化し、透過 `(000)` スポットとともに出力します。
+
+不正な晶帯軸・電圧・パラメータ・散乱因子に対して `TemError` を送出します。
+
+```moonbit
+let fcc_cu = @crystal.CrystalStructure::new(
+  "Cu",
+  @crystal.Lattice::cubic(3.615),
+  @crystal.SpaceGroup::from_number(225),
+  [@crystal.Site::single("Cu1", "Cu", @crystal.Vec3::new(0.0, 0.0, 0.0), b_iso=0.55)],
+)
+let pattern = @tem.simulate_saed(
+  fcc_cu,
+  (0, 0, 1),
+  config=@tem.SaedConfig::default(
+    voltage_kv=200.0,
+    g_max=1.1,
+    x_ref_hkl=Some((2, 0, 0)),
+  ),
+)
+for spot in pattern.spots {
+  println("(\{spot.h} \{spot.k} \{spot.l}) g=(\{spot.gx}, \{spot.gy}) I=\{spot.rel_intensity}%")
+}
+```
+
 <Aside type="note" title="運動学的近似の適用範囲">
-  `simulate_saed` は運動学的回折近似に基づきます。厚い試料で見られる多重回折（ダブルディフラクション、例：Si `[110]` での 002 禁制スポット出現）は、運動学的構造因子では厳密に 0 として扱われます。
+  `simulate_saed` は運動学的回折近似に基づきます。厚い試料で現れる多重回折（ダブルディフラクション、例: Si `[110]` での 002 禁制スポット）は運動学的構造因子が厳密に 0 となるため出力されません。
+</Aside>
+
+---
+
+### 結晶学的角度・ステレオ投影・Wulff ネット
+
+#### `interplanar_angle_deg`
+
+```moonbit
+pub fn interplanar_angle_deg(
+  lattice : @crystal.Lattice,
+  h1 : Int32,
+  k1 : Int32,
+  l1 : Int32,
+  h2 : Int32,
+  k2 : Int32,
+  l2 : Int32,
+) -> Double raise TemError
+```
+
+三斜晶を含む全 7 晶系に対して、2 つの結晶面 $(h_1 k_1 l_1)$ と $(h_2 k_2 l_2)$ の厳密な面間角（度、$[0^\circ, 180^\circ]$）を算出します。零指数 `(0, 0, 0)` の場合は `TemError::InvalidZoneAxis` を送出します。
+
+```moonbit
+let lat = @crystal.Lattice::tetragonal(3.7845, 9.5143) // アナターゼ TiO2
+let phi = @tem.interplanar_angle_deg(lat, 0, 0, 1, 1, 0, 1) // ~68.3°
+```
+
+#### `interdirectional_angle_deg`
+
+```moonbit
+pub fn interdirectional_angle_deg(
+  lattice : @crystal.Lattice,
+  u1 : Int32,
+  v1 : Int32,
+  w1 : Int32,
+  u2 : Int32,
+  v2 : Int32,
+  w2 : Int32,
+) -> Double raise TemError
+```
+
+全 7 晶系に対して、2 つの実格子結晶方向 $[u_1 v_1 w_1]$ と $[u_2 v_2 w_2]$ のなす角（度、$[0^\circ, 180^\circ]$）を算出します。零指数 `(0, 0, 0)` で `TemError::InvalidZoneAxis` を送出します。
+
+```moonbit
+let hex = @crystal.Lattice::hexagonal(3.189, 5.185)
+let psi = @tem.interdirectional_angle_deg(hex, 1, 0, 0, 0, 1, 0) // 120.0°
+```
+
+#### `stereographic_projection`
+
+```moonbit
+pub fn stereographic_projection(
+  lattice : @crystal.Lattice,
+  center : (Int32, Int32, Int32),
+  center_kind~ : PoleKind = Direction,
+  pole_kind~ : PoleKind = PlaneNormal,
+  max_index~ : Int32 = 2,
+  north_ref~ : (Int32, Int32, Int32)? = None,
+) -> Stereogram raise TemError
+```
+
+中心軸 `center`（`center_kind` に従い方向または面法線として解釈）を天頂とする上半球のすべての既約極点（$\lvert h \rvert, \lvert k \rvert, \lvert l \rvert \le \text{max\_index}$）を等角ステレオ投影します。投影座標は単位方向ベクトル $(u_x, u_y, u_z)$（$u_z \ge 0$）に対して
+
+$$
+x = \frac{u_x}{1 + u_z}, \qquad y = \frac{u_y}{1 + u_z}, \qquad r = \tan\!\left(\frac{\phi}{2}\right)
+$$
+
+で与えられます。`north_ref` を指定するとその面内成分が $+y$（北）方向に揃います。不正な中心軸やパラメータに対して `TemError` を送出します。
+
+```moonbit
+let mono = @crystal.Lattice::monoclinic(5.15, 5.21, 5.31, 99.2)
+let stereo = @tem.stereographic_projection(
+  mono,
+  (0, 0, 1),
+  center_kind=@tem.PlaneNormal,
+  pole_kind=@tem.PlaneNormal,
+  max_index=2,
+  north_ref=Some((0, 1, 0)),
+)
+for pole in stereo.poles {
+  println("\{pole.label}: (\{pole.x}, \{pole.y}), 極角=\{pole.polar_angle_deg}°")
+}
+```
+
+#### `wulff_net_curves`
+
+```moonbit
+pub fn wulff_net_curves(
+  step_deg~ : Double = 15.0,
+  samples~ : Int32 = 60,
+) -> Array[Array[(Double, Double)]]
+```
+
+単位ステレオ円盤（$x^2 + y^2 \le 1$）上に描画するための Wulff ネットの大円（子午線）および小円（緯線）の折れ線座標列を生成します。`step_deg` で角度刻み（デフォルト `15.0` 度）、`samples` で各曲線の分割点数（デフォルト `60`）を指定します。
+
+```moonbit
+let curves = @tem.wulff_net_curves(step_deg=10.0, samples=72)
+println("Wulff ネット曲線数 = \{curves.length()}")
+```
+
+<Aside type="tip" title="論文図の描画">
+  `SaedPattern` と `Stereogram` は、そのまま `ks250206/moonMatlib/plot` の `@plot.render_saed_svg` および `@plot.render_stereogram_svg` に渡して SVG / PDF / PNG へ出力できます。
 </Aside>

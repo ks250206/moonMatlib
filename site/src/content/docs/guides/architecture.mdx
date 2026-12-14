@@ -1,37 +1,110 @@
 ---
-title: Architecture & Design
-description: Pure MoonBit cross-target architecture, MIT/Apache-2.0 dependency stack, internal package dependency graph, and API conventions.
+title: Conventions, Units & Architecture
+description: Master physical units and sign conventions across all 11 packages, complete error-handling catalog for MoonBit suberrors, internal dependency graph, and pure-MoonBit design principles.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-`moonMatlib` is engineered from the ground up as a **pure MoonBit** scientific computing suite. Rather than wrapping C/Fortran legacy libraries (`spglib`, `GSAS-II`, `Ifeffit`, `Cairo`), every mathematical kernel is implemented directly in MoonBit so that desktop CLIs, cloud workers, and interactive browser Wasm apps share a single deterministic implementation.
+`moonMatlib` is engineered as a **pure MoonBit** materials science suite with consistent physical units, explicit sign conventions, typed `suberror` propagation, and an acyclic layered package architecture — running deterministically across **Native**, **Wasm-GC**, and **JavaScript** with zero mandatory C FFI.
 
-## Cross-Target Design Principles
+## Master Physical Units & Sign Conventions
 
-1. **Zero Mandatory Native FFI**: Every solver, parser, and graphics exporter uses only MoonBit standard libraries and pure-MoonBit packages, running natively on **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, and **Windows (x86_64)** as well as **Wasm-GC** and **JavaScript** (plus linear **Wasm** for the 9 core scientific packages that do not depend on `riantr/moonbit_image`; see the [full Target &amp; OS Support matrix](/moonMatlib/guides/getting-started/#target--os-support)).
-2. **Exact Algebraic Crystallography**: Space-group operations in `crystal` use $3\times 3$ unimodular integer matrices $W \in \mathbb{Z}^{3\times 3}$ paired with exact `moonbitlang/x/rational` translations $\mathbf{w} \in \mathbb{Q}^3 \pmod 1$. Systematic absences, group closure, Wyckoff identification, and site-symmetry constraints never suffer from floating-point drift.
-3. **Symmetry-Aware Optimization**: Refinements in `xrd` automatically inspect the `SpaceGroup` and `CrystalSystem` of each phase to build minimal free-parameter subspaces (lattice constraints, Wyckoff position free directions, and 6-component anisotropic ADP nullspaces).
-4. **Explicit Typed Errors**: Every domain package defines a dedicated `suberror` enum (`CrystalError`, `XrdError`, `XrrError`, `TemError`, `XpsError`, `XafsError`, `RamanError`, `EisError`, `AfmError`, `SemError`, `ExportError`) for clear error propagation with MoonBit `raise`.
-5. **Self-Contained Publication Graphics**: The `plot` package generates journal-accurate SVG directly and implements pure-MoonBit translators to **PDF 1.4**, **EPS 3.0**, and antialiased raster images (**PNG / TIFF / JPEG / BMP**).
+Every package adheres to standard domain conventions so experimental files and textbook formulas map directly onto API fields without hidden unit conversions.
 
-## MIT / Apache-2.0 Dependency Stack
+| Package | Lengths & Sizes | Angles | Reciprocal / Energy / Frequency Axis | Key Sign & Mathematical Conventions |
+| :--- | :--- | :--- | :--- | :--- |
+| `crystal` | $\text{\AA}$ (lattice $a,b,c$, bonds, $d_{hkl}$) | $\text{deg}$ ($\alpha,\beta,\gamma$, bond angles) | Crystallographic $g = 1/d_{hkl}$ [$\text{\AA}^{-1}$] (no $2\pi$) | Row-vector basis $M$ ($\mathbf{r}_{\text{cart}} = \mathbf{f}M$, $G = M M^T$, $G^* = G^{-1}$); ADP $B_{\text{iso}} = 8\pi^2 U_{\text{iso}}$ [$\text{\AA}^2$], $\beta_{ij} = 2\pi^2 a_i^* a_j^* U_{ij}$ |
+| `xrd` | $\text{\AA}$ ($\lambda, d$, PDF $r$); $\text{nm}$ (Scherrer / W-H crystallite size $D$) | $\text{deg}$ ($2\theta, \omega$, FWHM, mosaic tilt); $\text{rad}$ in W-H $\beta\cos\theta$ | Form factors: $s = \sin\theta/\lambda = 1/(2d)$ [$\text{\AA}^{-1}$]; PDF & RSM: $Q = 4\pi\sin\theta/\lambda = 2\pi/d$ [$\text{\AA}^{-1}$] | March–Dollase $r < 1$ platy, $r > 1$ needle; epitaxial strain $\varepsilon_{xx} = (a_{\text{film}} - a_{\text{bulk}})/a_{\text{bulk}}$; $R_{wp}, R_p, R_{\text{exp}}$ in `%` |
+| `xrr` | $\text{\AA}$ (thickness, Névot–Croce $\sigma$, depth $z$) | $\text{deg}$ ($2\theta, \theta_c$) | Momentum transfer $q_z = (4\pi/\lambda)\sin\theta$ [$\text{\AA}^{-1}$] | SLD in $10^{-6}\;\text{\AA}^{-2}$; optical index $n = 1 - \delta + i\beta$; $z = 0$ is top ambient/film interface; `roughness_angstrom` is top interface of that layer |
+| `tem` | $\text{\AA}$ ($\lambda_e, d_{hkl}$, foil thickness) | $\text{deg}$ (interplanar / interdirectional / polar angles) | Electron-microscopy $g = 1/d_{hkl}$ [$\text{\AA}^{-1}$] (no $2\pi$); voltage in $\text{kV}$ | Mott–Bethe $f_e(s)$ at $s = \lvert \mathbf{g} \rvert / 2$; stereogram unit disk $x^2 + y^2 \le 1$; Laue zone $N = hu + kv + lw$ |
+| `xps` | — | — | Binding & kinetic energy in $\text{eV}$ | Stored strictly ascending in $E_B$; plotted with `invert_x=true` (high $E_B$ on left); work-function conversion $E_B = h\nu - E_K - \phi$; Doniach–Šunjić tail extends toward higher $E_B$ ($\Delta E_B > 0$) |
+| `xafs` | $\text{\AA}$ (distance $R$, `rbkg`, $\lambda(k)$); $\text{\AA}^2$ ($\sigma^2$) | $\text{rad}$ (scattering phase $\phi(k)$) | Photon energy $E$ [$\text{eV}$]; wavevector $k = \sqrt{0.2624682917\,(E - E_0)}$ [$\text{\AA}^{-1}$] | Transmission $\mu = \ln(I_0/I_t)$, fluorescence $\mu = I_f/I_0$; unitary FT scaling $\Delta k / \sqrt{\pi}$ (Parseval-consistent with Athena/Larch) |
+| `raman` | $\text{nm}$ ($\lambda_{\text{laser}}$, graphene $L_a, L_D$); $\text{cm}^{-2}$ ($n_D$) | — | Raman shift $\Delta\tilde{\nu}$ [$\text{cm}^{-1}$] (stored strictly ascending) | Silicon stress $\sigma = -C\,(\Delta\tilde{\nu} - \Delta\tilde{\nu}_0)$ [$\text{MPa}$]: **negative = compressive**, **positive = tensile** ($C = 250$ biaxial, $434$ uniaxial; ref $520.7\;\text{cm}^{-1}$); $T$ in $\text{K}$ |
+| `eis` | — | $\text{deg}$ (phase angle) | Frequency $f$ [$\text{Hz}$]; relaxation time $\tau$ [$\text{s}$]; $Z$ [$\Omega$] | Complex impedance $Z = Z' + j Z''$: capacitive arcs have $Z'' < 0$; Nyquist plots $-Z''$ vs $Z'$; Schönleber $\mu = 1 - \sum_{R_k < 0} \lvert R_k \rvert / \sum_{R_k \ge 0} \lvert R_k \rvert$ |
+| `afm` | $\text{nm}$ (scan size, height $z$, $S_a, S_q, S_z$, step height, $\xi$) | — | Spatial lag $r$ [$\text{nm}$] in $H(r)$ [$\text{nm}^2$] | Row-major height array `y * nx + x`; ISO 25178 kurtosis $S_{ku}$ is the raw 4th standardized moment ($3.0$ for Gaussian) |
+| `sem` | $\text{nm/px}$ (pixel pitch), $\text{nm}$ (diameters $D_{10}/D_{50}/D_{90}$), $\mu\text{m}$ (Heyn $\bar{L}$) | $\text{deg}$ (ellipse orientation) | Normalized grayscale intensity in $[0.0, 1.0]$ | Row-major `y * nx + x`; sub-16-bit TIFF detectors (e.g. 12-bit) normalized via `sample_bit_depth=12`; ASTM $G = -3.2877 - 6.643856 \log_{10}(\bar{L}_{\text{mm}})$ |
+| `plot` | $\text{mm}$ (journal presets) → $\text{pt}$ (`MM_TO_PT = 2.834645669291339`) | $\text{deg}$ (3D camera azimuth & elevation) | DPI (`Int32`, default `300`) for raster export | Scientific markup: `_{sub}`, `^{sup}`, `*{ital}`; Nature panels use bold `a, b, ...`, ACS uses `(a), (b), ...` |
 
-`moonMatlib` itself is licensed under **MIT** and builds exclusively on permissive Mooncakes packages:
+### Crystallographic Coordinate & ADP Conventions
 
-| Dependency | Version | License | Role in `moonMatlib` |
-| --- | --- | --- | --- |
-| `yyyt0807/curvefit` | `0.2.1` | Apache-2.0 | Bounded weighted Levenberg–Marquardt least squares, covariance matrices, and parameter ESDs (`xrd`, `xrr`, `xps`, `xafs`, `raman`, `eis`) |
-| `qchen-fdii-cardc/nlopt4m` | `0.1.0` | Apache-2.0 | Global and constrained nonlinear optimizers (DE, PSO, Nelder–Mead, SQP) available in the workspace stack |
-| `CXREN/CBAKD` | `0.1.0` | Apache-2.0 | Pure-MoonBit dense linear algebra: LU, Cholesky, QR, SVD, symmetric eigensolver, linear least squares (`crystal`, `xafs`, `eis`, `afm`) |
-| `Qjoy127/moonspectralprep` | `0.2.0` | MIT | Laboratory spectral preprocessing: SNIP, AsLS/arPLS baselines, Savitzky–Golay smoothing &amp; derivatives (`xrd`, `xps`, `raman`) |
-| `Quietcatalpa/kdtree` | `0.2.0` | MIT | Exact k-d tree spatial indexing for periodic neighbor &amp; coordination analysis (`crystal`) |
-| `riantr/moonbit_image` | `0.3.15` | MIT | Pure-MoonBit PNG, JPEG, TIFF, and BMP decoding and encoding (`sem`, `plot`) |
-| `moonbitlang/x/rational` | `0.5.10` | Apache-2.0 | Exact `Rational[Int64]` arithmetic for crystallographic symmetry translations and phase cycles (`crystal`) |
+In `crystal`, `Lattice::matrix` uses the **row-vector convention** where row 0 is $\mathbf{a}$, row 1 is $\mathbf{b}$, and row 2 is $\mathbf{c}$ (in $\text{\AA}$, with $\mathbf{a} \parallel \hat{\mathbf{x}}$ and $\mathbf{b}$ in the $xy$-plane):
+
+$$
+\mathbf{r}_{\text{cart}} = f_x \mathbf{a} + f_y \mathbf{b} + f_z \mathbf{c} = \mathbf{f} M, \qquad G = M M^T, \qquad G^* = G^{-1}, \qquad \frac{1}{d_{hkl}^2} = \mathbf{h}^T G^* \mathbf{h}
+$$
+
+Space-group operations `SymOp` store exact integer rotation matrices $W \in \mathbb{Z}^{3\times 3}$ ($\det W = \pm 1$) and exact rational translations $\mathbf{w} \in \mathbb{Q}^3 \pmod 1$ via `moonbitlang/x/rational`. Anisotropic displacement parameters (`AnisoU`) store CIF $U_{ij}$ in $\text{\AA}^2$ and convert to dimensionless $\beta_{ij} = 2\pi^2 a_i^* a_j^* U_{ij}$ where $a_i^* = \sqrt{G^*_{ii}}$, with equivalent isotropic $B_{\text{eq}} = 8\pi^2 U_{\text{eq}}$.
+
+---
+
+## Error Handling Patterns in MoonBit
+
+`moonMatlib` never panics on invalid experimental inputs, malformed files, out-of-range parameters, or non-convergent fits. Every package defines its own domain `suberror` enum raised via MoonBit's checked `raise` mechanism.
+
+### Complete Catalog of All 11 Error Types
+
+| Package | Error Type (`suberror`) | Variants | Typical Causes |
+| :--- | :--- | :--- | :--- |
+| `crystal` | `CrystalError` | `InvalidLattice(String)`, `InvalidSymOp(String)`, `InvalidHallSymbol(String)`, `UnknownSpaceGroup(String)`, `InvalidElement(String)`, `InvalidStructure(String)`, `InvalidCif(String)` | Non-positive cell volume, non-unimodular matrix, malformed CIF/POSCAR/QE, unknown element symbol |
+| `xrd` | `XrdError` | `UnknownScatterer(String)`, `InvalidRadiation(String)`, `InvalidRange(String)`, `InvalidProfile(String)`, `RefinementFailed(String)` | Invalid wavelength or $2\theta$ range, malformed XY/XRDML, invalid profile parameters, failed Rietveld/Le Bail solve |
+| `xrr` | `XrrError` | `InvalidLayer(String)`, `InvalidRange(String)`, `FitFailed(String)` | Negative thickness/roughness, invalid $q_z$ grid, failed Parratt LM fit |
+| `tem` | `TemError` | `InvalidZoneAxis(String)`, `InvalidVoltage(String)`, `InvalidParameter(String)`, `ScatteringFailure(String)` | Zero zone axis `(0, 0, 0)`, non-positive kV, invalid projection index, missing form factor |
+| `xps` | `XpsError` | `InvalidSpectrum(String)`, `InvalidBackground(String)`, `InvalidPeak(String)`, `FitFailed(String)`, `UnknownOrbital(String)` | Non-monotonic BE axis, malformed VAMAS/XY, invalid doublet link or bounds, unknown Scofield orbital |
+| `xafs` | `XafsError` | `InvalidSpectrum(String)`, `InvalidRange(String)`, `FitFailed(String)` | Non-positive $I_0/I_t$, invalid pre-/post-edge or $k$/$R$ range, malformed `feffNNNN.dat`, failed fit |
+| `raman` | `RamanError` | `InvalidSpectrum(String)`, `InvalidRange(String)`, `FitFailed(String)` | Empty/mismatched spectrum, invalid crop or wavelength, non-positive peak intensities, failed fit |
+| `eis` | `EisError` | `InvalidSpectrum(String)`, `InvalidCircuit(String)`, `FitFailed(String)` | Non-positive frequency, invalid circuit parameters (e.g. $\alpha \notin [0, 1]$), failed CNLS/Lin-KK/DRT |
+| `afm` | `AfmError` | `InvalidImage(String)`, `InvalidFormat(String)`, `InvalidParameter(String)` | Mismatched `nx * ny`, invalid GSF 1.0 header/units/payload, out-of-bounds pixel or polynomial order |
+| `sem` | `SemError` | `InvalidImage(String)`, `DecodeFailed(String)`, `InvalidParameter(String)` | Corrupt TIFF/PNG/JPEG bytes, invalid crop/bar fraction, invalid `sample_bit_depth` or filter radius |
+| `plot` | `ExportError` | `InvalidSvg(String)`, `EncodeFailed(String)` | Malformed SVG passed to PDF/EPS/raster exporter, invalid DPI or image encoder error |
+
+### Idiomatic `try { ... } catch { ... }` Handling
+
+When combining multiple packages inside a pipeline function, declare `raise` (polymorphic `Error`) on the helper and catch specific error variants or log general failures at the boundary:
+
+```moonbit
+fn run_pipeline(cif_text : String, xrd_xy : String) -> String raise {
+  let structure = @crystal.CrystalStructure::from_cif(cif_text)
+  let obs = @xrd.parse_xrd_xy(xrd_xy)
+  let cfg = @xrd.DiffractionConfig::default(radiation=@xrd.CuKa)
+  let res = @xrd.refine_rietveld(
+    structure,
+    obs.two_theta,
+    obs.intensity,
+    cfg,
+    @xrd.ProfileParams::pseudo_voigt(),
+    @xrd.BackgroundParams::chebyshev([100.0, 0.0, 0.0]),
+  )
+  @plot.plot_rietveld_svg(obs.two_theta, obs.intensity, res)
+}
+
+fn handle_request(cif_text : String, xrd_xy : String) -> Unit {
+  try {
+    let svg = run_pipeline(cif_text, xrd_xy)
+    let _pdf = @plot.export_pdf(svg)
+    println("Success: generated SVG and PDF")
+  } catch {
+    @crystal.InvalidCif(msg) => println("CIF parse error: \{msg}")
+    @xrd.RefinementFailed(msg) => println("Rietveld failed to converge: \{msg}")
+    @plot.ExportError::EncodeFailed(msg) => println("PDF export failed: \{msg}")
+    e => println("Unexpected error: \{e}")
+  }
+}
+```
+
+---
+
+## Pure-MoonBit Design Principles
+
+1. **Zero Mandatory C FFI**: Every mathematical kernel — dense linear algebra, Levenberg–Marquardt optimization, 230 space-group algebra, Faddeeva Voigt evaluation, NNLS DRT inversion, 16-bit TIFF decoding, and PDF 1.4 / EPS 3.0 / PNG rasterization — is pure MoonBit. Desktop CLIs, server workers, and browser Wasm-GC apps run bit-for-bit identical numerical paths.
+2. **Symmetry-Aware Optimization**: Refinements in `xrd` automatically query `SpaceGroup` and `CrystalSystem` to construct minimal free-parameter subspaces (constrained lattice metrics, Wyckoff free-direction nullspaces via SVD, and 6-component anisotropic ADP nullspaces).
+3. **Immutable Config & Rich Result Structs**: Configuration structs expose `::default(...)` constructors with labeled optional parameters. Fitting routines return comprehensive result structs containing `converged`, calculated curves, residuals, goodness-of-fit metrics, parameter names, fitted values, and estimated standard deviations (`parameter_esds : Array[Double]?` or `esds` / `peak_esds`).
+4. **Deterministic Execution**: No hidden global RNG state is used inside library kernels, ensuring reproducible refinements and identical outputs across Linux, macOS, Windows, Wasm-GC, and JS.
+
+---
 
 ## Package Dependency Graph
 
-The internal dependency graph is strictly acyclic and cleanly layered so users can import only the domain modules they need without pulling in plotting or unrelated spectroscopy packages:
+The internal dependency graph is strictly acyclic and cleanly layered so you can import only the domain modules you need without pulling in plotting or unrelated packages:
 
 ```text
                        ┌──────────────────────────┐
@@ -43,31 +116,44 @@ The internal dependency graph is strictly acyclic and cleanly layered so users c
       ┌─────┐   ┌──────┐   ┌──────┐   ┌──────┐   ┌──────┐   ┌──────┐   ┌──────┐
       │ tem │   │ xrd  │   │ xrr  │   │ xps  │   │ xafs │   │raman │   │ eis  │
       └──┬──┘   └──┬───┘   └──┬───┘   └──────┘   └──────┘   └──────┘   └──────┘
-         │         │          │       (curvefit   (CBAKD     (curvefit  (CBAKD
-         └────►────┤          │      + spectral) + curvefit) + spectral)+ curvefit)
+         │         │          │
+         └────►────┤          │
                    ▼          ▼
               ┌──────────────────┐         ┌───────┐         ┌───────┐
               │     crystal      │         │  afm  │         │  sem  │
               └──────────────────┘         └───────┘         └───────┘
-              (CBAKD + kdtree +            (CBAKD)        (moonbit_image)
-                 x/rational)
 ```
 
-- **Layer 0 (Foundation)**: `crystal` (crystallography core), `afm`, `sem`, `xps`, `xafs`, `raman`, `eis` — independent of other `moonMatlib` packages.
-- **Layer 1 (Structure-coupled physics)**: `xrd` (depends on `crystal`) and `xrr` (depends on `crystal` for automatic X-ray/neutron SLD computation).
-- **Layer 2 (Cross-domain physics)**: `tem` (depends on `crystal` and `xrd` for Waasmaier–Kirfel form factors used in the Mott–Bethe formula).
-- **Layer 3 (Visualization &amp; Export)**: `plot` (aggregates all 10 domain packages and `riantr/moonbit_image`).
+### Per-Package Internal & External Dependencies
 
-## API & Numerical Conventions
+| Layer | Package | Internal `moonMatlib` Dependencies | External `mooncakes` Dependencies | Targets |
+| :--- | :--- | :--- | :--- | :--- |
+| Layer 0 | `crystal` | None | `CXREN/CBAKD`, `Quietcatalpa/kdtree`, `moonbitlang/x/rational` | All (`wasm-gc`, `wasm`, `js`, `native`) |
+| Layer 0 | `xps` | None | `Qjoy127/moonspectralprep`, `yyyt0807/curvefit` | All |
+| Layer 0 | `xafs` | None | `CXREN/CBAKD`, `yyyt0807/curvefit` | All |
+| Layer 0 | `raman` | None | `Qjoy127/moonspectralprep`, `yyyt0807/curvefit` | All |
+| Layer 0 | `eis` | None | `CXREN/CBAKD`, `yyyt0807/curvefit` | All |
+| Layer 0 | `afm` | None | `CXREN/CBAKD` | All |
+| Layer 0 | `sem` | None | `riantr/moonbit_image` | `+native+js+wasm-gc` |
+| Layer 1 | `xrd` | `crystal` | `Qjoy127/moonspectralprep`, `yyyt0807/curvefit` | All |
+| Layer 1 | `xrr` | `crystal` | `yyyt0807/curvefit` | All |
+| Layer 2 | `tem` | `crystal`, `xrd` | None | All |
+| Layer 3 | `plot` | All 10 domain packages | `riantr/moonbit_image` | `+native+js+wasm-gc` |
 
-<Aside type="note">
-  Consistent physical units and data-structure patterns are enforced across all 11 packages.
+### MIT / Apache-2.0 `mooncakes` Dependency Stack
+
+`moonMatlib` is licensed under **MIT** and builds exclusively on permissive pure-MoonBit packages:
+
+| Dependency | Version | License | Role in `moonMatlib` |
+| :--- | :--- | :--- | :--- |
+| `yyyt0807/curvefit` | `0.2.1` | Apache-2.0 | Bounded weighted Levenberg–Marquardt least squares, Jacobians, covariance matrices, and ESDs (`xrd`, `xrr`, `xps`, `xafs`, `raman`, `eis`) |
+| `qchen-fdii-cardc/nlopt4m` | `0.1.0` | Apache-2.0 | Global and constrained nonlinear optimizers available in the workspace stack |
+| `CXREN/CBAKD` | `0.1.0` | Apache-2.0 | Pure-MoonBit dense linear algebra: LU, Cholesky, QR, SVD, symmetric eigensolver, `lstsq` (`crystal`, `xafs`, `eis`, `afm`) |
+| `Qjoy127/moonspectralprep` | `0.2.0` | MIT | Spectral preprocessing: SNIP, AsLS/arPLS baselines, Savitzky–Golay smoothing & derivatives (`xrd`, `xps`, `raman`) |
+| `Quietcatalpa/kdtree` | `0.2.0` | MIT | Periodic k-d tree spatial indexing for neighbor and coordination analysis (`crystal`) |
+| `riantr/moonbit_image` | `0.3.15` | MIT | Pure-MoonBit TIFF / PNG / JPEG / BMP decoding and encoding (`sem`, `plot`) |
+| `moonbitlang/x` | `0.5.10` | Apache-2.0 | `rational` (`Rational[Int64]` for exact crystallographic translations in `crystal`); `fs` (CLI file I/O in `examples/pub_figure`) |
+
+<Aside type="tip">
+  See [Introduction & Quick Start](/moonMatlib/guides/getting-started/#target--os-support) for the full Target &amp; OS matrix and CLI build commands.
 </Aside>
-
-- **Physical Units**:
-  - Lengths &amp; lattice constants: **Ångströms ($\text{\AA}$)** in `crystal`, `xrd`, `xrr`, `tem`, `xafs`; **nanometers ($\text{nm}$)** in `afm`, `sem`, Scherrer/Williamson–Hall crystallite sizes, and Raman laser wavelengths.
-  - Reciprocal space: $s = \sin\theta / \lambda$ in $\text{\AA}^{-1}$ for form factors; $Q = 4\pi \sin\theta / \lambda$ in $\text{\AA}^{-1}$ for PDF, RSM, and XRR; $g = 1/d$ in $\text{\AA}^{-1}$ for TEM SAED.
-  - Energies: **eV** for XPS binding/kinetic energy and XAFS photon energy; **kV** for TEM accelerating voltage; **$\text{cm}^{-1}$** for Raman shift.
-  - SLD: $10^{-6}\;\text{\AA}^{-2}$ in `xrr` (standard reflectometry convention).
-- **Immutable Config &amp; Result Records**: Configuration structs expose `::default(...)` constructors with labeled optional arguments (`?`), and fitting routines return rich result structs containing converged status, calculated curves, residuals, goodness-of-fit metrics, parameter names, fitted values, and estimated standard deviations (`parameter_esds : Array[Double]?`).
-- **Deterministic Algorithms**: No hidden global RNG state is used anywhere inside library kernels, ensuring reproducible refinements and identical outputs across Native, Wasm-GC, and JS.
