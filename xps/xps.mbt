@@ -153,26 +153,29 @@ pub fn XpsSpectrum::slice(
 }
 
 ///|
-/// Savitzky-Golay smoothing (or physical-coordinate derivative) via `Qjoy127/moonspectralprep`.
+/// Savitzky-Golay smoothing (or physical-coordinate derivative) via `ks250206/moonScienceCore/signal::savgol_filter_xy`.
 pub fn XpsSpectrum::smooth_savgol(
   self : XpsSpectrum,
   window~ : Int32 = 7,
   degree~ : Int32 = 3,
   derivative~ : Int32 = 0,
 ) -> XpsSpectrum raise XpsError {
-  let sp = @spectral.spectrum(self.binding_energy, self.intensity) catch {
-    _ =>
-      raise InvalidSpectrum(
-        "failed to convert spectrum for Savitzky-Golay filter",
-      )
+  if window < 3 {
+    raise InvalidSpectrum("Savitzky-Golay window must be >= 3 and odd")
   }
-  let filtered = @spectral.local_polynomial(sp, window~, degree~, derivative~) catch {
+  let filtered = @signal.savgol_filter_xy(
+    self.binding_energy,
+    self.intensity,
+    window,
+    degree,
+    deriv=derivative,
+  ) catch {
     _ =>
       raise InvalidSpectrum(
         "Savitzky-Golay filtering failed (check window/degree)",
       )
   }
-  XpsSpectrum::new(self.binding_energy, filtered.values, source=self.source)
+  XpsSpectrum::new(self.binding_energy, filtered, source=self.source)
 }
 
 ///|

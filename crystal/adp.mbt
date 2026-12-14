@@ -243,13 +243,22 @@ pub fn AnisoU::principal_axes(
   self : AnisoU,
   lattice : Lattice,
 ) -> Array[(Double, Vec3)] raise CrystalError {
-  let mat = @linalg.Matrix::new(3, 3, cartesian_u_tensor(self, lattice))
-  let (evals, evecs) = @linalg.eig_sym(mat) catch {
+  let mat = @matrix.Matrix::new(3, 3, cartesian_u_tensor(self, lattice)) catch {
+    _ => raise InvalidStructure("failed to build Cartesian ADP matrix")
+  }
+  let eig = @linalg.eigh(mat) catch {
     _ => raise InvalidStructure("failed to diagonalize Cartesian ADP tensor")
   }
-  // Jacobi eigenvectors are the columns of `evecs`.
+  // Eigenvectors are the columns of `eig.eigenvectors`, eigenvalues sorted ascending.
   let axes : Array[(Double, Vec3)] = Array::makei(3, fn(i) {
-    (evals.get(i), Vec3::new(evecs.get(0, i), evecs.get(1, i), evecs.get(2, i)))
+    (
+      eig.eigenvalues[i],
+      Vec3::new(
+        eig.eigenvectors.unsafe_get(0, i),
+        eig.eigenvectors.unsafe_get(1, i),
+        eig.eigenvectors.unsafe_get(2, i),
+      ),
+    )
   })
   axes.sort_by(fn(a, b) { a.0.compare(b.0) })
   axes
@@ -349,16 +358,18 @@ pub fn SpaceGroup::site_adp_constraint(
       }
     }
   }
-  let mat = @linalg.Matrix::new(6, 6, ata)
-  let (evals, evecs) = @linalg.eig_sym(mat) catch {
+  let mat = @matrix.Matrix::new(6, 6, ata) catch {
+    _ => raise InvalidSymOp("failed to build site ADP matrix")
+  }
+  let eig = @linalg.eigh(mat) catch {
     _ => raise InvalidSymOp("failed to compute site ADP eigensystem")
   }
   let basis : Array[FixedArray[Double]] = []
   for col = 0; col < 6; col = col + 1 {
-    if evals.get(col).abs() < 1.0e-8 {
+    if eig.eigenvalues[col].abs() < 1.0e-8 {
       let v = FixedArray::make(6, 0.0)
       for r = 0; r < 6; r = r + 1 {
-        v[r] = evecs.get(r, col)
+        v[r] = eig.eigenvectors.unsafe_get(r, col)
       }
       basis.push(v)
     }

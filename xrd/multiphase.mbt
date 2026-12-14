@@ -287,10 +287,10 @@ pub fn refine_multiphase_rietveld(
   }
 
   // Build global parameter vector
-  let params : Array[@curvefit.Parameter] = []
+  let params : Array[@fit.Parameter] = []
   let idx_zero = params.length()
   params.push(
-    @curvefit.parameter(
+    xrd_param(
       "zero_shift",
       initial_zero_shift,
       lower=-2.0,
@@ -304,7 +304,7 @@ pub fn refine_multiphase_rietveld(
   for k = 0; k < n_bg; k = k + 1 {
     let c0 = initial_background.coeffs[k]
     params.push(
-      @curvefit.parameter(
+      xrd_param(
         "bg_\{k}",
         c0,
         fixed=!refine_background,
@@ -324,7 +324,7 @@ pub fn refine_multiphase_rietveld(
     let pfx = ph.name
     ph_scale_off.push(params.length())
     params.push(
-      @curvefit.parameter(
+      xrd_param(
         "\{pfx}_scale",
         ph.initial_scale,
         lower=1.0e-12,
@@ -340,7 +340,7 @@ pub fn refine_multiphase_rietveld(
     let lat = ph.structure.lattice
     let add_l = fn(nm : String, val : Double) {
       params.push(
-        @curvefit.parameter(
+        xrd_param(
           "\{pfx}_\{nm}",
           val,
           lower=0.5 * val,
@@ -352,7 +352,7 @@ pub fn refine_multiphase_rietveld(
     }
     let add_a = fn(nm : String, val : Double) {
       params.push(
-        @curvefit.parameter(
+        xrd_param(
           "\{pfx}_\{nm}",
           val,
           lower=30.0,
@@ -406,7 +406,7 @@ pub fn refine_multiphase_rietveld(
     }
     ph_prof_off.push(params.length())
     params.push(
-      @curvefit.parameter(
+      xrd_param(
         "\{pfx}_w",
         ph.profile.w,
         lower=0.0,
@@ -420,7 +420,7 @@ pub fn refine_multiphase_rietveld(
       ThompsonCoxHastings => 5.0
     }
     params.push(
-      @curvefit.parameter(
+      xrd_param(
         "\{pfx}_eta0",
         ph.profile.eta0,
         lower=0.0,
@@ -438,7 +438,7 @@ pub fn refine_multiphase_rietveld(
       let dirs = phase_site_dirs[p_idx][s_idx]
       for d_idx = 0; d_idx < dirs.length(); d_idx = d_idx + 1 {
         params.push(
-          @curvefit.parameter(
+          xrd_param(
             "\{pfx}_\{s.label}_dof\{d_idx}",
             0.0,
             lower=-0.25,
@@ -456,7 +456,7 @@ pub fn refine_multiphase_rietveld(
         s_idx = s_idx + 1 {
       let s = ph.structure.asymmetric_sites[s_idx]
       params.push(
-        @curvefit.parameter(
+        xrd_param(
           "\{pfx}_\{s.label}_b_iso",
           s.b_iso,
           lower=0.0,
@@ -601,29 +601,13 @@ pub fn refine_multiphase_rietveld(
     }
   }
 
-  let base_opts = @curvefit.default_options()
-  let cf_opts : @curvefit.Options = {
-    ..base_opts,
+  let cf_opts : XrdFitOptions = {
     max_iterations: options.max_iterations,
-    max_evaluations: options.max_evaluations,
     gradient_tolerance: options.gradient_tolerance,
     step_tolerance: options.step_tolerance,
     cost_tolerance: options.cost_tolerance,
-    difference_step: options.difference_step,
   }
-  let fit = match solve_free_parameters(params, residual_fn, weights, cf_opts) {
-    Ok(r) => r
-    Err(e) => {
-      let msg = match e {
-        @curvefit.InvalidParameter(m) => "invalid parameter: \{m}"
-        @curvefit.InvalidOptions(m) => "invalid options: \{m}"
-        @curvefit.InvalidData(m) => "invalid data: \{m}"
-        @curvefit.InvalidResidual(m) => "invalid residual: \{m}"
-        @curvefit.InvalidJacobian(m) => "invalid jacobian: \{m}"
-      }
-      raise RefinementFailed("multi-phase curvefit error: \{msg}")
-    }
-  }
+  let fit = solve_free_parameters(params, residual_fn, weights, cf_opts)
 
   let (final_sts, final_profs, final_scs, final_bg, final_zs) = unpack_all(
     fit.values,
@@ -663,26 +647,23 @@ pub fn refine_multiphase_rietveld(
   let residuals = Array::makei(n, fn(i) { y_obs[i] - y_calc[i] })
   let mut free_count = 0
   for par in params {
-    if !par.fixed {
+    if par.vary {
       free_count += 1
     }
   }
   let metrics = compute_rietveld_metrics(y_obs, y_calc, weights, free_count)
-  let parameter_esds = match fit.standard_errors {
-    Some(se) => Some(se)
-    None =>
-      if free_count > 0 {
-        compute_reduced_esds(
-          params,
-          fit.values,
-          residual_fn,
-          weights,
-          options.difference_step,
-        )
-      } else {
-        None
-      }
+  let parameter_esds = if free_count > 0 {
+    compute_reduced_esds(
+      params,
+      fit.values,
+      residual_fn,
+      weights,
+      options.difference_step,
+    )
+  } else {
+    None
   }
+  let parameter_names = Array::makei(params.length(), fn(i) { params[i].name })
   {
     phases: refined_phases,
     background: final_bg,
@@ -692,10 +673,10 @@ pub fn refine_multiphase_rietveld(
     y_background: y_bg,
     residuals,
     metrics,
-    parameter_names: fit.names,
+    parameter_names,
     parameter_values: fit.values,
     parameter_esds,
-    iterations: fit.iterations,
-    converged: fit.termination.converged(),
+    iterations: fit.n_iter,
+    converged: fit.converged,
   }
 }

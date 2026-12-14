@@ -1,7 +1,7 @@
 ///|
 /// Athena / Artemis-style EXAFS background extraction (`mu_0(k) -> chi(k)`),
 /// windowed Fourier transform (`k -> R` space), and multi-shell EXAFS equation fitting
-/// in `k`-space and `R`-space via `yyyt0807/curvefit`.
+/// in `k`-space and `R`-space via `ks250206/moonScienceCore/fit`.
 
 ///|
 /// Window function for EXAFS forward Fourier transform `k -> R`.
@@ -37,48 +37,9 @@ pub fn ExafsData::weighted_chi(self : ExafsData, kw : Double) -> Array[Double] {
 /// Evaluates the `m` clamped uniform cubic B-spline basis functions (`m >= 4`) at `u in [0, 1]`
 /// using the Cox-de Boor recursion. Non-negative, C^2-smooth, partition-of-unity, and O(1)-conditioned.
 fn eval_cubic_bspline_row(u : Double, m : Int32) -> Array[Double] {
-  let n_knots = m + 4
-  let n_int = m - 4
-  let t : Array[Double] = Array::make(n_knots, 0.0)
-  for j = 0; j < 4; j = j + 1 {
-    t[j] = 0.0
-    t[m + j] = 1.0
+  @interpolate.bspline_basis_row(u, m, degree=3) catch {
+    _ => Array::make(m, 0.0)
   }
-  for j = 0; j < n_int; j = j + 1 {
-    t[4 + j] = (j + 1).to_double() / (n_int + 1).to_double()
-  }
-  let uu = if u <= 0.0 { 0.0 } else if u >= 1.0 { 1.0 } else { u }
-  // Degree 0 basis functions (length m + 3)
-  let mut b = Array::make(m + 3, 0.0)
-  if uu >= 1.0 {
-    b[m - 1] = 1.0
-  } else {
-    for j = 0; j < m + 3; j = j + 1 {
-      if uu >= t[j] && uu < t[j + 1] {
-        b[j] = 1.0
-        break
-      }
-    }
-  }
-  // Elevate degree 1 -> 2 -> 3
-  for deg = 1; deg <= 3; deg = deg + 1 {
-    let next_len = m + 3 - deg
-    let next = Array::make(next_len, 0.0)
-    for j = 0; j < next_len; j = j + 1 {
-      let d1 = t[j + deg] - t[j]
-      let d2 = t[j + deg + 1] - t[j + 1]
-      let mut val = 0.0
-      if d1 > 1.0e-15 {
-        val += (uu - t[j]) / d1 * b[j]
-      }
-      if d2 > 1.0e-15 {
-        val += (t[j + deg + 1] - uu) / d2 * b[j + 1]
-      }
-      next[j] = val
-    }
-    b = next
-  }
-  b
 }
 
 ///|
@@ -206,11 +167,13 @@ pub fn extract_exafs(
     a_data[r * m + j + 2] = reg
     b_data[r] = 0.0
   }
-  let a_mat = @linalg.Matrix::new(n_rows, m, a_data)
-  let b_vec = @linalg.Vector::new(b_data)
-  let coeffs = @linalg.lstsq(a_mat, b_vec) catch {
+  let a_mat = @matrix.Matrix::new(n_rows, m, a_data) catch {
+    _ => raise FitFailed("EXAFS AUTOBK spline matrix build failed")
+  }
+  let sol = @linalg.lstsq(a_mat, b_data) catch {
     _ => raise FitFailed("EXAFS AUTOBK spline background solve failed")
   }
+  let coeffs = sol.x
   let bkg_mu0 : Array[Double] = Array::make(n, 0.0)
   let raw_chi : Array[Double] = Array::make(n, 0.0)
   for i = 0; i < n; i = i + 1 {
@@ -218,7 +181,7 @@ pub fn extract_exafs(
     let row = eval_cubic_bspline_row(u, m)
     let mut s = 0.0
     for j = 0; j < m; j = j + 1 {
-      s += coeffs.get(j) * row[j]
+      s += coeffs[j] * row[j]
     }
     bkg_mu0[i] = s
     raw_chi[i] = (raw_mu[i] - s) / norm.edge_step
@@ -1312,16 +1275,16 @@ pub fn fit_exafs_kspace(
   if n_fit < 6 {
     raise InvalidRange("too few k-space points in [k_min, k_max]")
   }
-  let params : Array[@curvefit.Parameter] = []
+  let params : Array[@fit.Parameter] = []
   let idx_e0_shared = params.length()
   if share_delta_e0 {
     params.push(
-      @curvefit.parameter(
+      @fit.Parameter::new(
         "delta_e0",
         initial_shells[0].delta_e0,
-        lower=-15.0,
-        upper=15.0,
-        fixed=!flags.refine_delta_e0,
+        min=-15.0,
+        max=15.0,
+        vary=flags.refine_delta_e0,
         scale=1.0,
       ),
     )
@@ -1334,53 +1297,53 @@ pub fn fit_exafs_kspace(
     let sh = initial_shells[s]
     sh_offsets.push(params.length())
     params.push(
-      @curvefit.parameter(
+      @fit.Parameter::new(
         "\{sh_names[s]}_N",
         sh.coord_number,
-        lower=bound_lo(0.1, sh.coord_number),
-        upper=bound_hi(24.0, sh.coord_number),
-        fixed=!flags.refine_coord_number,
+        min=bound_lo(0.1, sh.coord_number),
+        max=bound_hi(24.0, sh.coord_number),
+        vary=flags.refine_coord_number,
         scale=1.0,
       ),
     )
     params.push(
-      @curvefit.parameter(
+      @fit.Parameter::new(
         "\{sh_names[s]}_R",
         sh.distance_r,
-        lower=sh.distance_r - 0.6,
-        upper=sh.distance_r + 0.6,
-        fixed=!flags.refine_distance_r,
+        min=sh.distance_r - 0.6,
+        max=sh.distance_r + 0.6,
+        vary=flags.refine_distance_r,
         scale=0.05,
       ),
     )
     params.push(
-      @curvefit.parameter(
+      @fit.Parameter::new(
         "\{sh_names[s]}_sigma2",
         sh.sigma2,
-        lower=bound_lo(0.0005, sh.sigma2),
-        upper=bound_hi(0.05, sh.sigma2),
-        fixed=!flags.refine_sigma2,
+        min=bound_lo(0.0005, sh.sigma2),
+        max=bound_hi(0.05, sh.sigma2),
+        vary=flags.refine_sigma2,
         scale=0.002,
       ),
     )
     params.push(
-      @curvefit.parameter(
+      @fit.Parameter::new(
         "\{sh_names[s]}_C3",
         sh.c3,
-        lower=bound_lo(-0.01, sh.c3),
-        upper=bound_hi(0.01, sh.c3),
-        fixed=!flags.refine_c3,
+        min=bound_lo(-0.01, sh.c3),
+        max=bound_hi(0.01, sh.c3),
+        vary=flags.refine_c3,
         scale=0.0005,
       ),
     )
     if !share_delta_e0 {
       params.push(
-        @curvefit.parameter(
+        @fit.Parameter::new(
           "\{sh_names[s]}_dE0",
           sh.delta_e0,
-          lower=bound_lo(-15.0, sh.delta_e0),
-          upper=bound_hi(15.0, sh.delta_e0),
-          fixed=!flags.refine_delta_e0,
+          min=bound_lo(-15.0, sh.delta_e0),
+          max=bound_hi(15.0, sh.delta_e0),
+          vary=flags.refine_delta_e0,
           scale=1.0,
         ),
       )
@@ -1417,12 +1380,8 @@ pub fn fit_exafs_kspace(
     Array::makei(n_fit, fn(j) { kw_arr[j] * c_sub[j] - y_sub[j] })
   }
 
-  let fit = match @curvefit.solve(params, residual_fn) {
-    Ok(r) => r
-    Err(e) =>
-      raise FitFailed(
-        "EXAFS k-space curvefit failed: \{curvefit_error_message(e)}",
-      )
+  let fit = @fit.fit_array(params, residual_fn) catch {
+    e => raise FitFailed("EXAFS k-space fit failed: \{e}")
   }
   let final_shells = unpack(fit.values)
   let chi_calc = simulate_exafs_k(k, final_shells)
@@ -1439,15 +1398,16 @@ pub fn fit_exafs_kspace(
   let r_factor = if ss_obs > 1.0e-15 { ss_res / ss_obs } else { 0.0 }
   let mut n_free = 0
   for par in params {
-    if !par.fixed {
+    if par.vary {
       n_free += 1
     }
   }
   let dof = if n_fit > n_free { n_fit - n_free } else { 1 }
   let ft_obs = forward_ft_exafs(k, chi_obs, k_min~, k_max~, k_weight~)
   let ft_calc = forward_ft_exafs(k, chi_calc, k_min~, k_max~, k_weight~)
+  let parameter_names = Array::makei(params.length(), fn(i) { params[i].name })
   {
-    converged: fit.termination.converged(),
+    converged: fit.converged,
     shells: final_shells,
     k: k.copy(),
     chi_obs: chi_obs.copy(),
@@ -1456,9 +1416,16 @@ pub fn fit_exafs_kspace(
     ft_calc,
     r_factor,
     reduced_chi_sq: ss_res / dof.to_double(),
-    parameter_names: fit.names,
+    parameter_names,
     parameter_values: fit.values,
-    parameter_esds: fit.standard_errors,
+    parameter_esds: if fit.converged {
+      match fit.covariance {
+        Some(_) => Some(fit.std_errors)
+        None => None
+      }
+    } else {
+      None
+    },
   }
 }
 
@@ -1502,16 +1469,16 @@ pub fn fit_exafs_rspace(
   if nr_fit < 4 {
     raise InvalidRange("too few R-space points in [r_min, r_max]")
   }
-  let params : Array[@curvefit.Parameter] = []
+  let params : Array[@fit.Parameter] = []
   let idx_e0_shared = params.length()
   if share_delta_e0 {
     params.push(
-      @curvefit.parameter(
+      @fit.Parameter::new(
         "delta_e0",
         initial_shells[0].delta_e0,
-        lower=-15.0,
-        upper=15.0,
-        fixed=!flags.refine_delta_e0,
+        min=-15.0,
+        max=15.0,
+        vary=flags.refine_delta_e0,
         scale=1.0,
       ),
     )
@@ -1524,53 +1491,53 @@ pub fn fit_exafs_rspace(
     let sh = initial_shells[s]
     sh_offsets.push(params.length())
     params.push(
-      @curvefit.parameter(
+      @fit.Parameter::new(
         "\{sh_names[s]}_N",
         sh.coord_number,
-        lower=bound_lo(0.1, sh.coord_number),
-        upper=bound_hi(24.0, sh.coord_number),
-        fixed=!flags.refine_coord_number,
+        min=bound_lo(0.1, sh.coord_number),
+        max=bound_hi(24.0, sh.coord_number),
+        vary=flags.refine_coord_number,
         scale=1.0,
       ),
     )
     params.push(
-      @curvefit.parameter(
+      @fit.Parameter::new(
         "\{sh_names[s]}_R",
         sh.distance_r,
-        lower=sh.distance_r - 0.6,
-        upper=sh.distance_r + 0.6,
-        fixed=!flags.refine_distance_r,
+        min=sh.distance_r - 0.6,
+        max=sh.distance_r + 0.6,
+        vary=flags.refine_distance_r,
         scale=0.05,
       ),
     )
     params.push(
-      @curvefit.parameter(
+      @fit.Parameter::new(
         "\{sh_names[s]}_sigma2",
         sh.sigma2,
-        lower=bound_lo(0.0005, sh.sigma2),
-        upper=bound_hi(0.05, sh.sigma2),
-        fixed=!flags.refine_sigma2,
+        min=bound_lo(0.0005, sh.sigma2),
+        max=bound_hi(0.05, sh.sigma2),
+        vary=flags.refine_sigma2,
         scale=0.002,
       ),
     )
     params.push(
-      @curvefit.parameter(
+      @fit.Parameter::new(
         "\{sh_names[s]}_C3",
         sh.c3,
-        lower=bound_lo(-0.01, sh.c3),
-        upper=bound_hi(0.01, sh.c3),
-        fixed=!flags.refine_c3,
+        min=bound_lo(-0.01, sh.c3),
+        max=bound_hi(0.01, sh.c3),
+        vary=flags.refine_c3,
         scale=0.0005,
       ),
     )
     if !share_delta_e0 {
       params.push(
-        @curvefit.parameter(
+        @fit.Parameter::new(
           "\{sh_names[s]}_dE0",
           sh.delta_e0,
-          lower=bound_lo(-15.0, sh.delta_e0),
-          upper=bound_hi(15.0, sh.delta_e0),
-          fixed=!flags.refine_delta_e0,
+          min=bound_lo(-15.0, sh.delta_e0),
+          max=bound_hi(15.0, sh.delta_e0),
+          vary=flags.refine_delta_e0,
           scale=1.0,
         ),
       )
@@ -1620,12 +1587,8 @@ pub fn fit_exafs_rspace(
       _ => Array::make(nr_fit * 2, 1.0e9)
     }
   }
-  let fit = match @curvefit.solve(params, residual_fn) {
-    Ok(r) => r
-    Err(e) =>
-      raise FitFailed(
-        "EXAFS R-space curvefit failed: \{curvefit_error_message(e)}",
-      )
+  let fit = @fit.fit_array(params, residual_fn) catch {
+    e => raise FitFailed("EXAFS R-space fit failed: \{e}")
   }
   let final_shells = unpack(fit.values)
   let chi_calc = simulate_exafs_k(k, final_shells)
@@ -1663,13 +1626,14 @@ pub fn fit_exafs_rspace(
   let r_factor = if ss_obs > 1.0e-15 { ss_res / ss_obs } else { 0.0 }
   let mut n_free = 0
   for par in params {
-    if !par.fixed {
+    if par.vary {
       n_free += 1
     }
   }
   let dof = if nr_fit * 2 > n_free { nr_fit * 2 - n_free } else { 1 }
+  let parameter_names = Array::makei(params.length(), fn(i) { params[i].name })
   {
-    converged: fit.termination.converged(),
+    converged: fit.converged,
     shells: final_shells,
     k: k.copy(),
     chi_obs: chi_obs.copy(),
@@ -1678,15 +1642,21 @@ pub fn fit_exafs_rspace(
     ft_calc: ft_calc_fine,
     r_factor,
     reduced_chi_sq: ss_res / dof.to_double(),
-    parameter_names: fit.names,
+    parameter_names,
     parameter_values: fit.values,
-    parameter_esds: fit.standard_errors,
+    parameter_esds: if fit.converged {
+      match fit.covariance {
+        Some(_) => Some(fit.std_errors)
+        None => None
+      }
+    } else {
+      None
+    },
   }
 }
 
 ///|
-/// Lower parameter bound that always admits the initial value (curvefit rejects
-/// out-of-bound initial values even for fixed parameters).
+/// Lower parameter bound that always admits the initial value.
 fn bound_lo(default : Double, initial : Double) -> Double {
   if initial < default {
     initial
@@ -1706,7 +1676,7 @@ fn bound_hi(default : Double, initial : Double) -> Double {
 }
 
 ///|
-/// Makes user-supplied labels unique for curvefit parameter names: the first occurrence
+/// Makes user-supplied labels unique for parameter names: the first occurrence
 /// keeps its label, later duplicates get a `#<index>` suffix.
 fn unique_names(labels : Array[String]) -> Array[String] {
   let seen : Map[String, Bool] = Map([])
@@ -1720,15 +1690,4 @@ fn unique_names(labels : Array[String]) -> Array[String] {
     out.push(name)
   }
   out
-}
-
-///|
-fn curvefit_error_message(e : @curvefit.FitError) -> String {
-  match e {
-    @curvefit.InvalidParameter(m) => "invalid parameter: \{m}"
-    @curvefit.InvalidOptions(m) => "invalid options: \{m}"
-    @curvefit.InvalidData(m) => "invalid data: \{m}"
-    @curvefit.InvalidResidual(m) => "invalid residual: \{m}"
-    @curvefit.InvalidJacobian(m) => "invalid jacobian: \{m}"
-  }
 }

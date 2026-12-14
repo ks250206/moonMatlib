@@ -75,66 +75,25 @@ pub fn shirley_background(
   if max_iterations < 1 || tolerance <= 0.0 {
     raise InvalidBackground("max_iterations must be >= 1 and tolerance > 0")
   }
-  let be = spectrum.binding_energy
-  let y = spectrum.intensity
-  let n = be.length()
-  let (y_low, y_high) = endpoint_averages(y, endpoint_avg)
-  // Initialize with flat baseline at y_low (standard Proctor-Sherwood initialization)
-  let base = Array::make(n, y_low)
-  let next = Array::make(n, y_low)
-  let cum = Array::make(n, 0.0)
-  let mut converged = false
-  let mut iters = 0
-  for iter = 1; iter <= max_iterations; iter = iter + 1 {
-    iters = iter
-    cum[0] = 0.0
-    for i = 1; i < n; i = i + 1 {
-      let de = be[i] - be[i - 1]
-      let mut d0 = y[i - 1] - base[i - 1]
-      let mut d1 = y[i] - base[i]
-      if smart {
-        if d0 < 0.0 {
-          d0 = 0.0
-        }
-        if d1 < 0.0 {
-          d1 = 0.0
-        }
-      }
-      cum[i] = cum[i - 1] + 0.5 * (d0 + d1) * de
-    }
-    let total = cum[n - 1]
-    if total.abs() < 1.0e-15 {
-      // Degenerate zero-area spectrum: fall back to linear
-      return linear_background(spectrum, endpoint_avg~)
-    }
-    let mut max_diff = 0.0
-    let scale = (y_high - y_low).abs() + 1.0
-    for i = 0; i < n; i = i + 1 {
-      let mut b_new = y_low + (y_high - y_low) * (cum[i] / total)
-      if smart && b_new > y[i] {
-        b_new = y[i]
-      }
-      next[i] = b_new
-      let diff = (b_new - base[i]).abs() / scale
-      if diff > max_diff {
-        max_diff = diff
-      }
-    }
-    for i = 0; i < n; i = i + 1 {
-      base[i] = next[i]
-    }
-    if max_diff <= tolerance {
-      converged = true
-      break
-    }
+  if spectrum.length() < 3 {
+    return linear_background(spectrum, endpoint_avg~)
   }
-  let corr = Array::makei(n, fn(i) { y[i] - base[i] })
+  let res = @signal.baseline_shirley(
+    spectrum.binding_energy,
+    spectrum.intensity,
+    max_iter=max_iterations,
+    tol=tolerance,
+    endpoint_avg~,
+    smart~,
+  ) catch {
+    e => raise InvalidBackground("Shirley background failed: \{e}")
+  }
   {
     kind: Shirley,
-    baseline: base,
-    corrected: corr,
-    iterations: iters,
-    converged,
+    baseline: res.baseline,
+    corrected: res.corrected,
+    iterations: res.n_iter,
+    converged: res.converged,
   }
 }
 
@@ -218,38 +177,36 @@ pub fn tougaard_background(
       "Tougaard parameter C must be positive and D must be non-negative",
     )
   }
-  let be = spectrum.binding_energy
-  let y = spectrum.intensity
-  let n = be.length()
-  let (y_low, y_high) = endpoint_averages(y, endpoint_avg)
-  let raw_int = Array::make(n, 0.0)
-  for i = 1; i < n; i = i + 1 {
-    let ei = be[i]
-    let mut acc = 0.0
-    for j = 0; j < i; j = j + 1 {
-      let t0 = ei - be[j]
-      let t1 = ei - be[j + 1]
-      let k0 = tougaard_unit_kernel(t0, params.c, params.d)
-      let k1 = tougaard_unit_kernel(t1, params.c, params.d)
-      let j0 = y[j] - y_low
-      let j1 = y[j + 1] - y_low
-      let de = be[j + 1] - be[j]
-      acc += 0.5 * (k0 * j0 + k1 * j1) * de
+  if spectrum.length() < 3 {
+    return linear_background(spectrum, endpoint_avg~)
+  }
+  let res = if params.auto_scale_b {
+    @signal.baseline_tougaard(
+      spectrum.binding_energy,
+      spectrum.intensity,
+      c=params.c,
+      d=params.d,
+      endpoint_avg~,
+    ) catch {
+      e => raise InvalidBackground("Tougaard background failed: \{e}")
     }
-    raw_int[i] = acc
-  }
-  let b_eff = if params.auto_scale_b && raw_int[n - 1].abs() > 1.0e-15 {
-    (y_high - y_low) / raw_int[n - 1]
   } else {
-    params.b
+    @signal.baseline_tougaard(
+      spectrum.binding_energy,
+      spectrum.intensity,
+      b=params.b,
+      c=params.c,
+      d=params.d,
+      endpoint_avg~,
+    ) catch {
+      e => raise InvalidBackground("Tougaard background failed: \{e}")
+    }
   }
-  let base = Array::makei(n, fn(i) { y_low + b_eff * raw_int[i] })
-  let corr = Array::makei(n, fn(i) { y[i] - base[i] })
   {
     kind: Tougaard,
-    baseline: base,
-    corrected: corr,
-    iterations: 1,
-    converged: true,
+    baseline: res.baseline,
+    corrected: res.corrected,
+    iterations: res.n_iter,
+    converged: res.converged,
   }
 }

@@ -523,7 +523,7 @@ pub fn fit_randles(
 ) -> EisFitResult[RandlesParams] raise EisError
 ```
 
-Fits the Randles circuit $R_s + \left[\text{CPE}_{dl} \parallel (R_{ct} + W)\right]$ simultaneously to $Z'$ and $Z''$ via bounded Levenberg–Marquardt CNLS (`@curvefit.solve`).
+Fits the Randles circuit $R_s + \left[\text{CPE}_{dl} \parallel (R_{ct} + W)\right]$ simultaneously to $Z'$ and $Z''$ via bounded Levenberg–Marquardt CNLS (`@fit.fit_array`).
 - `refine_warburg`: Set `false` to hold `sigma_w` fixed (e.g., pure depressed semicircle without diffusion tail).
 - `modulus_weight`: When `true` (default), weights each residual by $1 / \lvert Z_{\text{obs}}(\omega) \rvert$ so high-frequency ohmic arcs and low-frequency diffusion tails contribute equally.
 - `esds` order: `[r_s, r_ct, q_dl, alpha_dl, sigma_w]`.

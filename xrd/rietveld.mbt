@@ -1,5 +1,5 @@
 ///|
-/// Space-group-constrained Rietveld refinement engine built on `yyyt0807/curvefit`.
+/// Space-group-constrained Rietveld refinement engine built on `ks250206/moonScienceCore/fit`.
 /// Automatically enforces:
 /// - crystal-system metric constraints on unit-cell parameters,
 /// - Wyckoff site-symmetry constraints on fractional atomic coordinates.
@@ -415,7 +415,7 @@ fn invert_small_matrix(a : Array[Array[Double]]) -> Array[Array[Double]]? {
 /// submatrix using column-equilibrated QR (with Tikhonov-damped normal-equation fallback).
 /// Fixed and bound-clamped parameters receive ESD = 0.0.
 fn compute_reduced_esds(
-  params : Array[@curvefit.Parameter],
+  params : Array[@fit.Parameter],
   values : Array[Double],
   residual_fn : (Array[Double]) -> Array[Double],
   weights : Array[Double],
@@ -425,16 +425,17 @@ fn compute_reduced_esds(
   let interior : Array[Int32] = []
   for i = 0; i < n_params; i = i + 1 {
     let par = params[i]
-    if par.fixed {
+    if !par.vary {
       continue
     }
     let v = values[i]
-    let tol = 1.0e-9 * par.scale.abs().max(1.0)
-    let at_lo = match par.lower {
+    let p_scale = par.scale.unwrap_or(1.0)
+    let tol = 1.0e-9 * p_scale.abs().max(1.0)
+    let at_lo = match par.min {
       Some(lo) => v <= lo + tol
       None => false
     }
-    let at_hi = match par.upper {
+    let at_hi = match par.max {
       Some(hi) => v >= hi - tol
       None => false
     }
@@ -472,12 +473,13 @@ fn compute_reduced_esds(
     let idx = interior[c]
     let par = params[idx]
     let v = values[idx]
-    let mut h = diff_step * v.abs().max(par.scale.abs()).max(1.0e-6)
-    match par.lower {
+    let p_scale = par.scale.unwrap_or(1.0)
+    let mut h = diff_step * v.abs().max(p_scale.abs()).max(1.0e-6)
+    match par.min {
       Some(lo) => if v - h < lo { h = 0.5 * (v - lo) }
       None => ()
     }
-    match par.upper {
+    match par.max {
       Some(hi) => if v + h > hi { h = 0.5 * (hi - v) }
       None => ()
     }
@@ -518,28 +520,48 @@ fn compute_reduced_esds(
       j_cols[c][i] / col_norms[c]
     })
   })
-  let rhs_zero = Array::make(n, 0.0)
-  match @curvefit.qr_factor(j_mat, rhs_zero, tolerance=1.0e-10) {
-    Ok(q) =>
-      if q.rank == m {
-        match q.inverse_gram() {
-          Some(inv) => {
-            for j = 0; j < m; j = j + 1 {
-              let c = active_cols[j]
-              let idx = interior[c]
-              let d = col_norms[c]
-              let var_j = (inv[j][j] * chi2_red).max(0.0) / (d * d)
-              let se = var_j.sqrt()
-              if !se.is_nan() && !se.is_inf() {
-                esds[idx] = se
-              }
-            }
-            return Some(esds)
-          }
-          None => ()
+  // Column-equilibrated SVD of J directly (avoids squaring condition number in J^T J).
+  // Falls through to Tikhonov-damped normal equations if J is rank-deficient.
+  let svd_diag_opt : Array[Double]? = try {
+    let j_m = @matrix.Matrix::from_rows(j_mat)
+    let svd = @linalg.svd(j_m)
+    let s = svd.s
+    let vt = svd.vt
+    if s.length() < m || s[0] <= 1.0e-15 {
+      None
+    } else if s[m - 1] <= 1.0e-10 * s[0] {
+      None
+    } else {
+      let diag = Array::make(m, 0.0)
+      for j = 0; j < m; j = j + 1 {
+        let mut sum = 0.0
+        for r = 0; r < m; r = r + 1 {
+          let v_jr = vt.unsafe_get(r, j)
+          let inv_s = 1.0 / s[r]
+          sum += v_jr * v_jr * inv_s * inv_s
+        }
+        diag[j] = sum
+      }
+      Some(diag)
+    }
+  } catch {
+    _ => None
+  }
+  match svd_diag_opt {
+    Some(diag) => {
+      for j = 0; j < m; j = j + 1 {
+        let c = active_cols[j]
+        let idx = interior[c]
+        let d = col_norms[c]
+        let var_j = (diag[j] * chi2_red).max(0.0) / (d * d)
+        let se = var_j.sqrt()
+        if !se.is_nan() && !se.is_inf() {
+          esds[idx] = se
         }
       }
-    Err(_) => ()
+      return Some(esds)
+    }
+    None => ()
   }
   // Tikhonov-damped normal equations fallback for rank-deficient submatrices
   let h_mat = Array::makei(m, fn(r) {
@@ -679,10 +701,10 @@ pub fn refine_rietveld(
   )
 
   // Build constrained parameter layout
-  let params : Array[@curvefit.Parameter] = []
+  let params : Array[@fit.Parameter] = []
   let idx_scale = params.length()
   params.push(
-    @curvefit.parameter(
+    xrd_param(
       "scale",
       initial_scale,
       lower=1.0e-12,
@@ -696,7 +718,7 @@ pub fn refine_rietveld(
   )
   let idx_zero = params.length()
   params.push(
-    @curvefit.parameter(
+    xrd_param(
       "zero_shift",
       initial_zero_shift,
       lower=-2.0,
@@ -711,7 +733,7 @@ pub fn refine_rietveld(
   for k = 0; k < n_bg; k = k + 1 {
     let c0 = initial_background.coeffs[k]
     params.push(
-      @curvefit.parameter(
+      xrd_param(
         "bg_\{k}",
         c0,
         fixed=!flags.refine_background,
@@ -725,7 +747,7 @@ pub fn refine_rietveld(
   let lat_mode = detect_lattice_mode(lat, initial_structure.space_group)
   let add_len = fn(name : String, val : Double) {
     params.push(
-      @curvefit.parameter(
+      xrd_param(
         name,
         val,
         lower=0.5 * val,
@@ -737,7 +759,7 @@ pub fn refine_rietveld(
   }
   let add_ang = fn(name : String, val : Double) {
     params.push(
-      @curvefit.parameter(
+      xrd_param(
         name,
         val,
         lower=30.0,
@@ -792,7 +814,7 @@ pub fn refine_rietveld(
   // Profile parameters
   let idx_prof = params.length()
   params.push(
-    @curvefit.parameter(
+    xrd_param(
       "profile_u",
       initial_profile.u,
       lower=-1.0,
@@ -802,7 +824,7 @@ pub fn refine_rietveld(
     ),
   )
   params.push(
-    @curvefit.parameter(
+    xrd_param(
       "profile_v",
       initial_profile.v,
       lower=-5.0,
@@ -812,7 +834,7 @@ pub fn refine_rietveld(
     ),
   )
   params.push(
-    @curvefit.parameter(
+    xrd_param(
       "profile_w",
       initial_profile.w,
       lower=0.0,
@@ -826,7 +848,7 @@ pub fn refine_rietveld(
     ThompsonCoxHastings => (0.0, 5.0)
   }
   params.push(
-    @curvefit.parameter(
+    xrd_param(
       "profile_eta0",
       initial_profile.eta0,
       lower=eta0_lo,
@@ -840,7 +862,7 @@ pub fn refine_rietveld(
     ThompsonCoxHastings => (0.0, 5.0, 0.05)
   }
   params.push(
-    @curvefit.parameter(
+    xrd_param(
       "profile_eta1",
       initial_profile.eta1,
       lower=eta1_lo,
@@ -850,7 +872,7 @@ pub fn refine_rietveld(
     ),
   )
   params.push(
-    @curvefit.parameter(
+    xrd_param(
       "profile_asym",
       initial_profile.asymmetry,
       lower=-2.0,
@@ -876,7 +898,7 @@ pub fn refine_rietveld(
     site_dof_offsets.push(params.length())
     for d_idx = 0; d_idx < c.free_directions.length(); d_idx = d_idx + 1 {
       params.push(
-        @curvefit.parameter(
+        xrd_param(
           "site_\{site.label}_dof\{d_idx}",
           0.0,
           lower=-0.25,
@@ -892,7 +914,7 @@ pub fn refine_rietveld(
   for s_idx = 0; s_idx < n_sites; s_idx = s_idx + 1 {
     let site = initial_structure.asymmetric_sites[s_idx]
     params.push(
-      @curvefit.parameter(
+      xrd_param(
         "site_\{site.label}_b_iso",
         site.b_iso,
         lower=0.0,
@@ -936,7 +958,7 @@ pub fn refine_rietveld(
           coeff += b0[m] * ek[m]
         }
         params.push(
-          @curvefit.parameter(
+          xrd_param(
             "site_\{site.label}_adp\{k}",
             coeff,
             lower=-0.5,
@@ -967,7 +989,7 @@ pub fn refine_rietveld(
       occ0.max(2.0)
     }
     params.push(
-      @curvefit.parameter(
+      xrd_param(
         "site_\{site.label}_occ",
         occ0,
         lower=0.0,
@@ -1139,29 +1161,13 @@ pub fn refine_rietveld(
     }
   }
 
-  let base_opts = @curvefit.default_options()
-  let cf_opts : @curvefit.Options = {
-    ..base_opts,
+  let cf_opts : XrdFitOptions = {
     max_iterations: options.max_iterations,
-    max_evaluations: options.max_evaluations,
     gradient_tolerance: options.gradient_tolerance,
     step_tolerance: options.step_tolerance,
     cost_tolerance: options.cost_tolerance,
-    difference_step: options.difference_step,
   }
-  let fit = match solve_free_parameters(params, residual_fn, weights, cf_opts) {
-    Ok(r) => r
-    Err(e) => {
-      let msg = match e {
-        @curvefit.InvalidParameter(m) => "invalid parameter: \{m}"
-        @curvefit.InvalidOptions(m) => "invalid options: \{m}"
-        @curvefit.InvalidData(m) => "invalid data: \{m}"
-        @curvefit.InvalidResidual(m) => "invalid residual: \{m}"
-        @curvefit.InvalidJacobian(m) => "invalid jacobian: \{m}"
-      }
-      raise RefinementFailed("curvefit solver error: \{msg}")
-    }
-  }
+  let fit = solve_free_parameters(params, residual_fn, weights, cf_opts)
 
   let (final_st, final_prof, final_bg, final_scale, final_zero) = unpack(
     fit.values,
@@ -1173,7 +1179,7 @@ pub fn refine_rietveld(
   let res = Array::makei(n, fn(i) { y_obs[i] - final_pat.intensity[i] })
   let mut free_count = 0
   for par in params {
-    if !par.fixed {
+    if par.vary {
       free_count += 1
     }
   }
@@ -1183,21 +1189,18 @@ pub fn refine_rietveld(
     weights,
     free_count,
   )
-  let parameter_esds = match fit.standard_errors {
-    Some(se) => Some(se)
-    None =>
-      if free_count > 0 {
-        compute_reduced_esds(
-          params,
-          fit.values,
-          residual_fn,
-          weights,
-          options.difference_step,
-        )
-      } else {
-        None
-      }
+  let parameter_esds = if free_count > 0 {
+    compute_reduced_esds(
+      params,
+      fit.values,
+      residual_fn,
+      weights,
+      options.difference_step,
+    )
+  } else {
+    None
   }
+  let parameter_names = Array::makei(params.length(), fn(i) { params[i].name })
   {
     structure: final_st,
     profile: final_prof,
@@ -1207,10 +1210,10 @@ pub fn refine_rietveld(
     pattern: final_pat,
     residuals: res,
     metrics,
-    parameter_names: fit.names,
+    parameter_names,
     parameter_values: fit.values,
     parameter_esds,
-    iterations: fit.iterations,
-    converged: fit.termination.converged(),
+    iterations: fit.n_iter,
+    converged: fit.converged,
   }
 }

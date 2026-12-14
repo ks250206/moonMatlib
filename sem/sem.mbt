@@ -882,7 +882,8 @@ pub fn SemImage::to_png_bytes(self : SemImage) -> Bytes raise SemError {
 // ============================================================================
 
 ///|
-/// Separable 2D Gaussian smoothing filter with standard deviation `sigma_px` (pixels).
+/// Separable 2D Gaussian smoothing filter with standard deviation `sigma_px` (pixels),
+/// backed by `ks250206/moonScienceCore/signal::gaussian_filter2d`.
 pub fn gaussian_blur(
   img : SemImage,
   sigma_px~ : Double = 1.0,
@@ -898,52 +899,20 @@ pub fn gaussian_blur(
       data: img.data.copy(),
     }
   }
-  let raw_rad = (3.0 * sigma_px).ceil().to_int()
-  let radius = if raw_rad < 1 { 1 } else { raw_rad }
-  let klen = 2 * radius + 1
-  let kernel : Array[Double] = Array::make(klen, 0.0)
-  let inv_2s2 = 0.5 / (sigma_px * sigma_px)
-  let mut ksum = 0.0
-  for i = -radius; i <= radius; i = i + 1 {
-    let w = @math.exp(-(i * i).to_double() * inv_2s2)
-    kernel[i + radius] = w
-    ksum += w
+  let mat = @matrix.Matrix::new(img.ny, img.nx, img.data) catch {
+    _ => raise InvalidParameter("failed to build image matrix for gaussian_blur")
   }
-  for i = 0; i < klen; i = i + 1 {
-    kernel[i] /= ksum
+  let blurred = @signal.gaussian_filter2d(mat, sigma_px, truncate=3.0) catch {
+    _ => raise InvalidParameter("gaussian_filter2d failed")
   }
-  let total = img.nx * img.ny
-  let tmp : Array[Double] = Array::make(total, 0.0)
-  // Horizontal pass
-  for y = 0; y < img.ny; y = y + 1 {
-    let off = y * img.nx
-    for x = 0; x < img.nx; x = x + 1 {
-      let mut acc = 0.0
-      for k = -radius; k <= radius; k = k + 1 {
-        let sx = clamp_int(x + k, 0, img.nx - 1)
-        acc += img.data[off + sx] * kernel[k + radius]
-      }
-      tmp[off + x] = acc
-    }
-  }
-  // Vertical pass
-  let out : Array[Double] = Array::make(total, 0.0)
-  for y = 0; y < img.ny; y = y + 1 {
-    let off = y * img.nx
-    for x = 0; x < img.nx; x = x + 1 {
-      let mut acc = 0.0
-      for k = -radius; k <= radius; k = k + 1 {
-        let sy = clamp_int(y + k, 0, img.ny - 1)
-        acc += tmp[sy * img.nx + x] * kernel[k + radius]
-      }
-      out[off + x] = acc
-    }
-  }
+  let raw = blurred.raw_data()
+  let out = Array::makei(raw.length(), fn(i) { raw.unsafe_get(i) })
   { nx: img.nx, ny: img.ny, pixel_size_nm: img.pixel_size_nm, data: out, }
 }
 
 ///|
-/// Square-window 2D median filter of half-width `radius` (`(2*radius + 1) x (2*radius + 1)`).
+/// Square-window 2D median filter of half-width `radius` (`(2*radius + 1) x (2*radius + 1)`),
+/// backed by `ks250206/moonScienceCore/signal::median_filter2d` (19-comparator fast path for 3x3).
 pub fn median_filter(
   img : SemImage,
   radius~ : Int32 = 1,
@@ -959,27 +928,14 @@ pub fn median_filter(
       data: img.data.copy(),
     }
   }
-  let side = 2 * radius + 1
-  let win_size = side * side
-  let buf : Array[Double] = Array::make(win_size, 0.0)
-  let out : Array[Double] = Array::make(img.nx * img.ny, 0.0)
-  for y = 0; y < img.ny; y = y + 1 {
-    let off = y * img.nx
-    for x = 0; x < img.nx; x = x + 1 {
-      let mut idx = 0
-      for dy = -radius; dy <= radius; dy = dy + 1 {
-        let sy = clamp_int(y + dy, 0, img.ny - 1)
-        let soff = sy * img.nx
-        for dx = -radius; dx <= radius; dx = dx + 1 {
-          let sx = clamp_int(x + dx, 0, img.nx - 1)
-          buf[idx] = img.data[soff + sx]
-          idx += 1
-        }
-      }
-      buf.sort()
-      out[off + x] = buf[win_size / 2]
-    }
+  let mat = @matrix.Matrix::new(img.ny, img.nx, img.data) catch {
+    _ => raise InvalidParameter("failed to build image matrix for median_filter")
   }
+  let filtered = @signal.median_filter2d(mat, 2 * radius + 1) catch {
+    _ => raise InvalidParameter("median_filter2d failed")
+  }
+  let raw = filtered.raw_data()
+  let out = Array::makei(raw.length(), fn(i) { raw.unsafe_get(i) })
   { nx: img.nx, ny: img.ny, pixel_size_nm: img.pixel_size_nm, data: out, }
 }
 

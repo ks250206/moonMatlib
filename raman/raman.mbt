@@ -283,7 +283,7 @@ pub fn despike_whitaker_hayes(
 }
 
 ///|
-/// Estimates an Asymmetric Least Squares (AsLS) baseline via `Qjoy127/moonspectralprep`.
+/// Estimates an Asymmetric Least Squares (AsLS) baseline via `ks250206/moonScienceCore/signal::baseline_als`.
 pub fn estimate_baseline_asls(
   spec : RamanSpectrum,
   lam~ : Double = 1.0e5,
@@ -291,68 +291,74 @@ pub fn estimate_baseline_asls(
   max_iterations~ : Int32 = 50,
   tolerance~ : Double = 1.0e-6,
 ) -> Array[Double] raise RamanError {
-  let sp = @spectral.spectrum(spec.shift_cm1, spec.intensity) catch {
-    e => raise InvalidSpectrum("AsLS spectrum conversion failed: \{e}")
-  }
-  let opts = @spectral.iteration_options(
-    lambda=lam,
-    max_iterations~,
-    tolerance~,
-  )
-  let res = @spectral.asls(sp, asymmetry=p, options=opts) catch {
+  let res = @signal.baseline_als(
+    spec.intensity,
+    lam~,
+    p~,
+    max_iter=max_iterations,
+    tol=tolerance,
+  ) catch {
     e => raise FitFailed("AsLS baseline estimation failed: \{e}")
   }
   res.baseline
 }
 
 ///|
-/// Subtracts an Asymmetric Least Squares (AsLS) fluorescence/background baseline via `@spectral.asls`.
+/// Subtracts an Asymmetric Least Squares (AsLS) fluorescence/background baseline via `@signal.baseline_als`.
 pub fn subtract_baseline_asls(
   spec : RamanSpectrum,
   lam~ : Double = 1.0e5,
   p~ : Double = 0.01,
 ) -> RamanSpectrum raise RamanError {
-  let sp = @spectral.spectrum(spec.shift_cm1, spec.intensity) catch {
-    e => raise InvalidSpectrum("AsLS spectrum conversion failed: \{e}")
-  }
-  let opts = @spectral.iteration_options(lambda=lam, max_iterations=50)
-  let res = @spectral.asls(sp, asymmetry=p, options=opts) catch {
+  let res = @signal.baseline_als(spec.intensity, lam~, p~, max_iter=50) catch {
     e => raise FitFailed("AsLS baseline subtraction failed: \{e}")
   }
   RamanSpectrum::new(spec.shift_cm1, res.corrected, laser_nm=spec.laser_nm)
 }
 
 ///|
-/// Estimates a SNIP (Statistics-sensitive Non-linear Iterative Peak-clipping) baseline via `@spectral.snip`.
+/// Estimates a SNIP (Statistics-sensitive Non-linear Iterative Peak-clipping) baseline via `@signal.baseline_snip`.
 pub fn estimate_baseline_snip(
   spec : RamanSpectrum,
   half_window~ : Int32 = 30,
   decreasing~ : Bool = true,
   count_transform~ : Bool = false,
 ) -> Array[Double] raise RamanError {
-  let sp = @spectral.spectrum(spec.shift_cm1, spec.intensity) catch {
-    e => raise InvalidSpectrum("SNIP spectrum conversion failed: \{e}")
+  if half_window < 1 || 2 * half_window >= spec.intensity.length() {
+    raise FitFailed("SNIP half_window out of range")
   }
-  let res = @spectral.snip(sp, half_window~, decreasing~, count_transform~) catch {
+  if count_transform {
+    for v in spec.intensity {
+      if v < 0.0 {
+        raise FitFailed("SNIP count_transform requires non-negative intensities")
+      }
+    }
+  }
+  let res = @signal.baseline_snip(
+    spec.intensity,
+    max_half_window=half_window,
+    lls=count_transform,
+    decreasing~,
+  ) catch {
     e => raise FitFailed("SNIP baseline estimation failed: \{e}")
   }
   res.baseline
 }
 
 ///|
-/// Subtracts a SNIP baseline via `@spectral.snip`.
+/// Subtracts a SNIP baseline via `@signal.baseline_snip`.
 pub fn subtract_baseline_snip(
   spec : RamanSpectrum,
   half_window~ : Int32 = 30,
 ) -> RamanSpectrum raise RamanError {
-  let sp = @spectral.spectrum(spec.shift_cm1, spec.intensity) catch {
-    e => raise InvalidSpectrum("SNIP spectrum conversion failed: \{e}")
+  if half_window < 1 || 2 * half_window >= spec.intensity.length() {
+    raise FitFailed("SNIP half_window out of range")
   }
-  let res = @spectral.snip(
-    sp,
-    half_window~,
+  let res = @signal.baseline_snip(
+    spec.intensity,
+    max_half_window=half_window,
+    lls=false,
     decreasing=true,
-    count_transform=false,
   ) catch {
     e => raise FitFailed("SNIP baseline subtraction failed: \{e}")
   }
@@ -360,25 +366,25 @@ pub fn subtract_baseline_snip(
 }
 
 ///|
-/// Savitzky-Golay local polynomial smoothing via `@spectral.local_polynomial`.
+/// Savitzky-Golay local polynomial smoothing via `@signal.savgol_filter_xy`.
 pub fn smooth_savgol(
   spec : RamanSpectrum,
   window_length~ : Int32 = 9,
   poly_order~ : Int32 = 3,
 ) -> RamanSpectrum raise RamanError {
-  let sp = @spectral.spectrum(spec.shift_cm1, spec.intensity) catch {
-    e =>
-      raise InvalidSpectrum("Savitzky-Golay spectrum conversion failed: \{e}")
+  if window_length < 3 {
+    raise InvalidRange("Savitzky-Golay window_length must be >= 3 and odd")
   }
-  let filtered = @spectral.local_polynomial(
-    sp,
-    window=window_length,
-    degree=poly_order,
-    derivative=0,
+  let filtered = @signal.savgol_filter_xy(
+    spec.shift_cm1,
+    spec.intensity,
+    window_length,
+    poly_order,
+    deriv=0,
   ) catch {
     e => raise InvalidRange("Savitzky-Golay smoothing failed: \{e}")
   }
-  RamanSpectrum::new(spec.shift_cm1, filtered.values, laser_nm=spec.laser_nm)
+  RamanSpectrum::new(spec.shift_cm1, filtered, laser_nm=spec.laser_nm)
 }
 
 ///|
@@ -608,7 +614,7 @@ pub(all) struct RamanPeakEsd {
 }
 
 ///|
-/// Result of multi-peak Raman spectral deconvolution via `@curvefit.solve`.
+/// Result of multi-peak Raman spectral deconvolution via `@fit.fit_array`.
 #derive(Debug)
 pub(all) struct RamanFitResult {
   converged : Bool
@@ -632,18 +638,7 @@ fn trapz(x : Array[Double], y : Array[Double]) -> Double {
 }
 
 ///|
-fn map_curvefit_err(e : @curvefit.FitError) -> String {
-  match e {
-    @curvefit.InvalidParameter(m) => "invalid parameter: \{m}"
-    @curvefit.InvalidOptions(m) => "invalid options: \{m}"
-    @curvefit.InvalidData(m) => "invalid data: \{m}"
-    @curvefit.InvalidResidual(m) => "invalid residual: \{m}"
-    @curvefit.InvalidJacobian(m) => "invalid jacobian: \{m}"
-  }
-}
-
-///|
-/// Multi-peak nonlinear least-squares Raman deconvolution via `@curvefit.solve`.
+/// Multi-peak nonlinear least-squares Raman deconvolution via `@fit.fit_array`.
 /// Optionally removes an AsLS baseline before fitting when `subtract_baseline` is `true`.
 pub fn fit_raman(
   spec : RamanSpectrum,
@@ -666,7 +661,8 @@ pub fn fit_raman(
   let x_max = x[n - 1]
   let x_span = x_max - x_min
 
-  let params : Array[@curvefit.Parameter] = []
+  let params : Array[@fit.Parameter] = []
+  let mut active_count = 0
   for k = 0; k < n_peaks; k = k + 1 {
     let pk = initial_peaks[k]
     if pk.fwhm <= 0.0 || pk.amplitude < 0.0 {
@@ -686,29 +682,33 @@ pub fn fit_raman(
     let amp_scale = if pk.amplitude > 1.0e-3 { pk.amplitude } else { 1.0 }
     let fwhm_max = if x_span > 2.0 * pk.fwhm { x_span } else { 2.0 * pk.fwhm }
     params.push(
-      @curvefit.parameter(
+      @fit.Parameter::new(
         "p\{k}_center",
         pk.center,
-        lower=c_lo,
-        upper=c_hi,
+        min=c_lo,
+        max=c_hi,
         scale=if pk.fwhm > 1.0 { pk.fwhm } else { 1.0 },
       ),
     )
     params.push(
-      @curvefit.parameter("p\{k}_amp", pk.amplitude, lower=0.0, scale=amp_scale),
+      @fit.Parameter::new("p\{k}_amp", pk.amplitude, min=0.0, scale=amp_scale),
     )
     params.push(
-      @curvefit.parameter(
+      @fit.Parameter::new(
         "p\{k}_fwhm",
         pk.fwhm,
-        lower=1.0e-3,
-        upper=fwhm_max,
+        min=1.0e-3,
+        max=fwhm_max,
         scale=pk.fwhm,
       ),
     )
+    active_count += 3
     let refine_eta = match pk.shape {
       PseudoVoigt => pk.refine_shape
       _ => false
+    }
+    if refine_eta {
+      active_count += 1
     }
     let eta0 = if pk.eta < 0.0 {
       0.0
@@ -718,12 +718,12 @@ pub fn fit_raman(
       pk.eta
     }
     params.push(
-      @curvefit.parameter(
+      @fit.Parameter::new(
         "p\{k}_eta",
         eta0,
-        lower=0.0,
-        upper=1.0,
-        fixed=!refine_eta,
+        min=0.0,
+        max=1.0,
+        vary=refine_eta,
         scale=0.1,
       ),
     )
@@ -731,13 +731,16 @@ pub fn fit_raman(
       BwfFano => pk.refine_shape
       _ => false
     }
+    if refine_inv_q {
+      active_count += 1
+    }
     params.push(
-      @curvefit.parameter(
+      @fit.Parameter::new(
         "p\{k}_inv_q",
         pk.inv_q,
-        lower=-2.0,
-        upper=2.0,
-        fixed=!refine_inv_q,
+        min=-2.0,
+        max=2.0,
+        vary=refine_inv_q,
         scale=0.1,
       ),
     )
@@ -765,18 +768,15 @@ pub fn fit_raman(
     res
   }
 
-  let base_opts = @curvefit.default_options()
-  let opts : @curvefit.Options = {
-    ..base_opts,
-    max_iterations: 400,
-    max_evaluations: 15000,
-    gradient_tolerance: 1.0e-12,
-    step_tolerance: 1.0e-12,
-    cost_tolerance: 1.0e-14,
-  }
-  let fit = match @curvefit.solve(params, residual_fn, options=opts) {
-    Ok(r) => r
-    Err(e) => raise FitFailed("Raman peak fit failed: \{map_curvefit_err(e)}")
+  let fit = @fit.fit_array(
+    params,
+    residual_fn,
+    max_iter=400,
+    ftol=1.0e-14,
+    xtol=1.0e-12,
+    gtol=1.0e-12,
+  ) catch {
+    e => raise FitFailed("Raman peak fit failed: \{e}")
   }
 
   let fitted_peaks : Array[RamanPeakSpec] = []
@@ -796,16 +796,12 @@ pub fn fit_raman(
       inv_q: fit.values[off + 4],
       refine_shape: initial_peaks[k].refine_shape,
     }
-    let esd : RamanPeakEsd = match fit.standard_errors {
-      Some(se) =>
-        {
-          center: se[off],
-          amplitude: se[off + 1],
-          fwhm: se[off + 2],
-          eta: se[off + 3],
-          inv_q: se[off + 4],
-        }
-      None => { center: 0.0, amplitude: 0.0, fwhm: 0.0, eta: 0.0, inv_q: 0.0, }
+    let esd : RamanPeakEsd = {
+      center: fit.std_errors[off],
+      amplitude: fit.std_errors[off + 1],
+      fwhm: fit.std_errors[off + 2],
+      eta: fit.std_errors[off + 3],
+      inv_q: fit.std_errors[off + 4],
     }
     let comp = Array::makei(n, fn(i) { eval_raman_peak(pk, x[i]) })
     for i = 0; i < n; i = i + 1 {
@@ -835,12 +831,11 @@ pub fn fit_raman(
     sst += d * d
   }
   let r_squared = if sst > 0.0 { 1.0 - sse / sst } else { 1.0 }
-  let active_count = @curvefit.active_indices(params).length()
   let dof = n - active_count
   let reduced_chi_sq = if dof > 0 { sse / dof.to_double() } else { sse }
 
   {
-    converged: fit.termination.converged(),
+    converged: fit.converged,
     peaks: fitted_peaks,
     peak_esds,
     peak_areas,

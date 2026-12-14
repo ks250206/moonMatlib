@@ -1,5 +1,6 @@
 import {
-  "CXREN/CBAKD" @linalg,
+  "ks250206/moonScienceCore/matrix",
+  "ks250206/moonScienceCore/linalg",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/math",
   "moonbitlang/core/string",

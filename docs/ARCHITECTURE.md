@@ -3,13 +3,10 @@
 ## Design Principles
 
 - **Pure MoonBit (cross-target)**: No mandatory native FFI so the same codebase runs on Native, Wasm/Wasm-GC (browser), and JS.
-- **MIT-compatible dependency stack (Strategy A)**:
-  - `yyyt0807/curvefit` (Apache-2.0): bounded nonlinear least squares, fixed/free parameters, analytic/numeric Jacobians, covariance & uncertainty diagnostics.
-  - `qchen-fdii-cardc/nlopt4m` (Apache-2.0): QR-based Levenberg-Marquardt and global/constrained optimizers (DE/PSO/Nelder-Mead/SQP).
-  - `CXREN/CBAKD` (Apache-2.0): zero-dependency dense linear algebra (LU, Cholesky, QR, SVD, symmetric eigensolver, `lstsq`).
-  - `Qjoy127/moonspectralprep` (MIT): laboratory spectrum preprocessing (SNIP, AsLS/arPLS, Savitzky-Golay smoothing/derivatives).
-  - `Quietcatalpa/kdtree` (MIT): exact k-d tree with periodic boundary support for neighbor/coordination analysis.
+- **MIT-compatible dependency stack (unified on `moonScienceCore`)**:
+  - `ks250206/moonScienceCore` (MIT): unified Pure MoonBit scientific computing core — dense linear algebra (`matrix`, `linalg`), nonlinear optimization & NNLS (`optimize`), bounded curve fitting with covariance/ESD diagnostics (`fit`), signal & spectral preprocessing (`signal`: Savitzky-Golay, AsLS, SNIP, Shirley, Tougaard, 2D Gaussian/median filters), special functions (`special`: Faddeeva $w(z)$, `erfcx`, `erf`), B-spline interpolation (`interpolate`), and flat-buffer periodic k-d tree (`spatial`).
   - `moonbitlang/x/rational` (Apache-2.0): exact rational arithmetic for symmetry-operation translations.
+  - `riantr/moonbit_image` (MIT): Pure MoonBit PNG/TIFF/JPEG/BMP image encoding/decoding.
 
 ## Package Layout & Phased Roadmap
 
@@ -24,15 +21,15 @@
 ### Phase 2: `xrd` — Powder Diffraction, Rietveld, Le Bail & Total Scattering PDF
 1. **Atomic & Physical Tables**: Elements/ions, Waasmaier-Kirfel / ITC $f_0(s)$ scattering coefficients, anomalous dispersion $f', f''$, characteristic wavelengths (Cu/Mo/Co/Fe $K\alpha_1, K\alpha_2$).
 2. **Kinematical Diffraction Engine**: $hkl$ generation up to $2\theta_{\max}$ (respecting Laue symmetry & systematic absences), reflection multiplicity, complex structure factor $F_{hkl}$ with isotropic/anisotropic Debye-Waller factors, Lorentz-polarization factor, preferred orientation (March-Dollase).
-3. **Profile & Background Functions**: Gaussian, Lorentzian, pseudo-Voigt, Thompson-Cox-Hastings (TCH-pV) with Caglioti $(U, V, W)$ + crystallite size/strain broadening, Finger-Cox-Jephcoat axial asymmetry, Chebyshev polynomial & SNIP (`moonspectralprep`) background.
-4. **Rietveld & Le Bail Refinement Engine**: Space-group-constrained Rietveld refinement (lattice constraints by crystal system, special-position coordinate constraints, **symmetry-constrained anisotropic $U_{ij}$ ADP refinement**, multi-phase Hill-Howard quantification) + **Le Bail (1988)** structureless whole-pattern decomposition via `yyyt0807/curvefit`.
+3. **Profile & Background Functions**: Gaussian, Lorentzian, pseudo-Voigt, Thompson-Cox-Hastings (TCH-pV) with Caglioti $(U, V, W)$ + crystallite size/strain broadening, Finger-Cox-Jephcoat axial asymmetry, Chebyshev polynomial & SNIP (`moonScienceCore/signal`) background.
+4. **Rietveld & Le Bail Refinement Engine**: Space-group-constrained Rietveld refinement (lattice constraints by crystal system, special-position coordinate constraints, **symmetry-constrained anisotropic $U_{ij}$ ADP refinement**, multi-phase Hill-Howard quantification) + **Le Bail (1988)** structureless whole-pattern decomposition via `moonScienceCore/fit`.
 5. **Microstructure & Total Scattering PDF**: Scherrer crystallite size, Williamson-Hall (UDM) size/microstrain separation, TCH-pV microstructure extraction, and X-ray Pair Distribution Function $G(r)$ simulation with finite-$Q_{\max}$ sinc ripples and $Q_{\text{damp}}$.
 
 ### Phase 3: `xps` — X-ray Photoelectron Spectroscopy Analysis
-1. **Spectrum Model & Preprocessing**: Binding/kinetic energy axis handling (monochromated Al $K\alpha$ / Mg $K\alpha$), smoothing & derivative helpers via `moonspectralprep`, charge referencing (e.g. C 1s shift).
+1. **Spectrum Model & Preprocessing**: Binding/kinetic energy axis handling (monochromated Al $K\alpha$ / Mg $K\alpha$), smoothing & derivative helpers via `moonScienceCore/signal`, charge referencing (e.g. C 1s shift).
 2. **Background Models**: Linear, iterative Shirley, and Tougaard (universal 2/3-parameter cross-section) background subtraction.
 3. **Peak Lineshapes & Special Functions**: Faddeeva $w(z)$ -> exact Voigt, GL(m) / SGL(m), Doniach-Sunjic & LA($\alpha, \beta, m$) asymmetric metal peaks.
-4. **Constrained Multi-Peak Fitting & Quantification**: Spin-orbit doublet constraints (area ratio, $\Delta E$, linked FWHM), bounded nonlinear least squares via `yyyt0807/curvefit`, and atomic concentration quantification via Scofield/Wagner RSFs, plus XY/CSV/VAMAS parsers.
+4. **Constrained Multi-Peak Fitting & Quantification**: Spin-orbit doublet constraints (area ratio, $\Delta E$, linked FWHM), bounded nonlinear least squares via `moonScienceCore/fit`, and atomic concentration quantification via Scofield/Wagner RSFs, plus XY/CSV/VAMAS parsers.
 
 ### Phase 4: `tem` — Electron Diffraction (SAED) & Stereographic Projection
 1. **Relativistic Electron Scattering**: Exact relativistic $\lambda_e(V)$ and Mott-Bethe $f_e(s)$ from Waasmaier-Kirfel X-ray tables.

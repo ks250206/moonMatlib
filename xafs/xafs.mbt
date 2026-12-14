@@ -238,12 +238,13 @@ fn fit_poly_centered(
       up *= u
     }
   }
-  let a_mat = @linalg.Matrix::new(n, m, a_data)
-  let b_vec = @linalg.Vector::new(ys)
-  let sol = @linalg.lstsq(a_mat, b_vec) catch {
+  let a_mat = @matrix.Matrix::new(n, m, a_data) catch {
+    _ => raise FitFailed("polynomial least-squares matrix build failed")
+  }
+  let sol = @linalg.lstsq(a_mat, ys) catch {
     _ => raise FitFailed("polynomial least-squares fit failed")
   }
-  Array::makei(m, fn(j) { sol.get(j) })
+  sol.x
 }
 
 ///|
@@ -628,7 +629,7 @@ pub fn fit_xanes_lcf(
   if n < m + 2 {
     raise InvalidRange("too few XANES points in [e_min, e_max] for LCF")
   }
-  let params : Array[@curvefit.Parameter] = []
+  let params : Array[@fit.Parameter] = []
   let use_softmax = constrain_sum_one && m > 1
   let n_free_w = if use_softmax {
     m - 1
@@ -643,11 +644,11 @@ pub fn fit_xanes_lcf(
     // w_j = exp(z_j) / sum_l exp(z_l) guarantees w_j >= 0 and sum(w_j) == 1 smoothly everywhere.
     for j = 0; j < m - 1; j = j + 1 {
       params.push(
-        @curvefit.parameter(
+        @fit.Parameter::new(
           "logit_\{std_names[j]}",
           0.0,
-          lower=-20.0,
-          upper=20.0,
+          min=-20.0,
+          max=20.0,
           scale=1.0,
         ),
       )
@@ -656,11 +657,11 @@ pub fn fit_xanes_lcf(
     let init_w = 1.0 / m.to_double()
     for j = 0; j < m; j = j + 1 {
       params.push(
-        @curvefit.parameter(
+        @fit.Parameter::new(
           "w_\{std_names[j]}",
           init_w,
-          lower=0.0,
-          upper=2.0,
+          min=0.0,
+          max=2.0,
           scale=0.2,
         ),
       )
@@ -668,12 +669,12 @@ pub fn fit_xanes_lcf(
   }
   let idx_de = params.length()
   params.push(
-    @curvefit.parameter(
+    @fit.Parameter::new(
       "delta_e",
       0.0,
-      lower=-5.0,
-      upper=5.0,
-      fixed=!fit_energy_shift,
+      min=-5.0,
+      max=5.0,
+      vary=fit_energy_shift,
       scale=0.5,
     ),
   )
@@ -723,31 +724,25 @@ pub fn fit_xanes_lcf(
     res
   }
 
-  let base_opts = @curvefit.default_options()
-  let opts : @curvefit.Options = {
-    ..base_opts,
-    max_iterations: 400,
-    max_evaluations: 12000,
-    gradient_tolerance: 1.0e-12,
-    step_tolerance: 1.0e-12,
-    cost_tolerance: 1.0e-14,
-  }
   let (ws, de, converged, esds) = if n_free_w == 0 && !fit_energy_shift {
     ([1.0], 0.0, true, [0.0])
   } else {
-    let fit = match @curvefit.solve(params, residual_fn, options=opts) {
-      Ok(r) => r
-      Err(e) =>
-        raise FitFailed(
-          "XANES LCF curvefit failed: \{curvefit_error_message(e)}",
-        )
+    let fit = @fit.fit_array(
+      params,
+      residual_fn,
+      max_iter=400,
+      ftol=1.0e-14,
+      xtol=1.0e-12,
+      gtol=1.0e-12,
+    ) catch {
+      e => raise FitFailed("XANES LCF fit failed: \{e}")
     }
     let w_fit = extract_weights(fit.values)
     let de_fit = fit.values[idx_de]
     let w_esds = compute_lcf_weight_esds(
       fit_e, fit_y, standards, w_fit, de_fit, constrain_sum_one, fit_energy_shift,
     )
-    (w_fit, de_fit, fit.termination.converged(), w_esds)
+    (w_fit, de_fit, fit.converged, w_esds)
   }
   let y_calc : Array[Double] = Array::make(n, 0.0)
   let resids : Array[Double] = Array::make(n, 0.0)

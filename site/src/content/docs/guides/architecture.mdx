@@ -126,31 +126,27 @@ The internal dependency graph is strictly acyclic and cleanly layered so you can
 
 ### Per-Package Internal & External Dependencies
 
-| Layer | Package | Internal `moonMatlib` Dependencies | External `mooncakes` Dependencies | Targets |
+| Layer | Package | Internal `moonMatlib` Dependencies | External Dependencies | Targets |
 | :--- | :--- | :--- | :--- | :--- |
-| Layer 0 | `crystal` | None | `CXREN/CBAKD`, `Quietcatalpa/kdtree`, `moonbitlang/x/rational` | All (`wasm-gc`, `wasm`, `js`, `native`) |
-| Layer 0 | `xps` | None | `Qjoy127/moonspectralprep`, `yyyt0807/curvefit` | All |
-| Layer 0 | `xafs` | None | `CXREN/CBAKD`, `yyyt0807/curvefit` | All |
-| Layer 0 | `raman` | None | `Qjoy127/moonspectralprep`, `yyyt0807/curvefit` | All |
-| Layer 0 | `eis` | None | `CXREN/CBAKD`, `yyyt0807/curvefit` | All |
-| Layer 0 | `afm` | None | `CXREN/CBAKD` | All |
-| Layer 0 | `sem` | None | `riantr/moonbit_image` | `+native+js+wasm-gc` |
-| Layer 1 | `xrd` | `crystal` | `Qjoy127/moonspectralprep`, `yyyt0807/curvefit` | All |
-| Layer 1 | `xrr` | `crystal` | `yyyt0807/curvefit` | All |
+| Layer 0 | `crystal` | None | `ks250206/moonScienceCore` (`matrix`, `linalg`, `spatial`), `moonbitlang/x/rational` | All (`wasm-gc`, `wasm`, `js`, `native`) |
+| Layer 0 | `xps` | None | `ks250206/moonScienceCore` (`signal`, `special`, `fit`) | All |
+| Layer 0 | `xafs` | None | `ks250206/moonScienceCore` (`matrix`, `linalg`, `interpolate`, `fit`) | All |
+| Layer 0 | `raman` | None | `ks250206/moonScienceCore` (`signal`, `fit`) | All |
+| Layer 0 | `eis` | None | `ks250206/moonScienceCore` (`matrix`, `linalg`, `optimize`, `fit`) | All |
+| Layer 0 | `afm` | None | `ks250206/moonScienceCore` (`matrix`, `linalg`) | All |
+| Layer 0 | `sem` | None | `ks250206/moonScienceCore` (`matrix`, `signal`), `riantr/moonbit_image` | `+native+js+wasm-gc` |
+| Layer 1 | `xrd` | `crystal` | `ks250206/moonScienceCore` (`matrix`, `linalg`, `signal`, `fit`) | All |
+| Layer 1 | `xrr` | `crystal` | `ks250206/moonScienceCore` (`special`, `fit`) | All |
 | Layer 2 | `tem` | `crystal`, `xrd` | None | All |
 | Layer 3 | `plot` | All 10 domain packages | `riantr/moonbit_image` | `+native+js+wasm-gc` |
 
-### MIT / Apache-2.0 `mooncakes` Dependency Stack
+### MIT / Apache-2.0 Dependency Stack
 
-`moonMatlib` is licensed under **MIT** and builds exclusively on permissive pure-MoonBit packages:
+`moonMatlib` is licensed under **MIT** and builds exclusively on permissive pure-MoonBit packages, unified on `ks250206/moonScienceCore` for all numerical computing:
 
 | Dependency | Version | License | Role in `moonMatlib` |
 | :--- | :--- | :--- | :--- |
-| `yyyt0807/curvefit` | `0.2.1` | Apache-2.0 | Bounded weighted Levenberg–Marquardt least squares, Jacobians, covariance matrices, and ESDs (`xrd`, `xrr`, `xps`, `xafs`, `raman`, `eis`) |
-| `qchen-fdii-cardc/nlopt4m` | `0.1.0` | Apache-2.0 | Global and constrained nonlinear optimizers available in the workspace stack |
-| `CXREN/CBAKD` | `0.1.0` | Apache-2.0 | Pure-MoonBit dense linear algebra: LU, Cholesky, QR, SVD, symmetric eigensolver, `lstsq` (`crystal`, `xafs`, `eis`, `afm`) |
-| `Qjoy127/moonspectralprep` | `0.2.0` | MIT | Spectral preprocessing: SNIP, AsLS/arPLS baselines, Savitzky–Golay smoothing & derivatives (`xrd`, `xps`, `raman`) |
-| `Quietcatalpa/kdtree` | `0.2.0` | MIT | Periodic k-d tree spatial indexing for neighbor and coordination analysis (`crystal`) |
+| `ks250206/moonScienceCore` | `0.1.0` | MIT | Unified scientific computing core: dense linear algebra (`matrix`, `linalg`), nonlinear optimization & Lawson–Hanson NNLS (`optimize`), bounded curve fitting with covariance/ESDs (`fit`), spectral & 2D signal processing (`signal`), Faddeeva/$w(z)$/error functions (`special`), B-spline bases (`interpolate`), and flat-buffer periodic k-d tree (`spatial`) |
 | `riantr/moonbit_image` | `0.3.15` | MIT | Pure-MoonBit TIFF / PNG / JPEG / BMP decoding and encoding (`sem`, `plot`) |
 | `moonbitlang/x` | `0.5.10` | Apache-2.0 | `rational` (`Rational[Int64]` for exact crystallographic translations in `crystal`); `fs` (CLI file I/O in `examples/pub_figure`) |
 

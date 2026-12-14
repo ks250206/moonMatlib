@@ -591,17 +591,6 @@ fn build_cnls_weights(
 }
 
 ///|
-fn map_curvefit_err(e : @curvefit.FitError) -> String {
-  match e {
-    @curvefit.InvalidParameter(m) => "invalid parameter: \{m}"
-    @curvefit.InvalidOptions(m) => "invalid options: \{m}"
-    @curvefit.InvalidData(m) => "invalid data: \{m}"
-    @curvefit.InvalidResidual(m) => "invalid residual: \{m}"
-    @curvefit.InvalidJacobian(m) => "invalid jacobian: \{m}"
-  }
-}
-
-///|
 fn compute_eis_fit_stats(
   spec : EisSpectrum,
   z_calc : EisSpectrum,
@@ -648,32 +637,32 @@ pub fn fit_randles(
   let weights = build_cnls_weights(spec, modulus_weight)
   // Optimize ln(q_dl) internally for smooth multi-decade scaling and strict positivity.
   let ln_q0 = @math.ln(initial.q_dl)
-  let params : Array[@curvefit.Parameter] = [
-    @curvefit.parameter(
+  let params : Array[@fit.Parameter] = [
+    @fit.Parameter::new(
       "r_s",
       initial.r_s,
-      lower=0.0,
+      min=0.0,
       scale=if initial.r_s > 1.0e-3 { initial.r_s } else { 1.0 },
     ),
-    @curvefit.parameter(
+    @fit.Parameter::new(
       "r_ct",
       initial.r_ct,
-      lower=0.0,
+      min=0.0,
       scale=if initial.r_ct > 1.0e-3 { initial.r_ct } else { 1.0 },
     ),
-    @curvefit.parameter("ln_q_dl", ln_q0, lower=-40.0, upper=5.0, scale=1.0),
-    @curvefit.parameter(
+    @fit.Parameter::new("ln_q_dl", ln_q0, min=-40.0, max=5.0, scale=1.0),
+    @fit.Parameter::new(
       "alpha_dl",
       initial.alpha_dl,
-      lower=if initial.alpha_dl < 0.05 { initial.alpha_dl } else { 0.05 },
-      upper=1.0,
+      min=if initial.alpha_dl < 0.05 { initial.alpha_dl } else { 0.05 },
+      max=1.0,
       scale=0.1,
     ),
-    @curvefit.parameter(
+    @fit.Parameter::new(
       "sigma_w",
       initial.sigma_w,
-      lower=0.0,
-      fixed=!refine_warburg,
+      min=0.0,
+      vary=refine_warburg,
       scale=if initial.sigma_w > 1.0e-3 { initial.sigma_w } else { 1.0 },
     ),
   ]
@@ -691,18 +680,17 @@ pub fn fit_randles(
     }
     res
   }
-  let base_opts = @curvefit.default_options()
-  let opts : @curvefit.Options = {
-    ..base_opts,
-    max_iterations: 400,
-    max_evaluations: 12000,
-    gradient_tolerance: 1.0e-12,
-    step_tolerance: 1.0e-12,
-    cost_tolerance: 1.0e-14,
-  }
-  let fit = match @curvefit.solve(params, residual_fn, weights~, options=opts) {
-    Ok(r) => r
-    Err(e) => raise FitFailed("Randles CNLS failed: \{map_curvefit_err(e)}")
+  let amp_weights = Array::makei(weights.length(), fn(i) { weights[i].sqrt() })
+  let fit = @fit.fit_array(
+    params,
+    residual_fn,
+    weights=amp_weights,
+    max_iter=400,
+    ftol=1.0e-14,
+    xtol=1.0e-12,
+    gtol=1.0e-12,
+  ) catch {
+    e => raise FitFailed("Randles CNLS failed: \{e}")
   }
   let fitted : RandlesParams = {
     r_s: fit.values[0],
@@ -711,18 +699,15 @@ pub fn fit_randles(
     alpha_dl: fit.values[3],
     sigma_w: fit.values[4],
   }
-  let esds = match fit.standard_errors {
-    Some(se) =>
-      // Delta method: esd(q) = q * esd(ln q)
-      [se[0], se[1], fitted.q_dl * se[2], se[3], se[4]]
-    None => [0.0, 0.0, 0.0, 0.0, 0.0]
-  }
+  let se = fit.std_errors
+  // Delta method: esd(q) = q * esd(ln q)
+  let esds = [se[0], se[1], fitted.q_dl * se[2], se[3], se[4]]
   let z_calc = simulate_circuit(fitted.to_circuit(), spec.freq_hz)
   let (chi_sq, r_factor, residuals_re, residuals_im) = compute_eis_fit_stats(
     spec, z_calc, weights,
   )
   {
-    converged: fit.termination.converged(),
+    converged: fit.converged,
     params: fitted,
     esds,
     z_calc,
@@ -757,58 +742,58 @@ pub fn fit_dual_rc(
   let n = spec.length()
   let omegas = Array::makei(n, fn(i) { TWO_PI * spec.freq_hz[i] })
   let weights = build_cnls_weights(spec, modulus_weight)
-  let params : Array[@curvefit.Parameter] = [
-    @curvefit.parameter(
+  let params : Array[@fit.Parameter] = [
+    @fit.Parameter::new(
       "r_s",
       initial.r_s,
-      lower=0.0,
+      min=0.0,
       scale=if initial.r_s > 1.0e-3 { initial.r_s } else { 1.0 },
     ),
-    @curvefit.parameter(
+    @fit.Parameter::new(
       "r1",
       initial.r1,
-      lower=0.0,
+      min=0.0,
       scale=if initial.r1 > 1.0e-3 { initial.r1 } else { 1.0 },
     ),
-    @curvefit.parameter(
+    @fit.Parameter::new(
       "ln_q1",
       @math.ln(initial.q1),
-      lower=-40.0,
-      upper=5.0,
+      min=-40.0,
+      max=5.0,
       scale=1.0,
     ),
-    @curvefit.parameter(
+    @fit.Parameter::new(
       "a1",
       initial.a1,
-      lower=if initial.a1 < 0.05 { initial.a1 } else { 0.05 },
-      upper=1.0,
+      min=if initial.a1 < 0.05 { initial.a1 } else { 0.05 },
+      max=1.0,
       scale=0.1,
     ),
-    @curvefit.parameter(
+    @fit.Parameter::new(
       "r2",
       initial.r2,
-      lower=0.0,
+      min=0.0,
       scale=if initial.r2 > 1.0e-3 { initial.r2 } else { 1.0 },
     ),
-    @curvefit.parameter(
+    @fit.Parameter::new(
       "ln_q2",
       @math.ln(initial.q2),
-      lower=-40.0,
-      upper=5.0,
+      min=-40.0,
+      max=5.0,
       scale=1.0,
     ),
-    @curvefit.parameter(
+    @fit.Parameter::new(
       "a2",
       initial.a2,
-      lower=if initial.a2 < 0.05 { initial.a2 } else { 0.05 },
-      upper=1.0,
+      min=if initial.a2 < 0.05 { initial.a2 } else { 0.05 },
+      max=1.0,
       scale=0.1,
     ),
-    @curvefit.parameter(
+    @fit.Parameter::new(
       "sigma_w",
       initial.sigma_w,
-      lower=0.0,
-      fixed=!refine_warburg,
+      min=0.0,
+      vary=refine_warburg,
       scale=if initial.sigma_w > 1.0e-3 { initial.sigma_w } else { 1.0 },
     ),
   ]
@@ -829,18 +814,17 @@ pub fn fit_dual_rc(
     }
     res
   }
-  let base_opts = @curvefit.default_options()
-  let opts : @curvefit.Options = {
-    ..base_opts,
-    max_iterations: 500,
-    max_evaluations: 18000,
-    gradient_tolerance: 1.0e-12,
-    step_tolerance: 1.0e-12,
-    cost_tolerance: 1.0e-14,
-  }
-  let fit = match @curvefit.solve(params, residual_fn, weights~, options=opts) {
-    Ok(r) => r
-    Err(e) => raise FitFailed("Dual-RC CNLS failed: \{map_curvefit_err(e)}")
+  let amp_weights = Array::makei(weights.length(), fn(i) { weights[i].sqrt() })
+  let fit = @fit.fit_array(
+    params,
+    residual_fn,
+    weights=amp_weights,
+    max_iter=500,
+    ftol=1.0e-14,
+    xtol=1.0e-12,
+    gtol=1.0e-12,
+  ) catch {
+    e => raise FitFailed("Dual-RC CNLS failed: \{e}")
   }
   let fitted : DualRcParams = {
     r_s: fit.values[0],
@@ -852,26 +836,23 @@ pub fn fit_dual_rc(
     a2: fit.values[6],
     sigma_w: fit.values[7],
   }
-  let esds = match fit.standard_errors {
-    Some(se) =>
-      [
-        se[0],
-        se[1],
-        fitted.q1 * se[2],
-        se[3],
-        se[4],
-        fitted.q2 * se[5],
-        se[6],
-        se[7],
-      ]
-    None => [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-  }
+  let se = fit.std_errors
+  let esds = [
+    se[0],
+    se[1],
+    fitted.q1 * se[2],
+    se[3],
+    se[4],
+    fitted.q2 * se[5],
+    se[6],
+    se[7],
+  ]
   let z_calc = simulate_circuit(fitted.to_circuit(), spec.freq_hz)
   let (chi_sq, r_factor, residuals_re, residuals_im) = compute_eis_fit_stats(
     spec, z_calc, weights,
   )
   {
-    converged: fit.termination.converged(),
+    converged: fit.converged,
     params: fitted,
     esds,
     z_calc,
@@ -974,46 +955,49 @@ fn fit_lin_kk_fixed(
     (if include_capacitance { 1 } else { 0 }) +
     (if include_inductance { 1 } else { 0 })
   let rows = 2 * n + cols
-  let a = @linalg.Matrix::zeros(rows, cols)
-  let b = @linalg.Vector::zeros(rows)
+  let a = @matrix.Matrix::zeros(rows, cols) catch {
+    _ => raise FitFailed("Lin-KK matrix allocation failed")
+  }
+  let b = Array::make(rows, 0.0)
   for i = 0; i < n; i = i + 1 {
     let w = TWO_PI * spec.freq_hz[i]
     let inv_mag = 1.0 / (if mags[i] > 1.0e-12 { mags[i] } else { 1.0e-12 })
     // Real part row
-    a.set(i, 0, inv_mag)
-    b.set(i, spec.z_re[i] * inv_mag)
+    a.unsafe_set(i, 0, inv_mag)
+    b[i] = spec.z_re[i] * inv_mag
     // Imaginary part row
-    a.set(n + i, 0, 0.0)
-    b.set(n + i, spec.z_im[i] * inv_mag)
+    a.unsafe_set(n + i, 0, 0.0)
+    b[n + i] = spec.z_im[i] * inv_mag
     for k = 0; k < num_rc; k = k + 1 {
       let wt = w * tau_s[k]
       let denom = 1.0 + wt * wt
-      a.set(i, k + 1, inv_mag / denom)
-      a.set(n + i, k + 1, -inv_mag * wt / denom)
+      a.unsafe_set(i, k + 1, inv_mag / denom)
+      a.unsafe_set(n + i, k + 1, -inv_mag * wt / denom)
     }
     if include_capacitance {
       // Causal series capacitance: Re = 0, Im = -(w_min / w)
-      a.set(i, idx_cap, 0.0)
-      a.set(n + i, idx_cap, -inv_mag * (w_min / w))
+      a.unsafe_set(i, idx_cap, 0.0)
+      a.unsafe_set(n + i, idx_cap, -inv_mag * (w_min / w))
     }
     if include_inductance {
       // Causal series inductance: Re = 0, Im = +(w / w_max)
-      a.set(i, idx_ind, 0.0)
-      a.set(n + i, idx_ind, inv_mag * (w / w_max))
+      a.unsafe_set(i, idx_ind, 0.0)
+      a.unsafe_set(n + i, idx_ind, inv_mag * (w / w_max))
     }
   }
   let ridge = 1.0e-9
   for j = 0; j < cols; j = j + 1 {
-    a.set(2 * n + j, j, ridge)
-    b.set(2 * n + j, 0.0)
+    a.unsafe_set(2 * n + j, j, ridge)
+    b[2 * n + j] = 0.0
   }
-  let x = @linalg.lstsq(a, b) catch {
+  let sol = @linalg.lstsq(a, b) catch {
     _ => raise FitFailed("Lin-KK linear least-squares solve failed")
   }
-  let r_inf = x.get(0)
-  let r_elements = Array::makei(num_rc, fn(k) { x.get(k + 1) })
-  let x_cap = if include_capacitance { x.get(idx_cap) } else { 0.0 }
-  let x_ind = if include_inductance { x.get(idx_ind) } else { 0.0 }
+  let x = sol.x
+  let r_inf = x[0]
+  let r_elements = Array::makei(num_rc, fn(k) { x[k + 1] })
+  let x_cap = if include_capacitance { x[idx_cap] } else { 0.0 }
+  let x_ind = if include_inductance { x[idx_ind] } else { 0.0 }
   let l_series = if include_inductance { x_ind / w_max } else { 0.0 }
   let c_series = if include_capacitance && x_cap.abs() > 1.0e-18 {
     1.0 / (w_min * x_cap)
@@ -1154,221 +1138,6 @@ pub fn kramers_kronig_check(
 }
 
 ///|
-/// Solves symmetric positive-definite `h * x = rhs` (`n x n` row-major) via Cholesky `L * L^T = H`.
-fn solve_spd_cholesky(
-  h : Array[Double],
-  rhs : Array[Double],
-  n : Int32,
-) -> Array[Double]? {
-  let l = Array::make(n * n, 0.0)
-  for i = 0; i < n; i = i + 1 {
-    for j = 0; j <= i; j = j + 1 {
-      let mut s = h[i * n + j]
-      for k = 0; k < j; k = k + 1 {
-        s -= l[i * n + k] * l[j * n + k]
-      }
-      if i == j {
-        if s <= 1.0e-24 {
-          // Tiny Tikhonov jitter for near-singular subproblem
-          let diag = h[i * n + i].abs()
-          let jitter = if diag > 1.0 { 1.0e-14 * diag } else { 1.0e-14 }
-          let s2 = s + jitter
-          if s2 <= 0.0 {
-            return None
-          }
-          l[i * n + i] = s2.sqrt()
-        } else {
-          l[i * n + i] = s.sqrt()
-        }
-      } else {
-        l[i * n + j] = s / l[j * n + j]
-      }
-    }
-  }
-  // Forward substitution L * y = rhs
-  let y = Array::make(n, 0.0)
-  for i = 0; i < n; i = i + 1 {
-    let mut s = rhs[i]
-    for k = 0; k < i; k = k + 1 {
-      s -= l[i * n + k] * y[k]
-    }
-    y[i] = s / l[i * n + i]
-  }
-  // Back substitution L^T * x = y
-  let x = Array::make(n, 0.0)
-  for i = n - 1; i >= 0; i = i - 1 {
-    let mut s = y[i]
-    for k = i + 1; k < n; k = k + 1 {
-      s -= l[k * n + i] * x[k]
-    }
-    x[i] = s / l[i * n + i]
-  }
-  Some(x)
-}
-
-///|
-/// Lawson-Hanson active-set NNLS solver for `min_{x_0 in R, x_{1..p-1} >= 0} 0.5 * ||A x - b||_2^2`.
-/// Keeps `x_0` (`R_inf`) unconstrained in the passive set while enforcing strict non-negativity
-/// `gamma_j = x_{j+1} >= 0` for all relaxation-time bins.
-fn nnls_free_first(
-  a : @linalg.Matrix,
-  b : @linalg.Vector,
-) -> Array[Double] raise EisError {
-  let rows = a.rows()
-  let cols = a.cols()
-  // Precompute normal equations H = A^T A and g0 = A^T b
-  let h = Array::make(cols * cols, 0.0)
-  let g0 = Array::make(cols, 0.0)
-  for r = 0; r < rows; r = r + 1 {
-    let br = b.get(r)
-    for j = 0; j < cols; j = j + 1 {
-      let arj = a.get(r, j)
-      if arj == 0.0 {
-        continue
-      }
-      g0[j] += arj * br
-      for k = j; k < cols; k = k + 1 {
-        let ark = a.get(r, k)
-        if ark != 0.0 {
-          h[j * cols + k] += arj * ark
-        }
-      }
-    }
-  }
-  for j = 0; j < cols; j = j + 1 {
-    for k = 0; k < j; k = k + 1 {
-      h[j * cols + k] = h[k * cols + j]
-    }
-  }
-  let mut g_scale = 1.0
-  for j = 0; j < cols; j = j + 1 {
-    let ag = g0[j].abs()
-    if ag > g_scale {
-      g_scale = ag
-    }
-  }
-  let tol = 1.0e-10 * g_scale
-  let passive = Array::make(cols, false)
-  passive[0] = true
-  let x = Array::make(cols, 0.0)
-  if h[0] > 1.0e-18 {
-    x[0] = g0[0] / h[0]
-  }
-  let max_outer = 6 * cols
-  for _outer = 0; _outer < max_outer; _outer = _outer + 1 {
-    // Negative gradient w = g0 - H * x for active-set variables j >= 1
-    let mut best_j = -1
-    let mut best_w = tol
-    for j = 1; j < cols; j = j + 1 {
-      if passive[j] {
-        continue
-      }
-      let mut hx = 0.0
-      for k = 0; k < cols; k = k + 1 {
-        if passive[k] {
-          hx += h[j * cols + k] * x[k]
-        }
-      }
-      let wj = g0[j] - hx
-      if wj > best_w {
-        best_w = wj
-        best_j = j
-      }
-    }
-    if best_j < 0 {
-      break
-    }
-    passive[best_j] = true
-    let max_inner = 6 * cols
-    for _inner = 0; _inner < max_inner; _inner = _inner + 1 {
-      let p_idx : Array[Int32] = []
-      for j = 0; j < cols; j = j + 1 {
-        if passive[j] {
-          p_idx.push(j)
-        }
-      }
-      let np = p_idx.length()
-      let h_sub = Array::make(np * np, 0.0)
-      let g_sub = Array::make(np, 0.0)
-      for ii = 0; ii < np; ii = ii + 1 {
-        let ji = p_idx[ii]
-        g_sub[ii] = g0[ji]
-        for jj = 0; jj < np; jj = jj + 1 {
-          h_sub[ii * np + jj] = h[ji * cols + p_idx[jj]]
-        }
-      }
-      let s_sub = match solve_spd_cholesky(h_sub, g_sub, np) {
-        Some(sol) => sol
-        None => raise FitFailed("DRT NNLS Cholesky subproblem failed")
-      }
-      let s = Array::make(cols, 0.0)
-      for ii = 0; ii < np; ii = ii + 1 {
-        s[p_idx[ii]] = s_sub[ii]
-      }
-      let mut all_pos = true
-      for ii = 0; ii < np; ii = ii + 1 {
-        let j = p_idx[ii]
-        if j > 0 && s[j] <= 0.0 {
-          all_pos = false
-          break
-        }
-      }
-      if all_pos {
-        for j = 0; j < cols; j = j + 1 {
-          x[j] = s[j]
-        }
-        break
-      }
-      // Compute maximum feasible step alpha in [0, 1] along x -> s
-      let mut alpha = 1.0
-      for ii = 0; ii < np; ii = ii + 1 {
-        let j = p_idx[ii]
-        if j > 0 && s[j] <= 0.0 {
-          let denom = x[j] - s[j]
-          if denom > 1.0e-18 {
-            let ratio = x[j] / denom
-            if ratio < alpha {
-              alpha = ratio
-            }
-          } else {
-            alpha = 0.0
-          }
-        }
-      }
-      for j = 0; j < cols; j = j + 1 {
-        x[j] = x[j] + alpha * (s[j] - x[j])
-      }
-      let mut dropped = false
-      for ii = 0; ii < np; ii = ii + 1 {
-        let j = p_idx[ii]
-        if j > 0 && x[j] <= 1.0e-14 {
-          x[j] = 0.0
-          passive[j] = false
-          dropped = true
-        }
-      }
-      if !dropped {
-        // Numerical guard against zero-progress cycling
-        for ii = 0; ii < np; ii = ii + 1 {
-          let j = p_idx[ii]
-          if j > 0 && s[j] <= 0.0 {
-            x[j] = 0.0
-            passive[j] = false
-          }
-        }
-        break
-      }
-    }
-  }
-  for j = 1; j < cols; j = j + 1 {
-    if x[j] < 0.0 {
-      x[j] = 0.0
-    }
-  }
-  x
-}
-
-///|
 /// Result of Distribution of Relaxation Times (DRT) inversion.
 #derive(Debug)
 pub(all) struct DrtResult {
@@ -1420,35 +1189,43 @@ pub fn compute_drt(
   // 2*n data rows + (num_tau - 2) 2nd-order smoothness rows + 2 boundary damping rows
   let n_smooth = num_tau - 2
   let rows = 2 * n + n_smooth + 2
-  let a = @linalg.Matrix::zeros(rows, cols)
-  let b = @linalg.Vector::zeros(rows)
+  let a = @matrix.Matrix::zeros(rows, cols) catch {
+    _ => raise FitFailed("DRT matrix allocation failed")
+  }
+  let b = Array::make(rows, 0.0)
   for i = 0; i < n; i = i + 1 {
     let w = TWO_PI * spec.freq_hz[i]
-    a.set(i, 0, 1.0)
-    b.set(i, spec.z_re[i])
-    a.set(n + i, 0, 0.0)
-    b.set(n + i, spec.z_im[i])
+    a.unsafe_set(i, 0, 1.0)
+    b[i] = spec.z_re[i]
+    a.unsafe_set(n + i, 0, 0.0)
+    b[n + i] = spec.z_im[i]
     for j = 0; j < num_tau; j = j + 1 {
       let wt = w * tau_s[j]
       let denom = 1.0 + wt * wt
       let qj = quad_w[j]
-      a.set(i, j + 1, qj / denom)
-      a.set(n + i, j + 1, -qj * wt / denom)
+      a.unsafe_set(i, j + 1, qj / denom)
+      a.unsafe_set(n + i, j + 1, -qj * wt / denom)
     }
   }
   let sqrt_lam = lambda_reg.sqrt()
   for j = 0; j < n_smooth; j = j + 1 {
     let row = 2 * n + j
-    a.set(row, j + 1, sqrt_lam)
-    a.set(row, j + 2, -2.0 * sqrt_lam)
-    a.set(row, j + 3, sqrt_lam)
-    b.set(row, 0.0)
+    a.unsafe_set(row, j + 1, sqrt_lam)
+    a.unsafe_set(row, j + 2, -2.0 * sqrt_lam)
+    a.unsafe_set(row, j + 3, sqrt_lam)
+    b[row] = 0.0
   }
   // Gentle boundary damping at tau_min and tau_max suppresses edge oscillation and guarantees full rank.
   let edge_w = 0.1 * sqrt_lam
-  a.set(2 * n + n_smooth, 1, edge_w)
-  a.set(2 * n + n_smooth + 1, num_tau, edge_w)
-  let x = nnls_free_first(a, b)
+  a.unsafe_set(2 * n + n_smooth, 1, edge_w)
+  a.unsafe_set(2 * n + n_smooth + 1, num_tau, edge_w)
+  let nnls_res = @optimize.nnls(a, b, free_cols=[0]) catch {
+    e => raise FitFailed("DRT NNLS solve failed: \{e}")
+  }
+  if !nnls_res.converged {
+    raise FitFailed("DRT NNLS solver did not converge")
+  }
+  let x = nnls_res.x
   let r_inf = x[0]
   let gamma = Array::makei(num_tau, fn(j) { x[j + 1] })
   let z_calc_re = Array::make(n, 0.0)

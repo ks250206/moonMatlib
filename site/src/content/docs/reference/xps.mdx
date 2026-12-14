@@ -642,7 +642,7 @@ pub fn XpsSpectrum::smooth_savgol(
 ) -> XpsSpectrum raise XpsError
 ```
 
-Applies Savitzky–Golay polynomial smoothing (`derivative = 0`) or physical-coordinate differentiation (`derivative = 1` or `2`) via `Qjoy127/moonspectralprep`. Raises `InvalidSpectrum` if `window` is not a valid odd window size $\le \text{length}$ or `degree` is incompatible.
+Applies Savitzky–Golay polynomial smoothing (`derivative = 0`) or physical-coordinate differentiation (`derivative = 1` or `2`) via `ks250206/moonScienceCore/signal`. Raises `InvalidSpectrum` if `window` is not a valid odd window size $\le \text{length}$ or `degree` is incompatible.
 
 ```moonbit
 let smoothed = spec.smooth_savgol(window=9, degree=3, derivative=0)

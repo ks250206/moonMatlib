@@ -81,7 +81,7 @@ pub(all) suberror RamanError {
 | --- | --- |
 | `InvalidSpectrum(String)` | Array lengths mismatch, fewer than 2 points, non-finite values, non-monotonic shift axis, or non-positive laser/scattered wavelengths. |
 | `InvalidRange(String)` | Invalid cropping window, step size, smoothing/baseline parameters, negative/zero intensities or FWHM, or out-of-range physical inputs. |
-| `FitFailed(String)` | Nonlinear least-squares deconvolution (`fit_raman`) fails to initialize or solve via `@curvefit.solve`. |
+| `FitFailed(String)` | Nonlinear least-squares deconvolution (`fit_raman`) fails to initialize or solve via `@fit.fit_array`. |
 
 ---
 
@@ -195,7 +195,7 @@ pub(all) struct RamanFitResult {
 
 | Field | Type | Unit | Description |
 | --- | --- | --- | --- |
-| `converged` | `Bool` | — | Whether `@curvefit.solve` reached convergence criteria. |
+| `converged` | `Bool` | — | Whether `@fit.fit_array` reached convergence criteria. |
 | `peaks` | `Array[RamanPeakSpec]` | — | Refined peak parameters in the same order as `initial_peaks`. |
 | `peak_esds` | `Array[RamanPeakEsd]` | — | Per-peak 1-$\sigma$ parameter uncertainties. |
 | `peak_areas` | `Array[Double]` | $\text{a.u.}\cdot\text{cm}^{-1}$ | Integrated area of each fitted peak (analytic for symmetric peaks; numerical trapezoidal integration over the fit window for `BwfFano`). |
@@ -361,7 +361,7 @@ pub fn estimate_baseline_asls(
 ) -> Array[Double] raise RamanError
 ```
 
-Estimates a smooth fluorescence/background baseline via **Asymmetric Least Squares (AsLS)** (Eilers & Boelens, backed by `Qjoy127/moonspectralprep`). Larger `lam` ($10^3$–$10^7$) yields smoother baselines; smaller `p` ($0.001$–$0.05$) penalizes positive peak excursions more asymmetrically so the baseline tracks the lower envelope.
+Estimates a smooth fluorescence/background baseline via **Asymmetric Least Squares (AsLS)** (Eilers & Boelens, backed by `ks250206/moonScienceCore/signal`). Larger `lam` ($10^3$–$10^7$) yields smoother baselines; smaller `p` ($0.001$–$0.05$) penalizes positive peak excursions more asymmetrically so the baseline tracks the lower envelope.
 
 ```moonbit
 let bg = @raman.estimate_baseline_asls(
@@ -587,7 +587,7 @@ pub fn fit_raman(
 ) -> RamanFitResult raise RamanError
 ```
 
-Performs bounded multi-peak nonlinear least-squares deconvolution using `@curvefit.solve`. When `subtract_baseline = true`, automatically applies default AsLS baseline removal (`subtract_baseline_asls`) before fitting. Returns refined `peaks`, 1-$\sigma$ `peak_esds`, `peak_areas`, total `y_calc`, per-peak `components`, `residuals`, `r_squared`, and `reduced_chi_sq`.
+Performs bounded multi-peak nonlinear least-squares deconvolution using `@fit.fit_array`. When `subtract_baseline = true`, automatically applies default AsLS baseline removal (`subtract_baseline_asls`) before fitting. Returns refined `peaks`, 1-$\sigma$ `peak_esds`, `peak_areas`, total `y_calc`, per-peak `components`, `residuals`, `r_squared`, and `reduced_chi_sq`.
 
 ```moonbit
 let fit = @raman.fit_raman(

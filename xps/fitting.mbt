@@ -1,7 +1,7 @@
 ///|
 /// Multi-peak XPS spectral deconvolution with spin-orbit doublet constraints,
 /// background subtraction (Linear / Shirley / Tougaard), and uncertainty estimation
-/// via `yyyt0807/curvefit`.
+/// via `ks250206/moonScienceCore/fit`.
 
 ///|
 /// Theoretical spin-orbit doublet area ratios (`I_{j-1/2} / I_{j+1/2}`).
@@ -253,33 +253,24 @@ pub struct XpsFitResult {
 }
 
 ///|
-fn to_curvefit_param(
+fn to_fit_param(
   name : String,
   b : ParamBound,
   default_scale : Double,
-) -> @curvefit.Parameter {
+) -> @fit.Parameter {
   let sc = if b.initial.abs() > 1.0e-6 {
     b.initial.abs()
   } else {
     default_scale
   }
-  match (b.lower, b.upper) {
-    (Some(lo), Some(hi)) =>
-      @curvefit.parameter(
-        name,
-        b.initial,
-        lower=lo,
-        upper=hi,
-        fixed=b.fixed,
-        scale=sc,
-      )
-    (Some(lo), None) =>
-      @curvefit.parameter(name, b.initial, lower=lo, fixed=b.fixed, scale=sc)
-    (None, Some(hi)) =>
-      @curvefit.parameter(name, b.initial, upper=hi, fixed=b.fixed, scale=sc)
-    (None, None) =>
-      @curvefit.parameter(name, b.initial, fixed=b.fixed, scale=sc)
-  }
+  @fit.Parameter::new(
+    name,
+    b.initial,
+    min?=b.lower,
+    max?=b.upper,
+    scale=sc,
+    vary=!b.fixed,
+  )
 }
 
 ///|
@@ -421,7 +412,7 @@ pub fn fit_xps(
 
   // Step 2: build parameter array for unlinked peaks (linked peaks inherit from parent)
   let n_p = peaks.length()
-  let params : Array[@curvefit.Parameter] = []
+  let params : Array[@fit.Parameter] = []
   let peak_offsets : Array[Int32] = Array::make(n_p, -1)
   for k = 0; k < n_p; k = k + 1 {
     let pk = peaks[k]
@@ -434,11 +425,11 @@ pub fn fit_xps(
         }
       None => {
         peak_offsets[k] = params.length()
-        params.push(to_curvefit_param("\{pk.name}_center", pk.center, 1.0))
-        params.push(to_curvefit_param("\{pk.name}_area", pk.area, 100.0))
-        params.push(to_curvefit_param("\{pk.name}_fwhm", pk.fwhm, 1.0))
-        params.push(to_curvefit_param("\{pk.name}_mixing", pk.mixing, 0.3))
-        params.push(to_curvefit_param("\{pk.name}_asym", pk.asymmetry, 0.1))
+        params.push(to_fit_param("\{pk.name}_center", pk.center, 1.0))
+        params.push(to_fit_param("\{pk.name}_area", pk.area, 100.0))
+        params.push(to_fit_param("\{pk.name}_fwhm", pk.fwhm, 1.0))
+        params.push(to_fit_param("\{pk.name}_mixing", pk.mixing, 0.3))
+        params.push(to_fit_param("\{pk.name}_asym", pk.asymmetry, 0.1))
       }
     }
   }
@@ -511,29 +502,31 @@ pub fn fit_xps(
     res
   }
 
-  let base_opts = @curvefit.default_options()
-  let cf_opts : @curvefit.Options = {
-    ..base_opts,
-    max_iterations: options.max_iterations,
-    max_evaluations: options.max_evaluations,
-    gradient_tolerance: options.gradient_tolerance,
-    step_tolerance: options.step_tolerance,
-    cost_tolerance: options.cost_tolerance,
-    difference_step: options.difference_step,
-  }
-  let fit = match
-    @curvefit.solve(params, residual_fn, weights~, options=cf_opts) {
-    Ok(r) => r
-    Err(e) => {
-      let msg = match e {
-        @curvefit.InvalidParameter(m) => "invalid parameter: \{m}"
-        @curvefit.InvalidOptions(m) => "invalid options: \{m}"
-        @curvefit.InvalidData(m) => "invalid data: \{m}"
-        @curvefit.InvalidResidual(m) => "invalid residual: \{m}"
-        @curvefit.InvalidJacobian(m) => "invalid jacobian: \{m}"
-      }
-      raise FitFailed("curvefit error: \{msg}")
+  for w in weights {
+    if w < 0.0 || w.is_nan() || w.is_inf() {
+      raise FitFailed("weights must be finite and non-negative")
     }
+  }
+  let mut free_check = 0
+  for par in params {
+    if par.vary {
+      free_check += 1
+    }
+  }
+  if n < free_check {
+    raise FitFailed("underdetermined fit: fewer data points than free parameters")
+  }
+  let amp_weights = Array::makei(n, fn(i) { weights[i].sqrt() })
+  let fit = @fit.fit_array(
+    params,
+    residual_fn,
+    weights=amp_weights,
+    max_iter=options.max_iterations,
+    ftol=options.cost_tolerance,
+    xtol=options.step_tolerance,
+    gtol=options.gradient_tolerance,
+  ) catch {
+    e => raise FitFailed("fit solver error: \{e}")
   }
 
   // Reconstruct fitted curves and statistics
@@ -588,12 +581,13 @@ pub fn fit_xps(
   let r_squared = if sst > 1.0e-18 { 1.0 - sse / sst } else { 1.0 }
   let mut free_p = 0
   for par in params {
-    if !par.fixed {
+    if par.vary {
       free_p += 1
     }
   }
   let dof = if n > free_p { n - free_p } else { 1 }
   let reduced_chi_sq = w_sse / dof.to_double()
+  let parameter_names = Array::makei(params.length(), fn(i) { params[i].name })
   {
     peaks: fitted_peaks,
     background: bg,
@@ -603,10 +597,17 @@ pub fn fit_xps(
     rmse,
     r_squared,
     reduced_chi_sq,
-    parameter_names: fit.names,
+    parameter_names,
     parameter_values: fit.values,
-    parameter_esds: fit.standard_errors,
-    iterations: fit.iterations,
-    converged: fit.termination.converged(),
+    parameter_esds: if fit.converged {
+      match fit.covariance {
+        Some(_) => Some(fit.std_errors)
+        None => None
+      }
+    } else {
+      None
+    },
+    iterations: fit.n_iter,
+    converged: fit.converged,
   }
 }

@@ -207,3 +207,35 @@ test "XRDML radiation follows usedWavelength intended, with overrides" {
   )
   assert_eq(lambda_of(forced_dbl.radiation).0, "doublet")
 }
+
+///|
+test "Le Bail rejects mismatched or negative weights" {
+  let lat = @crystal.Lattice::cubic(3.615)
+  let sg = @crystal.SpaceGroup::from_hm("Fm-3m")
+  let tt = @xrd.two_theta_grid(35.0, 55.0, 0.2)
+  let y_obs = Array::make(tt.length(), 100.0)
+  let cfg = @xrd.DiffractionConfig::default(
+    two_theta_min=35.0,
+    two_theta_max=55.0,
+  )
+  let prof = @xrd.ProfileParams::pseudo_voigt()
+  let bg = @xrd.BackgroundParams::chebyshev([100.0])
+  let mut caught_short = false
+  let _ = try {
+    let _ = @xrd.refine_lebail(
+      lat,
+      sg,
+      tt,
+      y_obs,
+      cfg,
+      prof,
+      bg,
+      options=@xrd.RietveldOptions::default(weights=Some([1.0, 1.0])),
+    )
+    ()
+  } catch {
+    @xrd.RefinementFailed(_) => caught_short = true
+    _ => ()
+  }
+  assert_true(caught_short)
+}

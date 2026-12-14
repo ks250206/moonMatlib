@@ -7,7 +7,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 **Package:** `ks250206/moonMatlib/xrd`
 
-The `xrd` package is a full-featured powder and epitaxial X-ray diffraction suite built directly on `ks250206/moonMatlib/crystal`, `yyyt0807/curvefit`, and `Qjoy127/moonspectralprep`. It covers Waasmaier–Kirfel atomic scattering factors with anomalous dispersion and Bijvoet-pair averaging, kinematical pattern synthesis (supporting ascending, descending, or unsorted $2\theta$ grids and area-preserving Rietveld asymmetry), space-group-constrained single-phase and multi-phase **Rietveld refinement** (including symmetry-constrained anisotropic $U_{ij}$ ADPs, `profile_eta1`, and reduced-submatrix ESDs), **Hill–Howard** quantitative phase analysis, **Le Bail** whole-pattern decomposition, **Scherrer & Williamson–Hall** microstructure analysis, general-lattice **2D Reciprocal Space Mapping (RSM)** with epitaxial relaxation analysis, total-scattering **X-ray Pair Distribution Function (PDF) $G(r)$**, and experimental **XY / XYE / XRDML** parsers.
+The `xrd` package is a full-featured powder and epitaxial X-ray diffraction suite built directly on `ks250206/moonMatlib/crystal` and `ks250206/moonScienceCore` (`fit`, `signal`, `linalg`). It covers Waasmaier–Kirfel atomic scattering factors with anomalous dispersion and Bijvoet-pair averaging, kinematical pattern synthesis (supporting ascending, descending, or unsorted $2\theta$ grids and area-preserving Rietveld asymmetry), space-group-constrained single-phase and multi-phase **Rietveld refinement** (including symmetry-constrained anisotropic $U_{ij}$ ADPs, `profile_eta1`, and reduced-submatrix ESDs), **Hill–Howard** quantitative phase analysis, **Le Bail** whole-pattern decomposition, **Scherrer & Williamson–Hall** microstructure analysis, general-lattice **2D Reciprocal Space Mapping (RSM)** with epitaxial relaxation analysis, total-scattering **X-ray Pair Distribution Function (PDF) $G(r)$**, and experimental **XY / XYE / XRDML** parsers.
 
 ## Target & OS Support
 
@@ -1196,7 +1196,7 @@ pub fn estimate_background_snip(
 ```
 
 - `chebyshev` / `constant` / `eval`: construct and evaluate Chebyshev polynomial backgrounds $B(2\theta) = \sum_k c_k T_k(u)$ mapped onto $u \in [-1, 1]$ over `[two_theta_min, two_theta_max]`.
-- `estimate_background_snip`: non-parametric Statistics-sensitive Non-linear Iterative Peak-clipping (SNIP) baseline estimator backed by `Qjoy127/moonspectralprep`.
+- `estimate_background_snip`: non-parametric Statistics-sensitive Non-linear Iterative Peak-clipping (SNIP) baseline estimator backed by `ks250206/moonScienceCore/signal`.
 
 ```moonbit
 let bg_const = @xrd.BackgroundParams::constant(50.0)
@@ -1301,7 +1301,7 @@ pub fn refine_rietveld(
 ) -> RietveldResult raise XrdError
 ```
 
-Runs space-group-constrained Rietveld refinement via bounded weighted Levenberg–Marquardt (`yyyt0807/curvefit`):
+Runs space-group-constrained Rietveld refinement via bounded weighted Levenberg–Marquardt (`ks250206/moonScienceCore/fit`):
 
 - **Automatic crystallographic constraints**: crystal-system lattice constraints, Wyckoff special-position coordinate constraints (`site_position_constraint`), and Wyckoff anisotropic ADP constraints (`site_adp_constraint` when `refine_aniso_u=true`).
 - **`profile_eta1` refinement**: enabling `refine_profile_eta=true` refines both `profile_eta0` and `profile_eta1` with model-aware physical bounds (`[-0.02, 0.02]` for `PseudoVoigt`, `[0.0, 5.0]` for `ThompsonCoxHastings` Lorentzian size $Y$).

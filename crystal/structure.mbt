@@ -344,7 +344,7 @@ fn is_orthorhombic_like(lat : Lattice) -> Bool {
 
 ///|
 /// Finds all periodic neighbor sites within `radius` (Angstrom) of expanded site `site_index`,
-/// sorted by ascending distance. Uses `Quietcatalpa/kdtree` periodic acceleration in lattice-aligned
+/// sorted by ascending distance. Uses `ks250206/moonScienceCore/spatial` periodic acceleration in lattice-aligned
 /// coordinates for orthogonal cells when `radius < min(a, b, c) / 2`, and exact reciprocal-bounded
 /// periodic image search in general.
 pub fn CrystalStructure::neighbors(
@@ -380,22 +380,19 @@ pub fn CrystalStructure::neighbors(
   // Coordinates are projected onto the orthonormal lattice axes `(wrap(u)*a, wrap(v)*b, wrap(w)*c)`
   // so rotated/reflected orthogonal bases (e.g. from Lattice::from_vectors or POSCAR) remain exact.
   if is_orthorhombic_like(lat) && radius + 1.0e-7 < 0.5 * min_edge {
-    let rows : Array[Array[Double]] = []
-    for s in sites {
-      rows.push([
-        wrap_unit_scalar(s.frac.x) * lat.a,
-        wrap_unit_scalar(s.frac.y) * lat.b,
-        wrap_unit_scalar(s.frac.z) * lat.c,
-      ])
+    let n_sites = sites.length()
+    let flat = FixedArray::make(n_sites * 3, 0.0)
+    for i = 0; i < n_sites; i = i + 1 {
+      let s = sites[i]
+      flat.unsafe_set(i * 3, wrap_unit_scalar(s.frac.x) * lat.a)
+      flat.unsafe_set(i * 3 + 1, wrap_unit_scalar(s.frac.y) * lat.b)
+      flat.unsafe_set(i * 3 + 2, wrap_unit_scalar(s.frac.z) * lat.c)
     }
-    let pts = @kdtree.Points::from_rows(rows) catch {
-      _ => raise InvalidStructure("failed to build periodic k-d tree points")
-    }
-    let box = @kdtree.BoxSize::PerAxis([lat.a, lat.b, lat.c])
-    let tree = @kdtree.KdTree::new(pts, boxsize=box) catch {
+    let box = @spatial.BoxSize::Orthogonal([lat.a, lat.b, lat.c])
+    let tree = @spatial.KdTree::from_flat(flat, 3, boxsize=box) catch {
       _ => raise InvalidStructure("failed to build periodic k-d tree")
     }
-    let idxs = tree.within_radius(
+    let idxs = tree.radius_search_indices(
       [
         wrap_unit_scalar(origin_frac.x) * lat.a,
         wrap_unit_scalar(origin_frac.y) * lat.b,

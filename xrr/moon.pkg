@@ -1,5 +1,6 @@
 import {
   "ks250206/moonMatlib/crystal",
-  "yyyt0807/curvefit/src" @curvefit,
+  "ks250206/moonScienceCore/special",
+  "ks250206/moonScienceCore/fit",
   "moonbitlang/core/math",
 }

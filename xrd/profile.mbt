@@ -252,7 +252,7 @@ pub fn BackgroundParams::eval(
 
 ///|
 /// Estimates an XRD background curve from observed intensities using the SNIP algorithm
-/// from `Qjoy127/moonspectralprep`.
+/// from `ks250206/moonScienceCore/signal::baseline_snip`.
 pub fn estimate_background_snip(
   two_theta : Array[Double],
   intensity : Array[Double],
@@ -260,10 +260,25 @@ pub fn estimate_background_snip(
   decreasing~ : Bool = true,
   count_transform~ : Bool = true,
 ) -> Array[Double] raise XrdError {
-  let spec = @spectral.spectrum(two_theta, intensity) catch {
-    _ => raise InvalidRange("failed to construct spectrum for SNIP background")
+  if two_theta.length() != intensity.length() || intensity.length() < 3 {
+    raise InvalidRange("two_theta and intensity must have equal length >= 3")
   }
-  let res = @spectral.snip(spec, half_window~, decreasing~, count_transform~) catch {
+  if half_window < 1 || 2 * half_window >= intensity.length() {
+    raise InvalidProfile("SNIP half_window out of range")
+  }
+  if count_transform {
+    for v in intensity {
+      if v < 0.0 {
+        raise InvalidProfile("SNIP count_transform requires nonnegative intensities")
+      }
+    }
+  }
+  let res = @signal.baseline_snip(
+    intensity,
+    max_half_window=half_window,
+    lls=count_transform,
+    decreasing~,
+  ) catch {
     _ => raise InvalidProfile("SNIP background estimation failed")
   }
   res.baseline
