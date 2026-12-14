@@ -294,7 +294,7 @@ let dy = img.dy_nm()
 ### Gwyddion GSF 1.0 バイナリおよび ASCII グリッド入出力
 
 <Aside type="note" title="厳密な物理長さ単位検証">
-  `parse_gsf_bytes` および `from_ascii_grid` は `XYUnits`・`ZUnits` を厳密に検証しナノメートルへ換算します。許容される物理長さ単位は `m`, `mm`, `um`, `µm`, `μm`, `nm`, `pm`, `A`, `Å`, `angstrom` です。非長さ単位（例: `V`, `nA`, `deg`）や未知単位はサイレントに誤変換せず `AfmError::InvalidFormat` を送出します。
+  `parse_gsf_bytes` および `from_ascii_grid` は `XYUnits`・`ZUnits` を厳密に検証しナノメートルへ換算します。許容される物理長さ単位は `m`, `mm`, `um`, `µm`, `μm`, `nm`, `pm`, `A`（アンペアではなく Å として解釈）, `Å`, `angstrom` です。非長さ単位（例: `V`, `nA`, `deg`）や未知単位はサイレントに誤変換せず `AfmError::InvalidFormat` を送出します。
 </Aside>
 
 #### `to_gsf_bytes` / `AfmImage::to_gsf_bytes`

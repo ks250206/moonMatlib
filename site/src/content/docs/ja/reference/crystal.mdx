@@ -1161,6 +1161,7 @@ pub fn AnisoU::debye_waller(
 ) -> Double
 pub fn AnisoU::transform(self : AnisoU, op : SymOp, lattice : Lattice) -> AnisoU
 pub fn AnisoU::principal_u(self : AnisoU, lattice : Lattice) -> (Double, Double, Double) raise CrystalError
+pub fn AnisoU::principal_axes(self : AnisoU, lattice : Lattice) -> Array[(Double, Vec3)] raise CrystalError
 pub fn AnisoU::is_positive_definite(self : AnisoU, lattice : Lattice) -> Bool raise CrystalError
 
 pub fn SpaceGroup::site_adp_constraint(
@@ -1186,6 +1187,7 @@ pub fn SpaceGroup::symmetrize_adp(
 - `debye_waller(lattice, h, k, l)` — 異方性デバイ・ワラー因子 $T(h,k,l) = \exp(-\mathbf{h}^T\boldsymbol{\beta}\mathbf{h})$。
 - `transform(op, lattice)` — 対称操作 `op` によるテンソル回転 $\boldsymbol{\beta}' = W\boldsymbol{\beta}W^T$（`CrystalStructure::expanded_sites` で自動適用）。
 - `principal_u(lattice)` — 直交座標テンソル $U_{\text{cart}} = (2\pi^2)^{-1} M^T \boldsymbol{\beta} M$ の 3 主軸固有値 $(U_1, U_2, U_3)$（昇順、$\text{\AA}^2$）。
+- `principal_axes(lattice)` — $U_{\text{cart}}$ の昇順 3 主軸 `(固有値, 単位固有ベクトル Vec3)` 配列を返します（ORTEP 熱振動楕円体の配向計算に使用）。
 - `is_positive_definite(lattice)` — 3 主軸固有値がすべて厳密に正（物理的に妥当な熱振動楕円体）のとき `true`。
 - `SpaceGroup::site_adp_constraint(frac, tol~)` — $\sum_{W \in G_x} (M(W)-I_6)^T(M(W)-I_6)$ の 6×6 対称固有値分解から独立 ADP 基底 `beta_basis`（1〜6 自由度）を導出します。
 - `SpaceGroup::symmetrize_adp(frac, u, lattice, tol~)` — 安定化群上の Reynolds 平均 $\boldsymbol{\beta}_{\text{sym}} = \lvert G_x \rvert^{-1} \sum_{W \in G_x} W\boldsymbol{\beta}W^T$ により対称適合な `AnisoU` へ射影します。

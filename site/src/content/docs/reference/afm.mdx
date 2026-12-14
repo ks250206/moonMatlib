@@ -294,7 +294,7 @@ let dy = img.dy_nm()
 ### Gwyddion GSF 1.0 Binary & ASCII Grid I/O
 
 <Aside type="note" title="Strict Physical Length-Unit Validation">
-  Both `parse_gsf_bytes` and `from_ascii_grid` strictly validate `XYUnits` and `ZUnits` and convert values into nanometers. Supported physical length units are `m`, `mm`, `um`, `µm`, `μm`, `nm`, `pm`, `A`, `Å`, and `angstrom`. Unrecognized or non-length units (e.g., `V`, `nA`, `deg`) raise `AfmError::InvalidFormat` instead of silently misinterpreting heights.
+  Both `parse_gsf_bytes` and `from_ascii_grid` strictly validate `XYUnits` and `ZUnits` and convert values into nanometers. Supported physical length units are `m`, `mm`, `um`, `µm`, `μm`, `nm`, `pm`, `A` (Ångström, not Ampere), `Å`, and `angstrom`. Unrecognized or non-length units (e.g., `V`, `nA`, `deg`) raise `AfmError::InvalidFormat` instead of silently misinterpreting heights.
 </Aside>
 
 #### `to_gsf_bytes` / `AfmImage::to_gsf_bytes`

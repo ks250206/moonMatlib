@@ -1161,6 +1161,7 @@ pub fn AnisoU::debye_waller(
 ) -> Double
 pub fn AnisoU::transform(self : AnisoU, op : SymOp, lattice : Lattice) -> AnisoU
 pub fn AnisoU::principal_u(self : AnisoU, lattice : Lattice) -> (Double, Double, Double) raise CrystalError
+pub fn AnisoU::principal_axes(self : AnisoU, lattice : Lattice) -> Array[(Double, Vec3)] raise CrystalError
 pub fn AnisoU::is_positive_definite(self : AnisoU, lattice : Lattice) -> Bool raise CrystalError
 
 pub fn SpaceGroup::site_adp_constraint(
@@ -1186,6 +1187,7 @@ pub fn SpaceGroup::symmetrize_adp(
 - `debye_waller(lattice, h, k, l)` — Evaluates $T(h,k,l) = \exp(-\mathbf{h}^T\boldsymbol{\beta}\mathbf{h})$.
 - `transform(op, lattice)` — Rotates the ADP tensor under space-group operation `op` via $\boldsymbol{\beta}' = W\boldsymbol{\beta}W^T$ (applied automatically during `CrystalStructure::expanded_sites`).
 - `principal_u(lattice)` — Ascending eigenvalues $(U_1, U_2, U_3)$ ($\text{\AA}^2$) of the Cartesian tensor $U_{\text{cart}} = (2\pi^2)^{-1} M^T \boldsymbol{\beta} M$.
+- `principal_axes(lattice)` — Returns the 3 sorted `(eigenvalue, unit_eigenvector)` pairs of $U_{\text{cart}}$ in Cartesian space ($\text{\AA}^2$, unit `Vec3`), used directly for ORTEP thermal-ellipsoid orientation.
 - `is_positive_definite(lattice)` — Returns `true` iff all three principal mean-square displacements are strictly positive (physically valid thermal ellipsoid).
 - `SpaceGroup::site_adp_constraint(frac, tol~)` — Computes the exact nullspace basis `beta_basis` (`1..6` free parameters) via $6\times 6$ symmetric eigendecomposition of $\sum_{W \in G_x} (M(W)-I_6)^T(M(W)-I_6)$.
 - `SpaceGroup::symmetrize_adp(frac, u, lattice, tol~)` — Projects `u` onto the site-symmetry-invariant subspace by Reynolds averaging $\boldsymbol{\beta}_{\text{sym}} = \lvert G_x \rvert^{-1} \sum_{W \in G_x} W\boldsymbol{\beta}W^T$.

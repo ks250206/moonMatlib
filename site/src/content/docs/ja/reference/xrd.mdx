@@ -1442,11 +1442,20 @@ let pdf = @xrd.simulate_pdf(
 ```moonbit
 pub fn parse_xrd_xy(text : String) -> ObservedPattern raise XrdError
 
-pub fn parse_xrdml(xml : String) -> ObservedPattern raise XrdError
+pub(all) enum XrdmlRadiation {
+  FollowIntended
+  ForceMonochromatic
+  ForceDoublet
+}
+
+pub fn parse_xrdml(
+  xml : String,
+  radiation~ : XrdmlRadiation = FollowIntended,
+) -> ObservedPattern raise XrdError
 ```
 
 - `parse_xrd_xy`: 2 列（`2theta, intensity`）または 3 列（`2theta, intensity, sigma`）の空白・タブ・カンマ区切りテキストをコメント・ヘッダ行をスキップしてパースします。
-- `parse_xrdml`: Malvern PANalytical の `.xrdml` XML をパースし、`<usedWavelength>`、`<positions axis="2Theta">`（`startPosition`/`endPosition` または `listPositions`）、強度列を抽出します。`<counts>` が存在すれば `<intensities>` より優先し、`<intensities>` のみの場合（`unit="counts"` 明示時を除く）は `<commonCountingTime>` を乗じてカウントへ変換します。さらに `<beamAttenuationFactors>`（点別配列または単一スカラー）が存在すれば強度へ乗算適用します。
+- `parse_xrdml`: Malvern PANalytical の `.xrdml` XML をパースし、`<usedWavelength intended="...">`（既定 `FollowIntended` では `K-Alpha 1` → 単色 `Custom`、`K-Alpha`/無指定 → `Doublet`、`K-Beta` → 単色 Kβ。`ForceMonochromatic` / `ForceDoublet` で強制上書き可能）、`<positions axis="2Theta">`（`startPosition`/`endPosition` または `listPositions`）、強度列を抽出します。`<counts>` が存在すれば `<intensities>` より優先し、`<intensities>` のみの場合（`unit="counts"` 明示時を除く）は `<commonCountingTime>` を乗じてカウントへ変換します。さらに `<beamAttenuationFactors>`（点別配列または単一スカラー）が存在すれば強度へ乗算適用します。
 
 ```moonbit
 let obs_xy = @xrd.parse_xrd_xy("20.0 110.0 10.5\n20.05 120.0 11.0\n")

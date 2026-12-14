@@ -1776,11 +1776,22 @@ let xy_text =
 let obs_xy = @xrd.parse_xrd_xy(xy_text)
 ```
 
-#### `parse_xrdml`
+#### `XrdmlRadiation` & `parse_xrdml`
 
 ```moonbit
-pub fn parse_xrdml(xml : String) -> ObservedPattern raise XrdError
+pub(all) enum XrdmlRadiation {
+  FollowIntended
+  ForceMonochromatic
+  ForceDoublet
+}
+
+pub fn parse_xrdml(
+  xml : String,
+  radiation~ : XrdmlRadiation = FollowIntended,
+) -> ObservedPattern raise XrdError
 ```
+
+Parses Malvern PANalytical `.xrdml` XML files. By default (`FollowIntended`), `<usedWavelength intended="...">` controls whether the pattern is tagged as monochromatic (`K-Alpha 1` → `Custom(kAlpha1)`, `K-Beta` → monochromatic Kβ) or a `Doublet` (`K-Alpha` or omitted); pass `radiation=ForceMonochromatic` or `radiation=ForceDoublet` to override. Prefers `<counts>` over `<intensities>`, multiplies cps `<intensities>` by `<commonCountingTime>`, and applies `<beamAttenuationFactors>` when present.
 
 Parses a Malvern PANalytical `.xrdml` XML powder diffraction file (returning the first scan's `ObservedPattern`):
 

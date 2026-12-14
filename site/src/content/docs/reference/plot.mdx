@@ -345,6 +345,7 @@ pub struct CrystalPlotConfig {
   show_axes_triad : Bool
   show_legend : Bool
   show_ellipsoids : Bool
+  ellipsoid_probability : Double
   element_colors : Map[String, String]
 }
 ```
@@ -353,7 +354,7 @@ Full configuration for `render_crystal_structure_svg`.
 - Camera orientation uses `(azimuth_deg, elevation_deg)` unless `view_along = Some((u, v, w))` is specified (optionally paired with `up_along = Some((u2, v2, w2))`).
 - Expansion uses `repeat = (na, nb, nc)` unless `bounds = Some(FractionalBounds)` overrides it.
 - Setting `bond_cutoff <= 0.0` hides bond cylinders; `hetero_bonds_only = true` suppresses homonuclear bonds (e.g., O–O clutter).
-- `show_ellipsoids = true` draws ORTEP-style 50%-probability thermal ellipsoid wireframe rings for sites carrying `aniso_u`.
+- `show_ellipsoids = true` draws ORTEP-style thermal ellipsoid wireframe rings along the principal axes of `aniso_u` at probability level `ellipsoid_probability` (default `0.5`, i.e. 50% probability; reduce `atom_radius_scale` if needed to keep true-size ellipsoids unobstructed).
 - `element_colors` overrides default VESTA/CPK element colors by element symbol (e.g., `"Ti" -> "#3C8DBC"`).
 
 **Constructor:**
@@ -887,6 +888,7 @@ pub fn CrystalPlotConfig::default(
   show_axes_triad~ : Bool = true,
   show_legend~ : Bool = true,
   show_ellipsoids~ : Bool = false,
+  ellipsoid_probability~ : Double = 0.5,
 ) -> CrystalPlotConfig
 ```
 

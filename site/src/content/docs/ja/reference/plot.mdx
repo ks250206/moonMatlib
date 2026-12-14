@@ -345,6 +345,7 @@ pub struct CrystalPlotConfig {
   show_axes_triad : Bool
   show_legend : Bool
   show_ellipsoids : Bool
+  ellipsoid_probability : Double
   element_colors : Map[String, String]
 }
 ```
@@ -353,7 +354,7 @@ pub struct CrystalPlotConfig {
 - 視線は既定で `(azimuth_deg, elevation_deg)` を使用し、`view_along = Some((u, v, w))` を指定すると結晶方向 `[u v w]` からの投影（任意で `up_along` を併用）に切り替わります。
 - 範囲指定は `bounds = Some(...)` が優先され、`None` の場合に `repeat = (na, nb, nc)` が適用されます。
 - `bond_cutoff <= 0.0` で結合棒を非表示にし、`hetero_bonds_only = true` で同種原子間結合（O–O など）を抑制します。
-- `show_ellipsoids = true` で異方性温度因子 `aniso_u` を持つサイトに ORTEP 風 50% 確率熱振動楕円体を描画します。
+- `show_ellipsoids = true` で異方性温度因子 `aniso_u` の主軸に沿った ORTEP 風熱振動楕円体を `ellipsoid_probability`（既定 `0.5` = 50% 確率）で描画します。
 - `element_colors` マップで元素ごとの既定 VESTA/CPK 色を上書きできます。
 
 ---
@@ -884,6 +885,7 @@ pub fn CrystalPlotConfig::default(
   show_axes_triad~ : Bool = true,
   show_legend~ : Bool = true,
   show_ellipsoids~ : Bool = false,
+  ellipsoid_probability~ : Double = 0.5,
 ) -> CrystalPlotConfig
 ```
 
