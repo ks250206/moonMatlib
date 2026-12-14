@@ -1,96 +1,655 @@
 ---
 title: eis — 電気化学インピーダンス（EIS / DRT）
-description: ks250206/moonMatlib/eis パッケージの完全リファレンス。合成可能な等価回路 AST（R, C, L, CPE, 半無限・有限 Warburg, 直並列）、Randles・Dual-RC の CNLS フィッティング、Lin-KK（Kramers-Kronig）妥当性検証、Tikhonov 正則化 DRT（緩和時間分布）。
+description: ks250206/moonMatlib/eis パッケージの完全 API リファレンス。オーバーフロー安全な Complex 演算、合成可能な等価回路 AST、Randles・Dual-RC の CNLS フィッティング、直列 L/C と Schönleber μ 基準自動次数選択を備えた Lin-KK 妥当性検証、Lawson-Hanson NNLS 非負 Tikhonov 正則化 DRT。
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-`ks250206/moonMatlib/eis` は、電池・燃料電池・腐食・固体電解質解析のための電気化学インピーダンス分光（EIS）パッケージです。宣言的な等価回路 AST、複素非線形最小二乗法（CNLS）フィッティング、Linear Kramers-Kronig（Lin-KK）による測定妥当性検証、および Tikhonov 正則化による緩和時間分布（DRT）インバージョンを一貫して提供します。
+**パッケージ:** `ks250206/moonMatlib/eis`
+
+`ks250206/moonMatlib/eis` は、電池・燃料電池・腐食・固体電解質解析のための電気化学インピーダンス分光（EIS）エンジンを Pure MoonBit で提供するパッケージです。オーバーフロー安全な複素数演算、宣言的な等価回路 AST、複素非線形最小二乗法（CNLS）による Randles / Dual-RC フィッティング、因果的直列 $L/C$ 素子と Schönleber の $\mu$ 基準自動次数選択を備えた **Linear Kramers–Kronig（Lin-KK）** 妥当性検証、および **Lawson–Hanson NNLS** による非負制約付き（$\gamma \ge 0$）Tikhonov 正則化 **緩和時間分布（DRT）** インバージョンを一貫してサポートします。
 
 ## 対応ターゲット・対応 OS
 
 | ターゲット | 対応 | 動作環境・備考 |
 | :--- | :---: | :--- |
 | **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
-| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム |
+| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム（Pure MoonBit） |
 | **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
 | **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
 
-## 1. 合成可能な等価回路 AST（`CircuitElement`）
-
-任意の等価回路を `Series` と `Parallel` の再帰的組み合わせで記述し、`eval_impedance(circuit, freq_hz)` または `simulate_circuit(circuit, freq_grid)` で複素インピーダンス $Z(\omega) = Z'(\omega) + j Z''(\omega)$（$\omega = 2\pi f$）を計算できます。
-
-| バリアント | 物理モデル・インピーダンス式 |
-| :--- | :--- |
-| `Resistor(r)` | 抵抗 $Z = R$ |
-| `Capacitor(c)` | 理想キャパシタ $Z = 1 / (j\omega C)$ |
-| `Inductor(l)` | インダクタ $Z = j\omega L$ |
-| `Cpe(q, alpha)` | 定位相要素（Constant Phase Element）$Z = 1 / \left(Q (j\omega)^\alpha\right)$ |
-| `WarburgSemiInf(sigma)` | 半無限拡散 Warburg $Z = \sigma(1 - j) / \sqrt{\omega}$ |
-| `WarburgFiniteShort(r_d, tau_d)` | 透過型有限長 Warburg（FLW / $W_s$）$Z = R_d \frac{\tanh(\sqrt{j\omega\tau_d})}{\sqrt{j\omega\tau_d}}$ |
-| `WarburgFiniteOpen(r_d, tau_d)` | 反射・ブロッキング型有限長 Warburg（FSW / $W_o$）$Z = R_d \frac{\coth(\sqrt{j\omega\tau_d})}{\sqrt{j\omega\tau_d}}$ |
-| `Series(Array[CircuitElement])` | 直列結合 $Z = \sum_i Z_i$ |
-| `Parallel(Array[CircuitElement])` | 並列結合 $Z = \left(\sum_i Z_i^{-1}\right)^{-1}$ |
+## クイックスタート
 
 ```moonbit
-// 任意の等価回路を構築: R_s + (R_sei || CPE_sei) + ((R_ct + W_s) || CPE_dl)
-let circuit = @eis.Series([
-  @eis.Resistor(8.5),
-  @eis.Parallel([@eis.Resistor(18.0), @eis.Cpe(5.0e-6, 0.85)]),
-  @eis.Parallel([
-    @eis.Series([@eis.Resistor(62.0), @eis.WarburgSemiInf(12.0)]),
-    @eis.Cpe(3.0e-5, 0.88),
-  ]),
-])
-let freqs = @eis.log_freq_grid(0.01, 1.0e5, 65)
-let spec = @eis.simulate_circuit(circuit, freqs)
+fn main {
+  // 1. Randles 回路を構築し 0.05 Hz .. 100 kHz でシミュレーション
+  let true_params : @eis.RandlesParams = {
+    r_s: 12.0,
+    r_ct: 75.0,
+    q_dl: 2.5e-5,
+    alpha_dl: 0.88,
+    sigma_w: 14.0,
+  }
+  let freqs = @eis.log_freq_grid(0.05, 1.0e5, 60) catch { _ => return }
+  let obs = @eis.simulate_circuit(true_params.to_circuit(), freqs) catch {
+    _ => return
+  }
+
+  // 2. 自動次数選択 Lin-KK で線形性・定常性・因果性を検証
+  let kk = @eis.kramers_kronig_check(obs) catch { _ => return }
+  println(
+    "Lin-KK valid = \{kk.is_valid}, mu = \{kk.mu}, max err = \{kk.max_abs_residual_pct}%",
+  )
+
+  // 3. モジュラス重み付き CNLS フィッティング
+  let guess : @eis.RandlesParams = {
+    r_s: 10.0,
+    r_ct: 60.0,
+    q_dl: 2.0e-5,
+    alpha_dl: 0.9,
+    sigma_w: 10.0,
+  }
+  let fit = @eis.fit_randles(obs, guess, refine_warburg=true, modulus_weight=true) catch {
+    _ => return
+  }
+  println("R_s = \{fit.params.r_s} Ohm, R_ct = \{fit.params.r_ct} Ohm")
+
+  // 4. Lawson-Hanson NNLS による非負 Tikhonov 正則化 DRT 解析
+  let drt = @eis.compute_drt(obs, lambda_reg=1.0e-2, num_tau=60) catch {
+    _ => return
+  }
+  println("DRT R_inf = \{drt.r_inf} Ohm, tau points = \{drt.tau_s.length()}")
+}
 ```
 
-## 2. CNLS 等価回路フィッティング（Randles / Dual-RC）
+---
 
-実部と虚部を同時にフィットする複素非線形最小二乗法（CNLS）により、標準的な電気化学モデルのパラメータと標準不確かさ（`esds`）を抽出します。`modulus_weight=true`（デフォルト）では各周波数点の $|Z(\omega)|$ で正規化重み付けを行い、高周波側と低周波側をバランスよくフィットします。
+## エラー型
 
-- **`fit_randles(spec, init, refine_warburg?, modulus_weight?)`**: $R_s + \left[(R_{ct} + W) \parallel \text{CPE}_{dl}\right]$（`RandlesParams`）
-- **`fit_dual_rc(spec, init, refine_warburg?, modulus_weight?)`**: リチウムイオン電池（SEI 層＋電荷移動＋拡散）の標準モデル $R_s + (R_1 \parallel \text{CPE}_1) + (R_2 \parallel \text{CPE}_2) + W$（`DualRcParams`）
+### `EisError`
+
+```moonbit
+pub(all) suberror EisError {
+  InvalidSpectrum(String)
+  InvalidCircuit(String)
+  FitFailed(String)
+}
+```
+
+| バリアント | 送出条件 |
+| :--- | :--- |
+| `InvalidSpectrum(String)` | 周波数点数 2 未満、配列長不一致、0 以下または非有限の周波数、非有限のインピーダンス値。 |
+| `InvalidCircuit(String)` | 不正な素子パラメータ（負の抵抗・インダクタンス、0 以下の静電容量・CPE $Q$・Warburg $\tau_W$、$\alpha \notin [0, 1]$、空の `Series` / `Parallel`）。 |
+| `FitFailed(String)` | CNLS 最適化（`fit_randles`, `fit_dual_rc`）、Lin-KK 線形求解、または DRT の NNLS 求解に失敗、あるいは不正なソルバ引数が指定された場合。 |
+
+---
+
+## 型リファレンス
+
+### `Complex`
+
+交流インピーダンス計算に用いる複素数 $z = \text{re} + j\,\text{im}$。
+
+```moonbit
+pub(all) struct Complex {
+  re : Double
+  im : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `re` | `Double` | $\Omega$（または無次元） | 実部 $\operatorname{Re}(z)$。 |
+| `im` | `Double` | $\Omega$（または無次元） | 虚部 $\operatorname{Im}(z)$。 |
+
+### `EisSpectrum`
+
+電気化学インピーダンススペクトル。標準的な電気化学規約に従い、容量性円弧は $Z'' = \text{z\_im} < 0$ で格納されるため、ナイキスト線図では `-z_im`（`neg_z_im()`）対 `z_re` をプロットします。
+
+```moonbit
+pub(all) struct EisSpectrum {
+  freq_hz : Array[Double]
+  z_re : Array[Double]
+  z_im : Array[Double]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `freq_hz` | `Array[Double]` | $\text{Hz}$ | 正の交流周波数 $f_i > 0$。 |
+| `z_re` | `Array[Double]` | $\Omega$ | インピーダンス実部 $Z'(f_i)$。 |
+| `z_im` | `Array[Double]` | $\Omega$ | インピーダンス虚部 $Z''(f_i)$（容量性円弧では負）。 |
+
+### `CircuitElement`
+
+任意の直並列ラダー回路を再帰的に表現する等価回路 AST（$\omega = 2\pi f$）。
+
+```moonbit
+pub(all) enum CircuitElement {
+  Resistor(Double)
+  Capacitor(Double)
+  Inductor(Double)
+  Cpe(Double, Double)
+  WarburgSemiInf(Double)
+  WarburgFiniteShort(Double, Double)
+  WarburgFiniteOpen(Double, Double)
+  Series(Array[CircuitElement])
+  Parallel(Array[CircuitElement])
+}
+```
+
+| バリアント | インピーダンス $Z(\omega)$ | パラメータと物理モデル |
+| :--- | :--- | :--- |
+| `Resistor(r)` | $R$ | オーム抵抗・電荷移動抵抗 $R \ge 0$（$\Omega$）。 |
+| `Capacitor(c)` | $\dfrac{1}{j\omega C}$ | 理想キャパシタ $C > 0$（$\text{F}$）。 |
+| `Inductor(l)` | $j\omega L$ | リード線・吸着インダクタ $L \ge 0$（$\text{H}$）。 |
+| `Cpe(q, alpha)` | $\dfrac{1}{Q\,(j\omega)^\alpha}$ | 定位相要素（CPE）$Q > 0$（$\text{S}\cdot\text{s}^\alpha$）、指数 $\alpha \in [0, 1]$。 |
+| `WarburgSemiInf(a_w)` | $\dfrac{A_W}{\sqrt{j\omega}} = \dfrac{A_W (1 - j)}{\sqrt{2\omega}}$ | 半無限平面拡散 Warburg（$A_W \ge 0$, $\Omega\cdot\text{s}^{-1/2}$）。 |
+| `WarburgFiniteShort(r_w, tau_w)` | $R_W \dfrac{\tanh\!\left(\sqrt{j\omega\tau_W}\right)}{\sqrt{j\omega\tau_W}}$ | 透過型（短絡）有限長 Warburg $W_s$（$R_W \ge 0\;\Omega$, 拡散時定数 $\tau_W > 0\;\text{s}$）。 |
+| `WarburgFiniteOpen(r_w, tau_w)` | $R_W \dfrac{\coth\!\left(\sqrt{j\omega\tau_W}\right)}{\sqrt{j\omega\tau_W}}$ | 反射・ブロッキング型（開放）有限長 Warburg $W_o$（リチウムイオン固体内拡散等、$R_W \ge 0\;\Omega$, $\tau_W > 0\;\text{s}$）。 |
+| `Series(elems)` | $\sum_k Z_k$ | 素子の直列結合。 |
+| `Parallel(elems)` | $\left(\sum_k Z_k^{-1}\right)^{-1}$ | 素子の並列結合。 |
+
+### `RandlesParams`
+
+古典的 Randles 等価回路 $R_s + \left[\text{CPE}_{dl} \parallel (R_{ct} + W)\right]$ のパラメータ。
+
+```moonbit
+pub(all) struct RandlesParams {
+  r_s : Double
+  r_ct : Double
+  q_dl : Double
+  alpha_dl : Double
+  sigma_w : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `r_s` | `Double` | $\Omega$ | 直列溶液／オーム抵抗 $R_s$。 |
+| `r_ct` | `Double` | $\Omega$ | 電荷移動抵抗 $R_{ct}$。 |
+| `q_dl` | `Double` | $\text{S}\cdot\text{s}^\alpha$ | 電気二重層 CPE 係数 $Q_{dl}$。 |
+| `alpha_dl` | `Double` | 無次元 | 電気二重層 CPE 指数 $\alpha_{dl} \in [0, 1]$。 |
+| `sigma_w` | `Double` | $\Omega\cdot\text{s}^{-1/2}$ | 半無限 Warburg 拡散係数 $A_W$（`0.0` で無効）。 |
+
+### `DualRcParams`
+
+リチウムイオン電池・固体電解質の標準モデルである Dual-RC 等価回路 $R_s + (R_1 \parallel \text{CPE}_1) + (R_2 \parallel \text{CPE}_2) + W$（SEI＋電荷移動＋拡散）のパラメータ。
+
+```moonbit
+pub(all) struct DualRcParams {
+  r_s : Double
+  r1 : Double
+  q1 : Double
+  a1 : Double
+  r2 : Double
+  q2 : Double
+  a2 : Double
+  sigma_w : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `r_s` | `Double` | $\Omega$ | 高周波オーム抵抗 $R_s$。 |
+| `r1` | `Double` | $\Omega$ | 第 1 円弧抵抗 $R_1$（SEI・粒内抵抗など）。 |
+| `q1` | `Double` | $\text{S}\cdot\text{s}^{a_1}$ | 第 1 円弧 CPE 係数 $Q_1$。 |
+| `a1` | `Double` | 無次元 | 第 1 円弧 CPE 指数 $\alpha_1 \in [0, 1]$。 |
+| `r2` | `Double` | $\Omega$ | 第 2 円弧抵抗 $R_2$（電荷移動・粒界抵抗など）。 |
+| `q2` | `Double` | $\text{S}\cdot\text{s}^{a_2}$ | 第 2 円弧 CPE 係数 $Q_2$。 |
+| `a2` | `Double` | 無次元 | 第 2 円弧 CPE 指数 $\alpha_2 \in [0, 1]$。 |
+| `sigma_w` | `Double` | $\Omega\cdot\text{s}^{-1/2}$ | 直列 Warburg 拡散係数（`0.0` で無効）。 |
+
+### `EisFitResult[P]`
+
+複素非線形最小二乗（CNLS）フィッティング（`fit_randles` / `fit_dual_rc`）の汎用結果型。
+
+```moonbit
+pub(all) struct EisFitResult[P] {
+  converged : Bool
+  params : P
+  esds : Array[Double]
+  z_calc : EisSpectrum
+  chi_sq : Double
+  r_factor : Double
+  residuals_re : Array[Double]
+  residuals_im : Array[Double]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `converged` | `Bool` | — | Levenberg–Marquardt CNLS ソルバが収束したか。 |
+| `params` | `P` | — | 精密化された等価回路パラメータ（`RandlesParams` または `DualRcParams`）。 |
+| `esds` | `Array[Double]` | 各パラメータ単位 | 1-$\sigma$ 標準不確かさ配列（Randles は `[r_s, r_ct, q_dl, alpha_dl, sigma_w]`、Dual-RC は `[r_s, r1, q1, a1, r2, q2, a2, sigma_w]` 順）。 |
+| `z_calc` | `EisSpectrum` | $\Omega$ | フィット後の計算インピーダンススペクトル。 |
+| `chi_sq` | `Double` | 無次元 / $\Omega^2$ | 重み付き複素残差二乗和 $\chi^2$。 |
+| `r_factor` | `Double` | 無次元 | 複素相対残差ノルム $\sqrt{\sum \lvert Z_{\text{obs}} - Z_{\text{calc}} \rvert^2 / \sum \lvert Z_{\text{obs}} \rvert^2}$。 |
+| `residuals_re` | `Array[Double]` | $\Omega$ | 実部残差 $Z'_{\text{obs}} - Z'_{\text{calc}}$。 |
+| `residuals_im` | `Array[Double]` | $\Omega$ | 虚部残差 $Z''_{\text{obs}} - Z''_{\text{calc}}$。 |
+
+### `KramersKronigResult`
+
+Boukamp (1995) / Schönleber et al. (2014) による Lin-KK 線形性・定常性・因果性検証の結果。
+
+```moonbit
+pub(all) struct KramersKronigResult {
+  tau_s : Array[Double]
+  r_inf : Double
+  r_elements : Array[Double]
+  l_series : Double
+  c_series : Double
+  mu : Double
+  z_calc : EisSpectrum
+  rel_residual_re : Array[Double]
+  rel_residual_im : Array[Double]
+  mean_abs_residual_pct : Double
+  max_abs_residual_pct : Double
+  is_valid : Bool
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `tau_s` | `Array[Double]` | $\text{s}$ | 対数等間隔の Voigt 緩和時定数 $\tau_k$。 |
+| `r_inf` | `Double` | $\Omega$ | 高周波直列抵抗 $R_0$（$R_\infty$）。 |
+| `r_elements` | `Array[Double]` | $\Omega$ | フィットされた各 Voigt 素子の抵抗値 $R_k$（符号付き）。 |
+| `l_series` | `Double` | $\text{H}$ | 因果的直列インダクタンス $L$（`include_inductance = true` のときフィット、それ以外は `0.0`）。 |
+| `c_series` | `Double` | $\text{F}$ | 因果的直列キャパシタンス $C$（`include_capacitance = true` のときフィット、それ以外は `0.0`）。 |
+| `mu` | `Double` | 無次元 | Schönleber (2014) 過適合指標 $\mu = 1 - \dfrac{\sum_{R_k < 0} \lvert R_k \rvert}{\sum_{R_k \ge 0} \lvert R_k \rvert}$。`1.0` に近いほど振動がなく、`mu_threshold` を下回ると過適合を示す。 |
+| `z_calc` | `EisSpectrum` | $\Omega$ | Lin-KK 再構成スペクトル。 |
+| `rel_residual_re` | `Array[Double]` | 無次元 | モジュラス正規化実部残差 $(Z'_{\text{obs}} - Z'_{\text{KK}}) / \lvert Z_{\text{obs}} \rvert$。 |
+| `rel_residual_im` | `Array[Double]` | 無次元 | モジュラス正規化虚部残差 $(Z''_{\text{obs}} - Z''_{\text{KK}}) / \lvert Z_{\text{obs}} \rvert$。 |
+| `mean_abs_residual_pct` | `Double` | $\%$ | 実部・虚部を通じた平均絶対相対残差率。 |
+| `max_abs_residual_pct` | `Double` | $\%$ | 全周波数点中の最大絶対相対残差率。 |
+| `is_valid` | `Bool` | — | `max_abs_residual_pct <= validity_threshold_pct` のとき `true`。 |
+
+### `DrtResult`
+
+非負制約付き Tikhonov 正則化による緩和時間分布（DRT）インバージョンの結果。
+
+```moonbit
+pub(all) struct DrtResult {
+  tau_s : Array[Double]
+  freq_hz : Array[Double]
+  gamma : Array[Double]
+  r_inf : Double
+  z_calc : EisSpectrum
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `tau_s` | `Array[Double]` | $\text{s}$ | 対数等間隔の緩和時間グリッド $\tau_k$。 |
+| `freq_hz` | `Array[Double]` | $\text{Hz}$ | 対応する特性周波数 $f_k = 1 / (2\pi \tau_k)$。 |
+| `gamma` | `Array[Double]` | $\Omega$ | Lawson–Hanson NNLS で求めた非負緩和時間分布 $\gamma(\ln\tau_k) \ge 0$。 |
+| `r_inf` | `Double` | $\Omega$ | 高周波オーム切片 $R_\infty$。 |
+| `z_calc` | `EisSpectrum` | $\Omega$ | `(r_inf, gamma)` から再構成されたインピーダンススペクトル。 |
+
+---
+
+## 関数・メソッドリファレンス
+
+### 複素数演算（`Complex`）
+
+#### `Complex::new`, `Complex::zero`, `Complex::one`, `Complex::from_real`, `Complex::from_imag`
+
+```moonbit
+pub fn Complex::new(re : Double, im : Double) -> Complex
+pub fn Complex::zero() -> Complex
+pub fn Complex::one() -> Complex
+pub fn Complex::from_real(re : Double) -> Complex
+pub fn Complex::from_imag(im : Double) -> Complex
+```
+
+複素数 `re + j*im`、零元 `0 + 0j`、単位元 `1 + 0j`、実数 `re + 0j`、純虚数 `0 + j*im` を生成します。
+
+```moonbit
+let z = @eis.Complex::new(12.5, -34.0)
+let z0 = @eis.Complex::zero()
+let z1 = @eis.Complex::one()
+let zr = @eis.Complex::from_real(50.0)
+let zi = @eis.Complex::from_imag(-10.0)
+```
+
+#### `Complex::add`, `Complex::sub`, `Complex::mul`, `Complex::div`, `Complex::inv`
+
+```moonbit
+pub fn Complex::add(self : Complex, other : Complex) -> Complex
+pub fn Complex::sub(self : Complex, other : Complex) -> Complex
+pub fn Complex::mul(self : Complex, other : Complex) -> Complex
+pub fn Complex::div(self : Complex, other : Complex) -> Complex
+pub fn Complex::inv(self : Complex) -> Complex
+```
+
+複素四則演算と逆数。`Complex::div` は Smith のオーバーフロー安全なアルゴリズムを使用し、`Complex::inv` は $1 / z$（アドミタンス $Y = 1 / Z$）を計算します。
+
+```moonbit
+let z_ser = zr.add(zi)
+let z_diff = z.sub(z1)
+let z_prod = z.mul(zr)
+let z_quot = z.div(z_ser)
+let y_adm = z.inv()
+```
+
+#### `Complex::abs`, `Complex::phase_deg`, `Complex::conj`, `Complex::pow_real`
+
+```moonbit
+pub fn Complex::abs(self : Complex) -> Double
+pub fn Complex::phase_deg(self : Complex) -> Double
+pub fn Complex::conj(self : Complex) -> Complex
+pub fn Complex::pow_real(self : Complex, p : Double) -> Complex
+```
+
+- `abs`: オーバーフロー安全スケーリング付きの絶対値 $\lvert z \rvert = \sqrt{\text{re}^2 + \text{im}^2}$。
+- `phase_deg`: 主偏角 $\arg(z)$（度、$(-180^\circ, 180^\circ]$）。
+- `conj`: 複素共役 $\text{re} - j\,\text{im}$。
+- `pow_real`: 主値実数べき乗 $z^p = \lvert z \rvert^p \exp(j p \arg(z))$（CPE や Warburg 演算子に使用）。
+
+```moonbit
+let mag = z.abs()
+let phi = z.phase_deg()
+let z_bar = z.conj()
+let sqrt_jw = @eis.Complex::from_imag(628.3185).pow_real(0.5)
+```
+
+---
+
+### スペクトル構築・派生ビュー
+
+#### `EisSpectrum::new`
+
+```moonbit
+pub fn EisSpectrum::new(
+  freq_hz : Array[Double],
+  z_re : Array[Double],
+  z_im : Array[Double],
+) -> EisSpectrum raise EisError
+```
+
+周波数・実部・虚部配列を検証して `EisSpectrum` を構築します。2 点未満、配列長不一致、0 以下の周波数、非有限値に対して `InvalidSpectrum` を送出します。
+
+```moonbit
+let spec = @eis.EisSpectrum::new(
+  [1000.0, 100.0, 10.0, 1.0],
+  [12.1, 18.4, 52.0, 84.5],
+  [-1.2, -16.8, -36.5, -14.2],
+)
+```
+
+#### `EisSpectrum::length`
+
+```moonbit
+pub fn EisSpectrum::length(self : EisSpectrum) -> Int32
+```
+
+周波数点数を返します。
+
+```moonbit
+let n_freqs = spec.length()
+```
+
+#### `EisSpectrum::z_mag`
+
+```moonbit
+pub fn EisSpectrum::z_mag(self : EisSpectrum) -> Array[Double]
+```
+
+各周波数におけるインピーダンス大きさ $\lvert Z(f_i) \rvert = \sqrt{Z'(f_i)^2 + Z''(f_i)^2}$（ボード振幅線図用）を返します。
+
+```moonbit
+let mags = spec.z_mag()
+```
+
+#### `EisSpectrum::phase_deg`
+
+```moonbit
+pub fn EisSpectrum::phase_deg(self : EisSpectrum) -> Array[Double]
+```
+
+各周波数における位相角 $\operatorname{atan2}(Z''(f_i), Z'(f_i))$（度、ボード位相線図用）を返します。
+
+```moonbit
+let phases = spec.phase_deg()
+```
+
+#### `EisSpectrum::neg_z_im`
+
+```moonbit
+pub fn EisSpectrum::neg_z_im(self : EisSpectrum) -> Array[Double]
+```
+
+ナイキスト線図用に符号反転した虚部 $-Z''(f_i)$（容量性円弧で正）を返します。
+
+```moonbit
+let nyquist_y = spec.neg_z_im()
+```
+
+#### `log_freq_grid`
+
+```moonbit
+pub fn log_freq_grid(
+  f_min_hz : Double,
+  f_max_hz : Double,
+  count : Int32,
+) -> Array[Double] raise EisError
+```
+
+`f_min_hz` から `f_max_hz`（$\text{Hz}$）まで対数等間隔に `count` 点の周波数配列を生成します。`count < 2` または `0.0 < f_min_hz < f_max_hz` を満たさないとき `InvalidSpectrum` を送出します。
+
+```moonbit
+let freqs = @eis.log_freq_grid(1.0e-2, 1.0e5, 71)
+```
+
+---
+
+### 等価回路評価・シミュレーション
+
+#### `eval_impedance`
+
+```moonbit
+pub fn eval_impedance(
+  circuit : CircuitElement,
+  freq_hz : Double,
+) -> Complex raise EisError
+```
+
+任意の `CircuitElement` AST の周波数 `freq_hz > 0.0` における複素インピーダンス $Z(f)$ を厳密評価します。
+
+```moonbit
+let rc = @eis.Parallel([@eis.Resistor(100.0), @eis.Capacitor(1.0e-6)])
+let z_1khz = @eis.eval_impedance(rc, 1000.0)
+```
+
+#### `simulate_circuit`
+
+```moonbit
+pub fn simulate_circuit(
+  circuit : CircuitElement,
+  freq_hz : Array[Double],
+) -> EisSpectrum raise EisError
+```
+
+`freq_hz` 配列全体にわたって `circuit` を評価し、`EisSpectrum` を生成します。
+
+```moonbit
+let cell = @eis.Series([
+  @eis.Inductor(1.2e-6),
+  @eis.Resistor(5.0),
+  @eis.Parallel([
+    @eis.Cpe(1.5e-5, 0.85),
+    @eis.Series([@eis.Resistor(45.0), @eis.WarburgFiniteOpen(30.0, 2.5)]),
+  ]),
+])
+let sim = @eis.simulate_circuit(cell, freqs)
+```
+
+#### `RandlesParams::to_circuit`
+
+```moonbit
+pub fn RandlesParams::to_circuit(self : RandlesParams) -> CircuitElement
+```
+
+`RandlesParams` から対応する `CircuitElement` AST（`sigma_w == 0.0` のときは Warburg 省略）を構築します。
+
+```moonbit
+let ast = randles_params.to_circuit()
+```
+
+#### `DualRcParams::to_circuit`
+
+```moonbit
+pub fn DualRcParams::to_circuit(self : DualRcParams) -> CircuitElement
+```
+
+`DualRcParams` から $R_s + (R_1 \parallel \text{CPE}_1) + (R_2 \parallel \text{CPE}_2) + W$ の `CircuitElement` AST を構築します。
+
+```moonbit
+let dual_ast = dual_params.to_circuit()
+```
+
+---
+
+### CNLS 等価回路フィッティング
+
+#### `fit_randles`
+
+```moonbit
+pub fn fit_randles(
+  spec : EisSpectrum,
+  initial : RandlesParams,
+  refine_warburg~ : Bool = true,
+  modulus_weight~ : Bool = true,
+) -> EisFitResult[RandlesParams] raise EisError
+```
+
+Randles 等価回路 $R_s + \left[\text{CPE}_{dl} \parallel (R_{ct} + W)\right]$ を実部・虚部同時に CNLS フィッティングします。
+- `refine_warburg`: `false` で `sigma_w` を固定（拡散尾のない純粋円弧モデル）。
+- `modulus_weight`: `true`（デフォルト）で $1 / \lvert Z_{\text{obs}}(\omega) \rvert$ モジュラス重み付けを適用し、高周波領域と低周波領域を均等にフィット。
+- `esds` 配列順: `[r_s, r_ct, q_dl, alpha_dl, sigma_w]`。
 
 ```moonbit
 let init : @eis.RandlesParams = {
   r_s: 10.0,
-  r_ct: 65.0,
+  r_ct: 70.0,
   q_dl: 2.0e-5,
   alpha_dl: 0.9,
   sigma_w: 12.0,
 }
-let fit = @eis.fit_randles(eis_obs, init, refine_warburg=true, modulus_weight=true)
-println("R_s = \{fit.params.r_s} Ω, R_ct = \{fit.params.r_ct} Ω, R-factor = \{fit.r_factor}")
+let fit = @eis.fit_randles(obs, init, refine_warburg=true, modulus_weight=true)
+println("R_ct = \{fit.params.r_ct} +/- \{fit.esds[1]} Ohm, R-factor = \{fit.r_factor}")
 ```
 
-## 3. Lin-KK（Linear Kramers-Kronig）妥当性検証
-
-電気化学測定が**線形性・因果性・定常性**を満たしているかを検証するため、Schönleber et al. (2014) に基づく対数等間隔 Voigt 回路（並列 RC 素子の直列接続）への線形最小二乗フィットを実行します（`kramers_kronig_check(spec, num_rc?, validity_threshold_pct?)`）。
-
-$$
-Z_{\text{KK}}(\omega) = R_\infty + \sum_{k=1}^{M} \frac{R_k}{1 + j\omega \tau_k}
-$$
-
-`KramersKronigResult` は相対残差（`rel_residual_re`, `rel_residual_im`）、平均・最大絶対残差率（`mean_abs_residual_pct`, `max_abs_residual_pct`）、および妥当性判定フラグ `is_valid` を返します。
-
-## 4. Tikhonov 正則化による緩和時間分布（DRT）解析
-
-ナイキスト線図では重なり合って分離困難な複数プロセス（粒界抵抗・SEI・電荷移動など）を、時定数 $\tau$ 空間上の連続スペクトル $\gamma(\ln\tau)$ として高分解能分離します。
-
-$$
-Z(\omega) = R_\infty + \int_{-\infty}^{\infty} \frac{\gamma(\ln\tau)}{1 + j\omega\tau}\, d(\ln\tau)
-$$
-
-`compute_drt(spec, lambda_reg?, num_tau?)` は、2 次微分平滑化ペナルティ項 $\lambda \|L_2 \mathbf{x}\|_2^2$ を伴う Tikhonov 正則化（＋非負性射影）により逆問題を安定に解き、`DrtResult`（`tau_s`, `freq_hz`, `gamma`, `r_inf`, `z_calc`）を返します。
+#### `fit_dual_rc`
 
 ```moonbit
-// Lin-KK 妥当性チェック後に DRT 解析を実行
-let kk = @eis.kramers_kronig_check(eis_obs, num_rc=20, validity_threshold_pct=1.0)
-println("Lin-KK valid = \{kk.is_valid}, max residual = \{kk.max_abs_residual_pct} %")
+pub fn fit_dual_rc(
+  spec : EisSpectrum,
+  initial : DualRcParams,
+  refine_warburg~ : Bool = false,
+  modulus_weight~ : Bool = true,
+) -> EisFitResult[DualRcParams] raise EisError
+```
 
-let drt = @eis.compute_drt(eis_obs, lambda_reg=1.0e-3, num_tau=80)
+リチウムイオン電池・固体電解質向けの Dual-RC 回路 $R_s + (R_1 \parallel \text{CPE}_1) + (R_2 \parallel \text{CPE}_2) + W$ を CNLS フィッティングします。
+- `refine_warburg`: デフォルト `false`（低周波 Warburg 拡散を含める場合は `true`）。
+- `modulus_weight`: `true` で $1 / \lvert Z_{\text{obs}}(\omega) \rvert$ モジュラス重み付け。
+- `esds` 配列順: `[r_s, r1, q1, a1, r2, q2, a2, sigma_w]`。
+
+```moonbit
+let init_dual : @eis.DualRcParams = {
+  r_s: 4.5,
+  r1: 15.0,
+  q1: 5.0e-6,
+  a1: 0.88,
+  r2: 55.0,
+  q2: 4.0e-5,
+  a2: 0.85,
+  sigma_w: 8.0,
+}
+let fit_dual = @eis.fit_dual_rc(
+  battery_spec,
+  init_dual,
+  refine_warburg=true,
+  modulus_weight=true,
+)
+println("R_sei = \{fit_dual.params.r1} Ohm, R_ct = \{fit_dual.params.r2} Ohm")
+```
+
+---
+
+### Lin-KK 妥当性検証・DRT 解析
+
+#### `kramers_kronig_check`
+
+```moonbit
+pub fn kramers_kronig_check(
+  spec : EisSpectrum,
+  num_rc~ : Int32 = 0,
+  validity_threshold_pct~ : Double = 1.5,
+  include_inductance~ : Bool = true,
+  include_capacitance~ : Bool = true,
+  mu_threshold~ : Double = 0.85,
+  max_rc~ : Int32 = 40,
+) -> KramersKronigResult raise EisError
+```
+
+**Boukamp (1995) / Schönleber et al. (2014) の Lin-KK 法** により、対数等間隔 Voigt 鎖と因果的直列インダクタ $L$・直列キャパシタ $C$ を $1 / \lvert Z \rvert$ 重み付き線形最小二乗でフィットし、測定データの線形性・定常性・因果性を検証します。
+
+$$
+Z_{\text{KK}}(\omega) = R_0 + j\omega L + \frac{1}{j\omega C} + \sum_{k=1}^{M} \frac{R_k}{1 + j\omega \tau_k}
+$$
+
+- **自動次数選択（`num_rc = 0`、デフォルト）**: $M \in [2, \min(\text{max\_rc}, n - 3)]$ を探索し、Schönleber の過適合指標
+  $$
+  \mu = 1 - \frac{\sum_{R_k < 0} \lvert R_k \rvert}{\sum_{R_k \ge 0} \lvert R_k \rvert} \le \text{mu\_threshold}
+  $$
+  に基づいて最適な Voigt 素子数 $M$ を自動決定します。
+- **固定次数（`num_rc > 0`）**: 指定した Voigt 素子数で評価します。
+- `include_inductance` / `include_capacitance`: 高周波誘導尾（`l_series`）および低周波ブロッキング容量尾（`c_series`）を因果モデルに含めます。
+
+```moonbit
+let kk = @eis.kramers_kronig_check(
+  obs,
+  num_rc=0,
+  validity_threshold_pct=1.5,
+  include_inductance=true,
+  include_capacitance=true,
+  mu_threshold=0.85,
+  max_rc=40,
+)
+println(
+  "Valid=\{kk.is_valid}, M=\{kk.r_elements.length()}, mu=\{kk.mu}, L=\{kk.l_series} H, C=\{kk.c_series} F",
+)
+```
+
+#### `compute_drt`
+
+```moonbit
+pub fn compute_drt(
+  spec : EisSpectrum,
+  lambda_reg~ : Double = 1.0e-2,
+  num_tau~ : Int32 = 60,
+) -> DrtResult raise EisError
+```
+
+第 1 種フレドホルム積分方程式
+
+$$
+Z(\omega) = R_\infty + \int_{-\infty}^{\infty} \frac{\gamma(\ln \tau)}{1 + j\omega\tau}\, d(\ln \tau)
+$$
+
+を、物理的非負制約 $\gamma(\ln\tau) \ge 0$ のもとで 2 階差分 Tikhonov 平滑化ペナルティ $\lambda \lVert L_2 \boldsymbol{\gamma} \rVert_2^2$ とともに **Lawson–Hanson 活性制約法 NNLS（Non-Negative Least Squares）** で厳密に解き、**非負緩和時間分布（DRT）** を算出します。
+- `lambda_reg`: Tikhonov 正則化係数 $\lambda > 0$（小さいほど高分解能、大きいほど平滑）。
+- `num_tau`: 対数等間隔の緩和時間グリッド点数（4 以上）。
+
+```moonbit
+let drt = @eis.compute_drt(obs, lambda_reg=1.0e-2, num_tau=80)
+for i = 0; i < drt.tau_s.length(); i = i + 1 {
+  if drt.gamma[i] > 1.0 {
+    println("tau = \{drt.tau_s[i]} s (f = \{drt.freq_hz[i]} Hz): gamma = \{drt.gamma[i]} Ohm")
+  }
+}
 ```
 
 <Aside type="tip" title="ナイキスト線図と DRT 図の出力">

@@ -1,94 +1,722 @@
 ---
 title: raman — Raman & FTIR Vibrational Spectroscopy
-description: Complete API reference for ks250206/moonMatlib/raman covering Whitaker-Hayes cosmic-ray despiking, AsLS & SNIP baselines, Savitzky-Golay smoothing, Lorentzian/Gaussian/PseudoVoigt/BWF-Fano fitting, Stokes/anti-Stokes thermometry, graphene Cançado defect metrics, and Si stress gauge.
+description: Exhaustive API reference for ks250206/moonMatlib/raman covering spectrum construction, Whitaker-Hayes cosmic-ray despiking, AsLS & SNIP baselines, Savitzky-Golay smoothing, Lorentzian/Gaussian/PseudoVoigt/BWF-Fano fitting, Stokes/anti-Stokes thermometry, graphene Cançado defect metrics, and Silicon stress gauges.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
 **Package:** `ks250206/moonMatlib/raman`
 
-### Target & OS Support
+The `raman` package provides end-to-end pure-MoonBit vibrational spectroscopy preprocessing, multi-peak spectral deconvolution (including asymmetric Breit–Wigner–Fano lineshapes), and quantitative materials physics calculators for **Stokes/anti-Stokes thermometry**, **graphene Cançado defect metrology**, and **Silicon optical-phonon stress gauges**.
+
+## Target & OS Support
 
 | Target | Status | Notes |
 | --- | --- | --- |
-| `wasm-gc` | ✅ Supported | Browser / Node / Wasmtime |
+| `wasm-gc` | ✅ Supported | Browser / Node.js / Wasmtime |
 | `wasm` (linear) | ✅ Supported | Pure MoonBit |
 | `js` | ✅ Supported | Browser / Node.js / Deno / Bun |
 | `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — pure MoonBit, zero external C FFI |
 
-The `raman` package provides end-to-end vibrational spectroscopy preprocessing, multi-peak deconvolution (including metallic/Fano asymmetric lineshapes), and quantitative materials physics calculators for **Stokes/anti-Stokes thermometry**, **graphene defect analysis**, and **Silicon biaxial stress**.
-
-## Spectrum Construction & Preprocessing
-
-Create a `RamanSpectrum` directly in Raman shift ($\text{cm}^{-1}$) or convert from measured scattered wavelengths (nm) given the excitation laser wavelength (`laser_nm`, default $532\;\text{nm}$):
-
-- `RamanSpectrum::new(shift_cm1, intensity, laser_nm?) -> RamanSpectrum raise RamanError`
-- `RamanSpectrum::from_wavelength_nm(wavelength_nm, intensity, laser_nm)` — Computes $\Delta\tilde{\nu} = 10^7 (\lambda_{\text{laser}}^{-1} - \lambda^{-1})$
-- `spec.crop(min_cm1, max_cm1)` / `spec.length()` / `shift_grid(start, end, step)`
-
-### Artifact Removal, Baseline Subtraction & Smoothing
-
-| Function | Algorithm | Purpose |
-| --- | --- | --- |
-| `despike_whitaker_hayes(spec, z_threshold?, half_window?)` | Whitaker–Hayes (2018) modified Z-score on $\nabla I$ | Removes sharp cosmic-ray spikes without distorting genuine Raman bands |
-| `estimate_baseline_asls(spec, lam?, p?, max_iterations?, tolerance?)` / `subtract_baseline_asls(spec, lam?, p?)` | Asymmetric Least Squares (Eilers &amp; Boelens) | Removes smooth fluorescence backgrounds |
-| `estimate_baseline_snip(spec, half_window?, decreasing?, count_transform?)` / `subtract_baseline_snip(spec, half_window?)` | SNIP clipping (`Qjoy127/moonspectralprep`) | Parameter-lean iterative baseline estimation |
-| `smooth_savgol(spec, window_length?, poly_order?)` | Savitzky–Golay polynomial filter | Noise suppression preserving peak positions and widths |
-
-## Lineshapes & Multi-Peak Deconvolution (`fit_raman`)
-
-Four peak lineshapes are supported via `RamanPeakShape` and `RamanPeakSpec` constructors:
-
-- `RamanPeakSpec::lorentzian(name, center, amplitude, fwhm)`
-- `RamanPeakSpec::gaussian(name, center, amplitude, fwhm)`
-- `RamanPeakSpec::pseudo_voigt(name, center, amplitude, fwhm, eta?, refine_eta?)`
-- `RamanPeakSpec::bwf_fano(name, center, amplitude, fwhm, inv_q?, refine_inv_q?)` — **Breit–Wigner–Fano (BWF)** asymmetric lineshape for metallic carbon nanotubes, heavily doped Si, and plasmon–phonon coupling:
-
-$$
-I_{\text{BWF}}(\omega) = A \frac{\left(1 + \frac{2(\omega - \omega_0)}{\Gamma \, q}\right)^2}{1 + \left(\frac{2(\omega - \omega_0)}{\Gamma}\right)^2}
-$$
-
-parameterized by `inv_q` $= 1/q$ so the symmetric Lorentzian limit ($1/q \to 0$) is smooth and numerically well-conditioned.
+## Quick Start
 
 ```moonbit
-let clean = raw_spec
-  |> @raman.despike_whitaker_hayes(z_threshold=6.0)
-  |> @raman.subtract_baseline_asls(lam=1.0e5, p=0.01)
+fn main {
+  // 1. Construct a shift grid and simulate a graphene D / G / D' spectrum
+  let grid = @raman.shift_grid(1200.0, 1750.0, 2.0) catch { _ => return }
+  let true_peaks = [
+    @raman.RamanPeakSpec::lorentzian("D", 1348.0, 820.0, 44.0),
+    @raman.RamanPeakSpec::lorentzian("G", 1584.0, 1500.0, 26.0),
+    @raman.RamanPeakSpec::lorentzian("D'", 1620.0, 210.0, 18.0),
+  ]
+  let raw_spec = @raman.simulate_raman(grid, true_peaks, laser_nm=532.0) catch {
+    _ => return
+  }
 
-let init_peaks = [
-  @raman.RamanPeakSpec::lorentzian("D", 1348.0, 800.0, 48.0),
-  @raman.RamanPeakSpec::lorentzian("G", 1584.0, 1450.0, 28.0),
-  @raman.RamanPeakSpec::lorentzian("D'", 1618.0, 240.0, 22.0),
-]
+  // 2. Despike, remove fluorescence background, and smooth
+  let clean = raw_spec
+    |> @raman.despike_whitaker_hayes(z_threshold=6.0, half_window=3)
+    |> @raman.subtract_baseline_asls(lam=1.0e5, p=0.01)
+    |> @raman.smooth_savgol(window_length=7, poly_order=3) catch {
+    _ => return
+  }
 
-let fit = @raman.fit_raman(clean, init_peaks, subtract_baseline=false)
-// fit.peaks, fit.peak_esds, fit.peak_areas, fit.y_calc, fit.components, fit.r_squared
+  // 3. Multi-peak nonlinear least-squares deconvolution
+  let init_peaks = [
+    @raman.RamanPeakSpec::lorentzian("D", 1350.0, 750.0, 40.0),
+    @raman.RamanPeakSpec::lorentzian("G", 1582.0, 1400.0, 28.0),
+    @raman.RamanPeakSpec::lorentzian("D'", 1618.0, 180.0, 20.0),
+  ]
+  let fit = @raman.fit_raman(clean, init_peaks, subtract_baseline=false) catch {
+    _ => return
+  }
+
+  // 4. Quantitative graphene defect metrics from fitted D and G areas
+  let defects = @raman.graphene_defect_analysis(
+    fit.peak_areas[0],
+    fit.peak_areas[1],
+    laser_nm=532.0,
+  ) catch {
+    _ => return
+  }
+  println("R^2 = \{fit.r_squared}, L_a = \{defects.crystallite_size_la_nm} nm")
+}
 ```
 
-Synthetic spectra and single-peak evaluations are available via `simulate_raman(shift_grid, peaks, laser_nm?)`, `eval_raman_peak(peak, x)`, and `peak.analytic_area()`.
+---
 
-## Materials Physics Calculators
+## Errors
 
-### Stokes / Anti-Stokes Raman Thermometry
+### `RamanError`
 
-`stokes_antistokes_temperature_k(i_stokes, i_antistokes, shift_cm1, laser_nm?) -> Double` solves for local sample temperature $T$ (K) from the Bose–Einstein intensity ratio including the $\omega^4$ scattering prefactor:
+```moonbit
+pub(all) suberror RamanError {
+  InvalidSpectrum(String)
+  InvalidRange(String)
+  FitFailed(String)
+}
+```
+
+| Variant | When Raised |
+| --- | --- |
+| `InvalidSpectrum(String)` | Array lengths mismatch, fewer than 2 points, non-finite values, non-monotonic shift axis, or non-positive laser/scattered wavelengths. |
+| `InvalidRange(String)` | Invalid cropping window, step size, smoothing/baseline parameters, negative/zero intensities or FWHM, or out-of-range physical inputs. |
+| `FitFailed(String)` | Nonlinear least-squares deconvolution (`fit_raman`) fails to initialize or solve via `@curvefit.solve`. |
+
+---
+
+## Types Reference
+
+### `RamanSpectrum`
+
+Raman or FTIR vibrational spectrum stored in strictly ascending Raman shift ($\text{cm}^{-1}$) order.
+
+```moonbit
+pub(all) struct RamanSpectrum {
+  shift_cm1 : Array[Double]
+  intensity : Array[Double]
+  laser_nm : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `shift_cm1` | `Array[Double]` | $\text{cm}^{-1}$ | Strictly ascending Raman shift axis. |
+| `intensity` | `Array[Double]` | counts / a.u. | Measured or simulated spectral intensity at each shift channel. |
+| `laser_nm` | `Double` | $\text{nm}$ | Excitation laser wavelength (e.g., `532.0`, `632.8`, `785.0`). |
+
+### `RamanPeakShape`
+
+Supported vibrational peak lineshape models.
+
+```moonbit
+pub(all) enum RamanPeakShape {
+  Lorentzian
+  Gaussian
+  PseudoVoigt
+  BwfFano
+}
+```
+
+| Variant | Mathematical Profile ($\gamma = \Gamma / 2$, $u = (\omega - \omega_0)/\gamma$) | Physical Interpretation |
+| --- | --- | --- |
+| `Lorentzian` | $I(\omega) = \dfrac{A}{1 + u^2}$ | Homogeneous lifetime broadening (crystalline phonons). |
+| `Gaussian` | $I(\omega) = A \exp\!\left(-(\ln 2)\, u^2\right)$ | Inhomogeneous disorder or instrumental slit broadening. |
+| `PseudoVoigt` | $I(\omega) = \eta\, I_L(\omega) + (1 - \eta)\, I_G(\omega)$ | Linear Voigt approximation with Lorentzian fraction $\eta \in [0, 1]$. |
+| `BwfFano` | $I(\omega) = A \dfrac{\left(1 + \frac{u}{q}\right)^2}{1 + u^2}$ | Breit–Wigner–Fano asymmetric interference between a discrete phonon and electronic continuum (metallic SWCNTs, heavily doped Si, plasmon–phonon coupling), parameterized by `inv_q` $= 1/q$. |
+
+### `RamanPeakSpec`
+
+Amplitude-parameterized specification for a single vibrational peak.
+
+```moonbit
+pub(all) struct RamanPeakSpec {
+  name : String
+  shape : RamanPeakShape
+  center : Double
+  amplitude : Double
+  fwhm : Double
+  eta : Double
+  inv_q : Double
+  refine_shape : Bool
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `name` | `String` | — | Human-readable band label (e.g., `"D"`, `"G"`, `"2D"`, `"Si-O(Gamma)"`). |
+| `shape` | `RamanPeakShape` | — | Lineshape model (`Lorentzian`, `Gaussian`, `PseudoVoigt`, `BwfFano`). |
+| `center` | `Double` | $\text{cm}^{-1}$ | Peak center position $\omega_0$. |
+| `amplitude` | `Double` | a.u. | Peak amplitude $A$ at $\omega = \omega_0$. |
+| `fwhm` | `Double` | $\text{cm}^{-1}$ | Full width at half maximum $\Gamma = 2\gamma > 0$. |
+| `eta` | `Double` | dimensionless | Lorentzian mixing fraction $\eta \in [0, 1]$ (used for `PseudoVoigt`). |
+| `inv_q` | `Double` | dimensionless | Fano asymmetry parameter $1/q$ (used for `BwfFano`; `0.0` recovers a symmetric Lorentzian). |
+| `refine_shape` | `Bool` | — | When `true`, refines `eta` (for `PseudoVoigt`) or `inv_q` (for `BwfFano`) during `fit_raman`. |
+
+### `RamanPeakEsd`
+
+Estimated 1-sigma standard deviations (uncertainties) for each fitted peak returned by `fit_raman`.
+
+```moonbit
+pub(all) struct RamanPeakEsd {
+  center : Double
+  amplitude : Double
+  fwhm : Double
+  eta : Double
+  inv_q : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `center` | `Double` | $\text{cm}^{-1}$ | 1-$\sigma$ uncertainty of peak center $\omega_0$. |
+| `amplitude` | `Double` | a.u. | 1-$\sigma$ uncertainty of peak amplitude $A$. |
+| `fwhm` | `Double` | $\text{cm}^{-1}$ | 1-$\sigma$ uncertainty of FWHM $\Gamma$. |
+| `eta` | `Double` | dimensionless | 1-$\sigma$ uncertainty of `eta` (`0.0` if fixed or not `PseudoVoigt`). |
+| `inv_q` | `Double` | dimensionless | 1-$\sigma$ uncertainty of `inv_q` (`0.0` if fixed or not `BwfFano`). |
+
+### `RamanFitResult`
+
+Complete result of multi-peak nonlinear least-squares spectral deconvolution.
+
+```moonbit
+pub(all) struct RamanFitResult {
+  converged : Bool
+  peaks : Array[RamanPeakSpec]
+  peak_esds : Array[RamanPeakEsd]
+  peak_areas : Array[Double]
+  y_calc : Array[Double]
+  components : Array[Array[Double]]
+  residuals : Array[Double]
+  r_squared : Double
+  reduced_chi_sq : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `converged` | `Bool` | — | Whether `@curvefit.solve` reached convergence criteria. |
+| `peaks` | `Array[RamanPeakSpec]` | — | Refined peak parameters in the same order as `initial_peaks`. |
+| `peak_esds` | `Array[RamanPeakEsd]` | — | Per-peak 1-$\sigma$ parameter uncertainties. |
+| `peak_areas` | `Array[Double]` | $\text{a.u.}\cdot\text{cm}^{-1}$ | Integrated area of each fitted peak (analytic for symmetric peaks; numerical trapezoidal integration over the fit window for `BwfFano`). |
+| `y_calc` | `Array[Double]` | a.u. | Total composite calculated intensity at each `shift_cm1` channel. |
+| `components` | `Array[Array[Double]]` | a.u. | Individual evaluated intensity curves for each peak. |
+| `residuals` | `Array[Double]` | a.u. | Pointwise residuals $y_{\text{obs}} - y_{\text{calc}}$. |
+| `r_squared` | `Double` | dimensionless | Coefficient of determination $R^2$. |
+| `reduced_chi_sq` | `Double` | $\text{a.u.}^2$ | Reduced chi-squared $\chi_\nu^2 = \sum r_i^2 / \text{dof}$. |
+
+### `GrapheneDefectMetrics`
+
+Graphene / $sp^2$-carbon defect metrology metrics derived from Raman $D$ and $G$ bands.
+
+```moonbit
+pub(all) struct GrapheneDefectMetrics {
+  id_ig_ratio : Double
+  crystallite_size_la_nm : Double
+  l_d_nm : Double
+  defect_density_cm2 : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `id_ig_ratio` | `Double` | dimensionless | $I_D / I_G$ integrated area (or intensity) ratio. |
+| `crystallite_size_la_nm` | `Double` | $\text{nm}$ | In-plane crystallite size $L_a$ via Cançado et al. (2006). |
+| `l_d_nm` | `Double` | $\text{nm}$ | Average inter-defect distance $L_D$ (low-defect stage 1 regime) via Cançado et al. (2011). |
+| `defect_density_cm2` | `Double` | $\text{cm}^{-2}$ | Point defect density $n_D = 10^{14} / (\pi L_D^2)$. |
+
+---
+
+## Functions & Methods Reference
+
+### Spectrum Construction & Axis Utilities
+
+#### `RamanSpectrum::new`
+
+```moonbit
+pub fn RamanSpectrum::new(
+  shift_cm1 : Array[Double],
+  intensity : Array[Double],
+  laser_nm~ : Double = 532.0,
+) -> RamanSpectrum raise RamanError
+```
+
+Constructs a validated `RamanSpectrum` from paired Raman shift and intensity arrays. Accepts either strictly ascending or strictly descending shift axes and normalizes the stored spectrum to strictly ascending order. Raises `InvalidSpectrum` if arrays have different lengths, fewer than 2 points, non-finite values, duplicate/non-monotonic shifts, or `laser_nm <= 0.0`.
+
+```moonbit
+let spec = @raman.RamanSpectrum::new(
+  [510.0, 515.0, 520.7, 525.0, 530.0],
+  [12.0, 85.0, 1200.0, 90.0, 14.0],
+  laser_nm=532.0,
+)
+```
+
+#### `RamanSpectrum::from_wavelength_nm`
+
+```moonbit
+pub fn RamanSpectrum::from_wavelength_nm(
+  wavelength_nm : Array[Double],
+  intensity : Array[Double],
+  laser_nm : Double,
+) -> RamanSpectrum raise RamanError
+```
+
+Converts absolute scattered wavelengths $\lambda$ ($\text{nm}$) into Raman shift $\Delta\tilde{\nu}$ ($\text{cm}^{-1}$) for an excitation laser at $\lambda_0 = \text{laser\_nm}$:
 
 $$
-\frac{I_{\text{S}}}{I_{\text{AS}}} = \left(\frac{\tilde{\nu}_0 - \Delta\tilde{\nu}}{\tilde{\nu}_0 + \Delta\tilde{\nu}}\right)^4 \exp\!\left(\frac{h c \Delta\tilde{\nu}}{k_B T}\right)
+\Delta\tilde{\nu}\;(\text{cm}^{-1}) = 10^7 \left(\frac{1}{\lambda_0} - \frac{1}{\lambda}\right)
 $$
 
-### Graphene Defect Metrology (Cançado et al.)
+Stokes scattering ($\lambda > \lambda_0$) yields positive shifts; anti-Stokes scattering ($\lambda < \lambda_0$) yields negative shifts.
 
-`graphene_defect_analysis(i_d, i_g, laser_nm?) -> GrapheneDefectMetrics` computes the intensity ratio $I_D / I_G$, in-plane crystallite size $L_a$ (nm), average inter-defect distance $L_D$ (nm), and point-defect density $n_D$ ($\text{cm}^{-2}$) scaled for the excitation wavelength $\lambda_L$:
+```moonbit
+// Convert 532 nm excited spectrometer wavelength channels (nm) to Raman shift (cm^-1)
+let spec = @raman.RamanSpectrum::from_wavelength_nm(
+  [546.5, 547.0, 547.16, 547.5, 548.0],
+  [20.0, 210.0, 1450.0, 190.0, 18.0],
+  532.0,
+)
+```
+
+#### `RamanSpectrum::length`
+
+```moonbit
+pub fn RamanSpectrum::length(self : RamanSpectrum) -> Int32
+```
+
+Returns the number of spectral channels in `self`.
+
+```moonbit
+let n_channels = spec.length()
+```
+
+#### `RamanSpectrum::crop`
+
+```moonbit
+pub fn RamanSpectrum::crop(
+  self : RamanSpectrum,
+  min_shift : Double,
+  max_shift : Double,
+) -> RamanSpectrum raise RamanError
+```
+
+Extracts the sub-spectrum over the inclusive Raman shift window $[\text{min\_shift}, \text{max\_shift}]$. Raises `InvalidRange` if `min_shift >= max_shift` or fewer than 2 points fall within the window.
+
+```moonbit
+// Isolate the Si optical phonon region (480 to 560 cm^-1)
+let si_roi = spec.crop(480.0, 560.0)
+```
+
+#### `shift_grid`
+
+```moonbit
+pub fn shift_grid(
+  start : Double,
+  stop : Double,
+  step : Double,
+) -> Array[Double] raise RamanError
+```
+
+Generates a uniformly spaced, strictly ascending Raman shift grid from `start` to `stop` with spacing `step` ($\text{cm}^{-1}$). Raises `InvalidRange` if `step <= 0.0` or `stop <= start`.
+
+```moonbit
+let grid = @raman.shift_grid(100.0, 3200.0, 1.0)
+```
+
+---
+
+### Preprocessing: Despiking, Baselines & Smoothing
+
+#### `despike_whitaker_hayes`
+
+```moonbit
+pub fn despike_whitaker_hayes(
+  spec : RamanSpectrum,
+  z_threshold~ : Double = 6.0,
+  half_window~ : Int32 = 3,
+) -> RamanSpectrum raise RamanError
+```
+
+Removes narrow cosmic-ray spikes using the **Whitaker & Hayes (2018)** modified Z-score algorithm on the first-difference intensity series $\nabla y_i = y_{i+1} - y_i$:
 
 $$
-L_a\;(\text{nm}) = \left(2.4 \times 10^{-10}\right) \lambda_L^4 \left(\frac{I_D}{I_G}\right)^{-1}
+z_i = \frac{0.6745\,\left(\nabla y_i - \operatorname{median}(\nabla y)\right)}{\operatorname{MAD}(\nabla y)}
 $$
 
-### Silicon Biaxial Stress Gauge
+Channels belonging to sharp excursions exceeding `z_threshold` (paired opposite-sign jumps or isolated boundary spikes) are replaced by the mean of clean neighboring channels in $[i - \text{half\_window}, i + \text{half\_window}]$. Raises `InvalidRange` if `z_threshold <= 0.0` or `half_window < 1`.
 
-`silicon_biaxial_stress_mpa(measured_shift_cm1, ref_shift_cm1?) -> Double` converts the optical phonon shift of Si(001) relative to stress-free silicon (`ref_shift_cm1 = 520.7` $\text{cm}^{-1}$) into in-plane biaxial stress (De Wolf 1996, $-250\ \text{MPa/cm}^{-1}$), and `silicon_uniaxial_stress_mpa(measured_shift_cm1, ref_shift_cm1?) -> Double` computes uniaxial stress ($-434\ \text{MPa/cm}^{-1}$). Compressive stress shifts the peak upward and tensile stress shifts it downward.
+```moonbit
+let despiked = @raman.despike_whitaker_hayes(raw_spec, z_threshold=6.0, half_window=3)
+```
+
+#### `estimate_baseline_asls`
+
+```moonbit
+pub fn estimate_baseline_asls(
+  spec : RamanSpectrum,
+  lam~ : Double = 1.0e5,
+  p~ : Double = 0.01,
+  max_iterations~ : Int32 = 50,
+  tolerance~ : Double = 1.0e-6,
+) -> Array[Double] raise RamanError
+```
+
+Estimates a smooth fluorescence/background baseline via **Asymmetric Least Squares (AsLS)** (Eilers & Boelens, backed by `Qjoy127/moonspectralprep`). Larger `lam` ($10^3$–$10^7$) yields smoother baselines; smaller `p` ($0.001$–$0.05$) penalizes positive peak excursions more asymmetrically so the baseline tracks the lower envelope.
+
+```moonbit
+let bg = @raman.estimate_baseline_asls(
+  despiked,
+  lam=1.0e5,
+  p=0.01,
+  max_iterations=50,
+  tolerance=1.0e-6,
+)
+```
+
+#### `subtract_baseline_asls`
+
+```moonbit
+pub fn subtract_baseline_asls(
+  spec : RamanSpectrum,
+  lam~ : Double = 1.0e5,
+  p~ : Double = 0.01,
+) -> RamanSpectrum raise RamanError
+```
+
+Computes the AsLS baseline and returns a new `RamanSpectrum` with the baseline subtracted from `spec.intensity`.
+
+```moonbit
+let corrected = @raman.subtract_baseline_asls(despiked, lam=2.0e5, p=0.005)
+```
+
+#### `estimate_baseline_snip`
+
+```moonbit
+pub fn estimate_baseline_snip(
+  spec : RamanSpectrum,
+  half_window~ : Int32 = 30,
+  decreasing~ : Bool = true,
+  count_transform~ : Bool = false,
+) -> Array[Double] raise RamanError
+```
+
+Estimates a non-parametric baseline via **SNIP (Statistics-sensitive Non-linear Iterative Peak-clipping)**. Set `decreasing=true` for decreasing window schedules (standard for sharp Raman peaks) and `count_transform=true` to apply the log-log-sqrt LLS variance-stabilizing transform on high-dynamic-range photon counts.
+
+```moonbit
+let snip_bg = @raman.estimate_baseline_snip(
+  despiked,
+  half_window=30,
+  decreasing=true,
+  count_transform=false,
+)
+```
+
+#### `subtract_baseline_snip`
+
+```moonbit
+pub fn subtract_baseline_snip(
+  spec : RamanSpectrum,
+  half_window~ : Int32 = 30,
+) -> RamanSpectrum raise RamanError
+```
+
+Computes a SNIP baseline with `half_window` and returns a baseline-subtracted `RamanSpectrum`.
+
+```moonbit
+let corrected = @raman.subtract_baseline_snip(despiked, half_window=25)
+```
+
+#### `smooth_savgol`
+
+```moonbit
+pub fn smooth_savgol(
+  spec : RamanSpectrum,
+  window_length~ : Int32 = 9,
+  poly_order~ : Int32 = 3,
+) -> RamanSpectrum raise RamanError
+```
+
+Applies **Savitzky–Golay** local polynomial smoothing (`window_length` must be odd and `> poly_order`, with `poly_order >= 0`). Preserves peak centers and higher moments better than moving-average smoothing.
+
+```moonbit
+let smooth = @raman.smooth_savgol(corrected, window_length=9, poly_order=3)
+```
+
+---
+
+### Peak Lineshapes, Simulation & Deconvolution
+
+#### `RamanPeakSpec::lorentzian`
+
+```moonbit
+pub fn RamanPeakSpec::lorentzian(
+  name : String,
+  center : Double,
+  amplitude : Double,
+  fwhm : Double,
+) -> RamanPeakSpec
+```
+
+Constructs a symmetric Lorentzian peak specification (`shape = Lorentzian`, `eta = 1.0`, `inv_q = 0.0`, `refine_shape = false`).
+
+```moonbit
+let g_band = @raman.RamanPeakSpec::lorentzian("G", 1582.0, 1200.0, 22.0)
+```
+
+#### `RamanPeakSpec::gaussian`
+
+```moonbit
+pub fn RamanPeakSpec::gaussian(
+  name : String,
+  center : Double,
+  amplitude : Double,
+  fwhm : Double,
+) -> RamanPeakSpec
+```
+
+Constructs a symmetric Gaussian peak specification (`shape = Gaussian`, `eta = 0.0`, `inv_q = 0.0`, `refine_shape = false`).
+
+```moonbit
+let inst_peak = @raman.RamanPeakSpec::gaussian("D3", 1500.0, 180.0, 95.0)
+```
+
+#### `RamanPeakSpec::pseudo_voigt`
+
+```moonbit
+pub fn RamanPeakSpec::pseudo_voigt(
+  name : String,
+  center : Double,
+  amplitude : Double,
+  fwhm : Double,
+  eta~ : Double = 0.5,
+  refine_eta~ : Bool = true,
+) -> RamanPeakSpec
+```
+
+Constructs a pseudo-Voigt peak specification mixing Lorentzian ($\eta$) and Gaussian ($1 - \eta$) profiles. When `refine_eta = true`, `eta` is refined within $[0, 1]$ during `fit_raman`.
+
+```moonbit
+let si_peak = @raman.RamanPeakSpec::pseudo_voigt(
+  "Si",
+  520.7,
+  3000.0,
+  3.5,
+  eta=0.7,
+  refine_eta=true,
+)
+```
+
+#### `RamanPeakSpec::bwf_fano`
+
+```moonbit
+pub fn RamanPeakSpec::bwf_fano(
+  name : String,
+  center : Double,
+  amplitude : Double,
+  fwhm : Double,
+  inv_q~ : Double = -0.1,
+  refine_inv_q~ : Bool = true,
+) -> RamanPeakSpec
+```
+
+Constructs a **Breit–Wigner–Fano (BWF)** asymmetric peak parameterized by `inv_q` $= 1/q$ so the symmetric Lorentzian limit ($1/q \to 0$) is smooth and numerically well-conditioned. When `refine_inv_q = true`, `inv_q` is refined during `fit_raman`.
+
+```moonbit
+let g_minus = @raman.RamanPeakSpec::bwf_fano(
+  "G-",
+  1550.0,
+  950.0,
+  45.0,
+  inv_q=-0.18,
+  refine_inv_q=true,
+)
+```
+
+#### `eval_raman_peak`
+
+```moonbit
+pub fn eval_raman_peak(peak : RamanPeakSpec, w : Double) -> Double
+```
+
+Evaluates the intensity of a single `RamanPeakSpec` at Raman shift `w` ($\text{cm}^{-1}$).
+
+```moonbit
+let y_at_1582 = @raman.eval_raman_peak(g_band, 1582.0)
+```
+
+#### `RamanPeakSpec::analytic_area`
+
+```moonbit
+pub fn RamanPeakSpec::analytic_area(self : RamanPeakSpec) -> Double
+```
+
+Computes the analytic integrated area over $(-\infty, +\infty)$ for symmetric lineshapes:
+- `Lorentzian`: $\dfrac{\pi}{2} A\,\Gamma$
+- `Gaussian`: $A\,\Gamma\sqrt{\dfrac{\pi}{4\ln 2}}$
+- `PseudoVoigt`: $\eta\,\text{Area}_L + (1 - \eta)\,\text{Area}_G$
+- `BwfFano`: Returns the Lorentzian core area $\dfrac{\pi}{2} A\,\Gamma$ (because raw BWF wings approach $A/q^2$ as $\lvert\omega\rvert \to \infty$; `fit_raman` uses finite-window trapezoidal integration for total BWF component area).
+
+```moonbit
+let area = g_band.analytic_area()
+```
+
+#### `simulate_raman`
+
+```moonbit
+pub fn simulate_raman(
+  shift_cm1 : Array[Double],
+  peaks : Array[RamanPeakSpec],
+  laser_nm~ : Double = 532.0,
+) -> RamanSpectrum raise RamanError
+```
+
+Evaluates and sums `peaks` across `shift_cm1` to synthesize a noise-free `RamanSpectrum`. Raises `InvalidSpectrum` or `InvalidRange` for invalid grids or non-positive peak FWHM.
+
+```moonbit
+let grid = @raman.shift_grid(1200.0, 1750.0, 2.0)
+let sim = @raman.simulate_raman(grid, [g_band, g_minus], laser_nm=532.0)
+```
+
+#### `fit_raman`
+
+```moonbit
+pub fn fit_raman(
+  spec : RamanSpectrum,
+  initial_peaks : Array[RamanPeakSpec],
+  subtract_baseline~ : Bool = false,
+) -> RamanFitResult raise RamanError
+```
+
+Performs bounded multi-peak nonlinear least-squares deconvolution using `@curvefit.solve`. When `subtract_baseline = true`, automatically applies default AsLS baseline removal (`subtract_baseline_asls`) before fitting. Returns refined `peaks`, 1-$\sigma$ `peak_esds`, `peak_areas`, total `y_calc`, per-peak `components`, `residuals`, `r_squared`, and `reduced_chi_sq`.
+
+```moonbit
+let fit = @raman.fit_raman(
+  clean_spec,
+  [
+    @raman.RamanPeakSpec::lorentzian("D", 1350.0, 700.0, 40.0),
+    @raman.RamanPeakSpec::bwf_fano("G", 1582.0, 1400.0, 28.0, inv_q=-0.05),
+  ],
+  subtract_baseline=false,
+)
+println("Converged: \{fit.converged}, R^2: \{fit.r_squared}")
+```
+
+---
+
+### Materials Physics Calculators
+
+#### `stokes_antistokes_temperature_k`
+
+```moonbit
+pub fn stokes_antistokes_temperature_k(
+  shift_cm1 : Double,
+  i_stokes : Double,
+  i_antistokes : Double,
+  laser_nm~ : Double = 532.0,
+  photon_counting~ : Bool = true,
+) -> Double raise RamanError
+```
+
+Computes local sample temperature $T$ ($\text{K}$) from the Stokes / anti-Stokes intensity ratio of a phonon mode at `shift_cm1` ($\Delta\tilde{\nu} > 0$, $\text{cm}^{-1}$):
+
+$$
+\frac{I_{\text{S}}}{I_{\text{AS}}} = \left(\frac{\tilde{\nu}_0 - \Delta\tilde{\nu}}{\tilde{\nu}_0 + \Delta\tilde{\nu}}\right)^p \exp\!\left(\frac{h c \Delta\tilde{\nu}}{k_B T}\right)
+$$
+
+where $\tilde{\nu}_0 = 10^7 / \lambda_{\text{laser}}$ ($\text{cm}^{-1}$) and:
+- **`photon_counting = true` (default)**: $p = 3$ ($\omega^3$ prefactor) for standard photon-counting CCD / avalanche-photodiode detectors (radiated power scales as $\omega^4$, and dividing by photon energy $\hbar\omega$ yields photon count rate $\propto \omega^3$).
+- **`photon_counting = false`**: $p = 4$ ($\omega^4$ prefactor) for radiometric energy/power detectors.
+
+Raises `InvalidRange` if inputs are non-positive, `shift_cm1 >= nu_0`, or the corrected ratio implies a non-positive temperature.
+
+```moonbit
+// Silicon 520.7 cm^-1 Stokes/anti-Stokes thermometry on a CCD detector (omega^3)
+let temp_ccd_k = @raman.stokes_antistokes_temperature_k(
+  520.7,
+  12500.0,
+  1120.0,
+  laser_nm=532.0,
+  photon_counting=true,
+)
+
+// Radiometric power detector (omega^4)
+let temp_rad_k = @raman.stokes_antistokes_temperature_k(
+  520.7,
+  12500.0,
+  1120.0,
+  laser_nm=532.0,
+  photon_counting=false,
+)
+```
+
+#### `graphene_defect_analysis`
+
+```moonbit
+pub fn graphene_defect_analysis(
+  id_area : Double,
+  ig_area : Double,
+  laser_nm~ : Double = 532.0,
+) -> GrapheneDefectMetrics raise RamanError
+```
+
+Computes quantitative $sp^2$-carbon / graphene defect metrics from $D$ and $G$ integrated areas (or intensities) at excitation wavelength $\lambda_L = \text{laser\_nm}$ ($\text{nm}$):
+
+$$
+L_a\;(\text{nm}) = 2.4 \times 10^{-10}\,\lambda_L^4 \left(\frac{I_D}{I_G}\right)^{-1}, \qquad L_D\;(\text{nm}) = \sqrt{1.8 \times 10^{-9}\,\lambda_L^4 \left(\frac{I_D}{I_G}\right)^{-1}}, \qquad n_D\;(\text{cm}^{-2}) = \frac{10^{14}}{\pi L_D^2}
+$$
+
+(Cançado et al., *Appl. Phys. Lett.* **88**, 163106 (2006) for $L_a$; *Nano Lett.* **11**, 3190 (2011) for $L_D$ and $n_D$). Raises `InvalidRange` if `id_area <= 0.0`, `ig_area <= 0.0`, or `laser_nm <= 0.0`.
+
+```moonbit
+let metrics = @raman.graphene_defect_analysis(4200.0, 12600.0, laser_nm=532.0)
+println("I_D/I_G = \{metrics.id_ig_ratio}, L_a = \{metrics.crystallite_size_la_nm} nm")
+println("L_D = \{metrics.l_d_nm} nm, n_D = \{metrics.defect_density_cm2} cm^-2")
+```
+
+#### `silicon_biaxial_stress_mpa`
+
+```moonbit
+pub fn silicon_biaxial_stress_mpa(
+  measured_shift_cm1 : Double,
+  ref_shift_cm1~ : Double = 520.7,
+) -> Double
+```
+
+Computes in-plane biaxial stress ($\sigma_{xx} = \sigma_{yy}$) in $\text{MPa}$ for Si(001) from the optical phonon shift relative to unstressed silicon (`ref_shift_cm1 = 520.7` $\text{cm}^{-1}$, De Wolf, *Semicond. Sci. Technol.* **11**, 139 (1996)):
+
+$$
+\sigma_{\text{biaxial}}\;(\text{MPa}) = -250.0\,\left(\omega_{\text{meas}} - \omega_{\text{ref}}\right)
+$$
+
+Positive values indicate **tensile** stress (downward Raman shift); negative values indicate **compressive** stress (upward Raman shift).
+
+```moonbit
+// Compressive shift (+1.2 cm^-1 -> -300 MPa)
+let sigma_bi = @raman.silicon_biaxial_stress_mpa(521.9, ref_shift_cm1=520.7)
+```
+
+#### `silicon_uniaxial_stress_mpa`
+
+```moonbit
+pub fn silicon_uniaxial_stress_mpa(
+  measured_shift_cm1 : Double,
+  ref_shift_cm1~ : Double = 520.7,
+) -> Double
+```
+
+Computes Si$[100]$ uniaxial stress in $\text{MPa}$ from the optical phonon shift (De Wolf 1996, $-434.0\;\text{MPa/cm}^{-1}$, unstressed Si reference `520.7` $\text{cm}^{-1}$):
+
+$$
+\sigma_{\text{uniaxial}}\;(\text{MPa}) = -434.0\,\left(\omega_{\text{meas}} - \omega_{\text{ref}}\right)
+$$
+
+Positive values indicate **tensile** stress; negative values indicate **compressive** stress.
+
+```moonbit
+// Tensile shift (-0.5 cm^-1 -> +217 MPa)
+let sigma_uni = @raman.silicon_uniaxial_stress_mpa(520.2, ref_shift_cm1=520.7)
+```
 
 <Aside type="tip">
-  Plot the observed spectrum, total fitted envelope, shaded individual vibrational modes, and peak labels directly with `@plot.render_raman_svg(spec, fit)`.
+  Plot the observed spectrum, total fitted envelope, shaded individual vibrational components, residuals, and peak labels directly with `@plot.render_raman_svg(spec, fit)`.
 </Aside>

@@ -1,84 +1,538 @@
 ---
 title: afm — AFM 表面形状・粗さ解析
-description: ks250206/moonMatlib/afm パッケージの完全リファレンス。GSF/ASCII グリッド入出力、平面・多項式レベリング、走査線補正・スカー除去、ISO 25178 粗さパラメータ、断面プロファイル・ステップ高さ、グレイン抽出、高さ相関関数 H(r)。
+description: ks250206/moonMatlib/afm パッケージの完全 API リファレンス。正式 Gwyddion GSF 1.0 バイナリ入出力、厳密な長さ単位検証、ASCII グリッド入出力、平面・多項式レベリング、走査線補正・スカー除去、ISO 25178 粗さパラメータ、断面プロファイル・ステップ高さ、グレイン抽出、高さ相関関数 H(r)。
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-`ks250206/moonMatlib/afm` は、原子間力顕微鏡（AFM）の 2 次元高さ像に対する Gwyddion 相当の前処理（傾き・湾曲レベリング、走査線ドリフト補正、スカー除去）と定量表面形状解析（ISO 25178 面粗さ、原子ステップ高さ測定、島・グレイン抽出、高さ相関関数 $H(r)$）を Pure MoonBit で提供するパッケージです。
+**パッケージ:** `ks250206/moonMatlib/afm`
+
+`ks250206/moonMatlib/afm` は、原子間力顕微鏡（AFM）の 2 次元高さ像に対する Gwyddion 準拠の入出力・前処理・定量表面形状解析を Pure MoonBit で提供するパッケージです。厳密な物理長さ単位検証を備えた正式 **Gwyddion Simple Field（GSF 1.0）** バイナリ読み書き、ASCII グリッド入出力、平面・2 次元多項式レベリング、走査線ドリフト補正、水平スカー除去、**ISO 25178** 面粗さ、断面プロファイルと原子ステップ高さ測定、4 連結グレイン抽出、および **高さ相関関数 $H(r)$** 解析をサポートします。
 
 ## 対応ターゲット・対応 OS
 
 | ターゲット | 対応 | 動作環境・備考 |
 | :--- | :---: | :--- |
 | **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
-| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム |
+| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム（Pure MoonBit） |
 | **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
 | **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
 
-## 1. 高さ像表現（`AfmImage`）と GSF / ASCII グリッド入出力
-
-`AfmImage` は走査ピクセル数 `(nx, ny)`、実空間サイズ `(width_nm, height_nm)` $[\text{nm}]$、および行優先（`y * nx + x`）の高さ配列 `z_nm : Array[Double]` $[\text{nm}]$ を保持します。
-
-- `AfmImage::new(nx, ny, width_nm, height_nm, z_nm)` — バリデーション付きコンストラクタ
-- `AfmImage::get(x, y)` / `dx_nm()` / `dy_nm()` — 画素高さ参照と X/Y 画素ピッチ取得
-- `parse_gsf_bytes(data)` / `to_gsf_bytes(img)` — **Gwyddion Simple Field（GSF 1.0）バイナリ仕様**（ヘッダ・4 バイト NUL パディング・IEEE-754 LE `float32` ペイロード・厳密単位検証 `m/mm/µm/nm/pm/Å`）の読み書き
-- `AfmImage::from_ascii_grid(text)` / `to_ascii_grid(img)` — テキストヘッダ＋ASCII 行列形式の読み書き
-
-## 2. レベリング・走査線補正・スカー除去
-
-AFM 測定特有のピエゾ熱ドリフト・試料傾斜・スキャナ湾曲（bow）・探針ジャンプによる水平スカーを段階的に除去できます。
-
-| API | 機能 |
-| :--- | :--- |
-| `level_plane(img)` | 最小二乗法による 2D 一次平面 $z_0 + a x + b y$ のフィット・減算 |
-| `level_polynomial(img, order?)` | 2D 多項式曲面（例: 2 次・3 次）フィットによるピエゾ湾曲補正 |
-| `align_rows_median(img)` | 高速走査線（各行）の中央値を揃えて低速走査方向の熱ドリフトを除去 |
-| `align_rows_poly(img, order?)` | 各走査線に対して 1D 多項式ベースラインをフィット・減算 |
-| `remove_scars(img, threshold_sigma?)` | 上下隣接行との差分から異常な水平スカー画素を検出し補間修復 |
-
-## 3. ISO 25178 面粗さパラメータ（`surface_roughness`）
-
-`surface_roughness(img)` は平均高さ基準 $\tilde{z}(x, y) = z(x, y) - \bar{z}$ に対する ISO 25178 規格の 3 次元面粗さ統計量（`SurfaceRoughness`）を一括計算します。
-
-$$
-S_a = \frac{1}{N}\sum |\tilde{z}|, \qquad S_q = \sqrt{\frac{1}{N}\sum \tilde{z}^2}, \qquad S_{sk} = \frac{1}{N S_q^3}\sum \tilde{z}^3, \qquad S_{ku} = \frac{1}{N S_q^4}\sum \tilde{z}^4
-$$
-
-- `mean_nm`: 平均高さ $\bar{z}$
-- `sa_nm`: 算術平均高さ $S_a$
-- `sq_nm`: 二乗平均平方根高さ（RMS 粗さ）$S_q$
-- `sz_nm` / `sp_nm` / `sv_nm`: 最大高さ $S_z = S_p + S_v$、最大山高さ $S_p$、最大谷深さ $S_v$
-- `skewness` ($S_{sk}$) / `kurtosis` ($S_{ku}$): 歪度と尖度（ガウス表面で $S_{sk} = 0, S_{ku} = 3$）
-
-## 4. 断面プロファイル・原子ステップ高さ・グレイン抽出・$H(r)$
-
-- **任意断面プロファイル（`extract_line_profile`）**: 始点 $(x_1, y_1)$ から終点 $(x_2, y_2)$（nm 座標）へ双一次補間でプロファイルを抽出。`strip_width_px` を指定すると垂直方向に帯幅平均してノイズを低減できます。
-- **ステップ高さ測定（`measure_step_height`）**: プロファイルを下段テラス・上段テラスへ分離し、`step_height_nm`, `lower_terrace_nm`, `upper_terrace_nm` を算出。
-- **グレイン・島構造セグメンテーション（`detect_grains`）**: 4 連結ラベリングによりしきい値以上の島構造を抽出し、個数・被覆率（`coverage_pct`）・各島の面積・円相当径・最大/平均高さ・重心（`AfmGrainStats`）を返却。
-- **高さ相関関数 $H(r)$（`height_height_correlation`）**: $H(r) = \langle [z(\mathbf{x} + \mathbf{r}) - z(\mathbf{x})]^2 \rangle \approx 2\sigma^2 \left[1 - \exp(-(r/\xi)^{2\alpha})\right]$ から RMS 界面幅 $\sigma$（`sigma_nm`）、横方向相関長 $\xi$（`xi_nm`）、粗さ指数（Hurst 指数）$\alpha$（`alpha`）を推定します。
+## クイックスタート
 
 ```moonbit
-// 前処理 → ISO 25178 粗さ → 断面ステップ高さ → グレイン・H(r) 解析
-let leveled = raw_afm
-  |> @afm.level_plane()
-  |> @afm.align_rows_median()
-  |> @afm.remove_scars(threshold_sigma=3.5)
+fn main {
+  // 1. 傾きと 0.35 nm 原子ステップを含む 64x64 AFM 像（500 nm x 500 nm）を構築
+  let nx = 64
+  let ny = 64
+  let z = Array::makei(nx * ny, fn(idx) {
+    let x = idx % nx
+    let y = idx / nx
+    let tilt = 0.02 * x.to_double() - 0.01 * y.to_double()
+    let step = if x >= 32 { 0.35 } else { 0.0 }
+    tilt + step
+  })
+  let raw = @afm.AfmImage::new(nx, ny, 500.0, 500.0, z) catch { _ => return }
 
-let rough = @afm.surface_roughness(leveled)
-println("Sa = \{rough.sa_nm} nm, Sq = \{rough.sq_nm} nm, Sku = \{rough.kurtosis}")
+  // 2. 正式 Gwyddion GSF 1.0 バイナリ形式でのシリアライズ・パース
+  let gsf_bytes = raw.to_gsf_bytes()
+  let loaded = @afm.parse_gsf_bytes(gsf_bytes) catch { _ => return }
 
-let prof = @afm.extract_line_profile(
-  leveled, 20.0, 300.0, 580.0, 300.0, samples=120, strip_width_px=5,
+  // 3. レベリング・走査線補正・スカー修復
+  let clean = loaded
+    |> @afm.level_plane()
+    |> @afm.align_rows_median()
+    |> @afm.remove_scars(threshold_sigma=3.5) catch {
+    _ => return
+  }
+
+  // 4. 定量表面形状解析
+  let rough = @afm.surface_roughness(clean)
+  let prof = @afm.extract_line_profile(
+    clean, 25.0, 250.0, 475.0, 250.0, samples=120, strip_width_px=5,
+  ) catch {
+    _ => return
+  }
+  let step = @afm.measure_step_height(prof, split_fraction=0.5) catch {
+    _ => return
+  }
+  let grains = @afm.detect_grains(clean, min_pixels=6) catch { _ => return }
+  let hhcf = @afm.height_height_correlation(clean, max_lag_px=24) catch {
+    _ => return
+  }
+  println(
+    "Sa=\{rough.sa_nm} nm, step=\{step.step_height_nm} nm, grains=\{grains.count}, xi=\{hhcf.xi_nm} nm",
+  )
+}
+```
+
+---
+
+## エラー型
+
+### `AfmError`
+
+```moonbit
+pub(all) suberror AfmError {
+  InvalidImage(String)
+  InvalidFormat(String)
+  InvalidParameter(String)
+}
+```
+
+| バリアント | 送出条件 |
+| :--- | :--- |
+| `InvalidImage(String)` | 画素数・物理走査サイズが 0 以下、`z_nm.length() != nx * ny`、または非有限の高さ値が含まれる場合。 |
+| `InvalidFormat(String)` | 不正な GSF 1.0 ヘッダ、NUL パディング不備、切り詰められた `float32` ペイロード、未知／非長さ単位、または不正な ASCII グリッド形式。 |
+| `InvalidParameter(String)` | 画素座標の範囲外、サポート外の多項式次数（`order` が `0..=3` 外）、不正な `threshold_sigma` / `samples` / `strip_width_px` / `split_fraction` / `min_pixels` / `max_lag_px`。 |
+
+---
+
+## 型リファレンス
+
+### `AfmImage`
+
+行優先（`y * nx + x`）で格納され、横方向走査サイズおよび高さがナノメートル（$\text{nm}$）に正規化された 2 次元 AFM 高さ像。
+
+```moonbit
+pub struct AfmImage {
+  nx : Int32
+  ny : Int32
+  width_nm : Double
+  height_nm : Double
+  z_nm : Array[Double]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `nx` | `Int32` | px | 高速走査 X 方向の画素数。 |
+| `ny` | `Int32` | px | 低速走査 Y 方向の画素数。 |
+| `width_nm` | `Double` | $\text{nm}$ | X 方向の物理走査幅。 |
+| `height_nm` | `Double` | $\text{nm}$ | Y 方向の物理走査高さ。 |
+| `z_nm` | `Array[Double]` | $\text{nm}$ | 長さ `nx * ny` の行優先高さ配列。 |
+
+### `SurfaceRoughness`
+
+平均面 $\bar{z}$ を基準とした ISO 25178 規格の 3 次元面粗さ高さパラメータ。
+
+```moonbit
+pub struct SurfaceRoughness {
+  mean_nm : Double
+  sa_nm : Double
+  sq_nm : Double
+  sz_nm : Double
+  sp_nm : Double
+  sv_nm : Double
+  skewness : Double
+  kurtosis : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `mean_nm` | `Double` | $\text{nm}$ | 平均高さ $\bar{z} = \frac{1}{N}\sum z_i$。 |
+| `sa_nm` | `Double` | $\text{nm}$ | 算術平均高さ $S_a = \frac{1}{N}\sum \lvert z_i - \bar{z} \rvert$。 |
+| `sq_nm` | `Double` | $\text{nm}$ | 二乗平均平方根高さ（RMS 粗さ）$S_q = \sqrt{\frac{1}{N}\sum (z_i - \bar{z})^2}$。 |
+| `sz_nm` | `Double` | $\text{nm}$ | 最大高さ $S_z = S_p + S_v = \max(z) - \min(z)$。 |
+| `sp_nm` | `Double` | $\text{nm}$ | 平均面からの最大山高さ $S_p = \max(z_i - \bar{z}, 0) \ge 0$。 |
+| `sv_nm` | `Double` | $\text{nm}$ | 平均面からの最大谷深さ $S_v = \max(\bar{z} - z_i, 0) \ge 0$。 |
+| `skewness` | `Double` | 無次元 | 歪度 $S_{sk}$（対称ガウス表面で `0.0`）。 |
+| `kurtosis` | `Double` | 無次元 | 尖度 $S_{ku}$（生の 4 次標準モーメント。ガウス表面で `3.0`、純粋正弦波で `1.5`）。 |
+
+### `LineProfile`
+
+AFM 画像から抽出された 1 次元断面高さプロファイル。
+
+```moonbit
+pub struct LineProfile {
+  distance_nm : Array[Double]
+  height_nm : Array[Double]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `distance_nm` | `Array[Double]` | $\text{nm}$ | 始点 `0.0` からの断面沿い距離。 |
+| `height_nm` | `Array[Double]` | $\text{nm}$ | 双一次補間（および任意の帯幅平均）による高さ値。 |
+
+### `StepHeightResult`
+
+`LineProfile` から求めた上下テラス間のロバストなステップ高さ測定結果。
+
+```moonbit
+pub struct StepHeightResult {
+  step_height_nm : Double
+  lower_terrace_nm : Double
+  upper_terrace_nm : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `step_height_nm` | `Double` | $\text{nm}$ | 非負のステップ高さ $\lvert z_{\text{upper}} - z_{\text{lower}} \rvert$。 |
+| `lower_terrace_nm` | `Double` | $\text{nm}$ | 下段テラスの中央値高さ。 |
+| `upper_terrace_nm` | `Double` | $\text{nm}$ | 上段テラスの中央値高さ。 |
+
+### `AfmGrain`
+
+4 連結ラベリングで抽出された個別のグレイン／ナノ島の幾何・高さ記述子。
+
+```moonbit
+pub struct AfmGrain {
+  id : Int32
+  pixel_count : Int32
+  area_nm2 : Double
+  equiv_diameter_nm : Double
+  max_height_nm : Double
+  mean_height_nm : Double
+  centroid_x_nm : Double
+  centroid_y_nm : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `id` | `Int32` | — | 1 始まりのグレイン ID。 |
+| `pixel_count` | `Int32` | px | 構成画素数。 |
+| `area_nm2` | `Double` | $\text{nm}^2$ | 投影面積 $\text{pixel\_count} \cdot \Delta x \cdot \Delta y$。 |
+| `equiv_diameter_nm` | `Double` | $\text{nm}$ | 円相当径 $d_{\text{eq}} = 2\sqrt{A / \pi}$。 |
+| `max_height_nm` | `Double` | $\text{nm}$ | グレイン内の最大高さ。 |
+| `mean_height_nm` | `Double` | $\text{nm}$ | グレイン内の平均高さ。 |
+| `centroid_x_nm` | `Double` | $\text{nm}$ | 重心の物理 X 座標。 |
+| `centroid_y_nm` | `Double` | $\text{nm}$ | 重心の物理 Y 座標。 |
+
+### `AfmGrainStats`
+
+`detect_grains` が返すグレイン集団統計サマリー。
+
+```moonbit
+pub struct AfmGrainStats {
+  threshold_nm : Double
+  grains : Array[AfmGrain]
+  count : Int32
+  coverage_pct : Double
+  mean_diameter_nm : Double
+  mean_height_nm : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `threshold_nm` | `Double` | $\text{nm}$ | 適用された高さしきい値（Otsu 自動推定またはユーザー指定値）。 |
+| `grains` | `Array[AfmGrain]` | — | `min_pixels` 以上を満たす検出グレイン配列。 |
+| `count` | `Int32` | — | 検出グレイン総数。 |
+| `coverage_pct` | `Double` | $\%$ | 検出グレインによる表面被覆率。 |
+| `mean_diameter_nm` | `Double` | $\text{nm}$ | 全グレインの平均円相当径。 |
+| `mean_height_nm` | `Double` | $\text{nm}$ | 各グレインの `mean_height_nm` の平均。 |
+
+### `HhcfResult`
+
+1 次元等方高さ相関関数 $H(r) = \langle [z(\mathbf{x} + \mathbf{r}) - z(\mathbf{x})]^2 \rangle$ と自己アフィン粗さスケーリング推定結果。
+
+```moonbit
+pub struct HhcfResult {
+  r_nm : Array[Double]
+  h_r : Array[Double]
+  sigma_nm : Double
+  xi_nm : Double
+  alpha : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `r_nm` | `Array[Double]` | $\text{nm}$ | ラグ距離 $r_k > 0$。 |
+| `h_r` | `Array[Double]` | $\text{nm}^2$ | 各ラグにおける高さ相関値 $H(r_k)$。 |
+| `sigma_nm` | `Double` | $\text{nm}$ | 推定 RMS 界面幅 $\sigma$。 |
+| `xi_nm` | `Double` | $\text{nm}$ | 推定横方向相関長 $\xi$。 |
+| `alpha` | `Double` | 無次元 | 推定 Hurst 粗さ指数 $\alpha \in (0, 1]$。 |
+
+---
+
+## 関数・メソッドリファレンス
+
+### 画像構築・画素参照
+
+#### `AfmImage::new`
+
+```moonbit
+pub fn AfmImage::new(
+  nx : Int32,
+  ny : Int32,
+  width_nm : Double,
+  height_nm : Double,
+  z_nm : Array[Double],
+) -> AfmImage raise AfmError
+```
+
+画素寸法 `(nx, ny)`、物理サイズ `(width_nm, height_nm)` $[\text{nm}]$、および長さ `nx * ny` の行優先配列 `z_nm` から検証済み `AfmImage` を構築します。
+
+```moonbit
+let img = @afm.AfmImage::new(2, 2, 20.0, 20.0, [0.1, 0.2, 0.3, 0.4])
+```
+
+#### `AfmImage::get`, `AfmImage::dx_nm`, `AfmImage::dy_nm`
+
+```moonbit
+pub fn AfmImage::get(self : AfmImage, x : Int32, y : Int32) -> Double raise AfmError
+pub fn AfmImage::dx_nm(self : AfmImage) -> Double
+pub fn AfmImage::dy_nm(self : AfmImage) -> Double
+```
+
+- `get(x, y)`: 画素 `(x, y)` の高さ（$\text{nm}$）を返します（範囲外では `InvalidParameter`）。
+- `dx_nm()` / `dy_nm()`: X・Y 方向の画素ピッチ（$\text{nm/px}$）を返します。
+
+```moonbit
+let z00 = img.get(0, 0)
+let dx = img.dx_nm()
+let dy = img.dy_nm()
+```
+
+---
+
+### Gwyddion GSF 1.0 バイナリおよび ASCII グリッド入出力
+
+<Aside type="note" title="厳密な物理長さ単位検証">
+  `parse_gsf_bytes` および `from_ascii_grid` は `XYUnits`・`ZUnits` を厳密に検証しナノメートルへ換算します。許容される物理長さ単位は `m`, `mm`, `um`, `µm`, `μm`, `nm`, `pm`, `A`, `Å`, `angstrom` です。非長さ単位（例: `V`, `nA`, `deg`）や未知単位はサイレントに誤変換せず `AfmError::InvalidFormat` を送出します。
+</Aside>
+
+#### `to_gsf_bytes` / `AfmImage::to_gsf_bytes`
+
+```moonbit
+pub fn to_gsf_bytes(img : AfmImage) -> Bytes
+pub fn AfmImage::to_gsf_bytes(self : AfmImage) -> Bytes
+```
+
+`AfmImage` を正式な **Gwyddion Simple Field（GSF 1.0）** バイナリ仕様へシリアライズします。
+1. UTF-8 マジック行 `Gwyddion Simple Field 1.0\n`
+2. `Key = Value\n` メタデータ（`XRes`, `YRes`, `XReal`, `YReal`, `XYUnits = nm`, `ZUnits = nm`）
+3. バイナリ開始位置を 4 バイト境界に揃える 1〜4 バイトの NUL（`0x00`）パディング
+4. 行優先の `XRes * YRes` 個の IEEE-754 リトルエンディアン `float32` 高さデータ。
+
+```moonbit
+let bytes_a = @afm.to_gsf_bytes(img)
+let bytes_b = img.to_gsf_bytes()
+```
+
+#### `parse_gsf_bytes` / `AfmImage::from_gsf_bytes`
+
+```moonbit
+pub fn parse_gsf_bytes(data : Bytes) -> AfmImage raise AfmError
+pub fn AfmImage::from_gsf_bytes(data : Bytes) -> AfmImage raise AfmError
+```
+
+正式な GSF 1.0 バイナリデータから `AfmImage` を読み込みます。マジック行、1〜4 バイトの NUL アライメント、厳密な物理長さ単位、および `XRes * YRes * 4` バイトの IEEE-754 LE `float32` ペイロード長をすべて検証します。
+
+```moonbit
+let loaded_a = @afm.parse_gsf_bytes(bytes_a)
+let loaded_b = @afm.AfmImage::from_gsf_bytes(bytes_b)
+```
+
+#### `to_ascii_grid` / `AfmImage::to_ascii_grid`
+
+```moonbit
+pub fn to_ascii_grid(img : AfmImage) -> String
+pub fn AfmImage::to_ascii_grid(self : AfmImage) -> String
+```
+
+`AfmImage` をテキストヘッダ＋行優先の空白区切り ASCII 高さ行列（単位 $\text{nm}$）へシリアライズします。
+
+```moonbit
+let txt_a = @afm.to_ascii_grid(img)
+let txt_b = img.to_ascii_grid()
+```
+
+#### `from_ascii_grid` / `AfmImage::from_ascii_grid`
+
+```moonbit
+pub fn from_ascii_grid(text : String) -> AfmImage raise AfmError
+pub fn AfmImage::from_ascii_grid(text : String) -> AfmImage raise AfmError
+```
+
+テキストヘッダ＋ASCII 高さ行列から `AfmImage` をパースします。`Key = Value` 形式と `# Key: Value` コメントヘッダ形式（Gwyddion ASCII エクスポート等）の双方に対応し、厳密な物理長さ単位変換を行います。
+
+```moonbit
+let grid_a = @afm.from_ascii_grid(txt_a)
+let grid_b = @afm.AfmImage::from_ascii_grid(txt_b)
+```
+
+---
+
+### レベリング・走査線補正・スカー除去
+
+#### `level_plane`
+
+```moonbit
+pub fn level_plane(img : AfmImage) -> AfmImage raise AfmError
+```
+
+`@linalg.lstsq` により全体の 2 次元一次平面 $a + b x + c y$ をフィット・減算し、試料の大域的な傾きを除去します。
+
+```moonbit
+let flat = @afm.level_plane(raw)
+```
+
+#### `level_polynomial`
+
+```moonbit
+pub fn level_polynomial(
+  img : AfmImage,
+  order~ : Int32 = 2,
+) -> AfmImage raise AfmError
+```
+
+次数 `order`（`0`〜`3`、デフォルト `2`）の 2 次元多項式曲面をフィット・減算し、ピエゾスキャナ特有の湾曲（bow）を補正します。
+
+```moonbit
+let unbowed = @afm.level_polynomial(raw, order=2)
+```
+
+#### `align_rows_median`
+
+```moonbit
+pub fn align_rows_median(img : AfmImage) -> AfmImage
+```
+
+各水平走査線の中央値高さを減算して揃え、高速走査方向を横切るステップ段差を保ったまま低速走査方向の熱ドリフトを除去します。
+
+```moonbit
+let aligned = @afm.align_rows_median(flat)
+```
+
+#### `align_rows_poly`
+
+```moonbit
+pub fn align_rows_poly(
+  img : AfmImage,
+  order~ : Int32 = 1,
+) -> AfmImage raise AfmError
+```
+
+各水平走査線ごとに独立に次数 `order`（`0..=3`、デフォルト `1`）の 1 次元最小二乗多項式をフィット・減算し、ラインごとのクリープ・歪みを除去します。
+
+```moonbit
+let detrended = @afm.align_rows_poly(flat, order=1)
+```
+
+#### `remove_scars`
+
+```moonbit
+pub fn remove_scars(
+  img : AfmImage,
+  threshold_sigma~ : Double = 3.5,
+) -> AfmImage raise AfmError
+```
+
+上下隣接行とのロバスト残差統計（`threshold_sigma > 0.0`）から単一行の水平探針スキップ・スカーを検出し、上下行の線形補間で修復します。
+
+```moonbit
+let healed = @afm.remove_scars(aligned, threshold_sigma=3.5)
+```
+
+---
+
+### 面粗さ・断面プロファイル・グレイン抽出・$H(r)$
+
+#### `surface_roughness`
+
+```moonbit
+pub fn surface_roughness(img : AfmImage) -> SurfaceRoughness
+```
+
+ISO 25178 規格の 3 次元面粗さ統計量（$S_a$, $S_q$, $S_z$, $S_p$, $S_v$, $S_{sk}$, $S_{ku}$）を算出します。
+
+$$
+S_a = \frac{1}{N} \sum_i \lvert z_i - \bar{z} \rvert, \qquad S_q = \sqrt{\frac{1}{N} \sum_i (z_i - \bar{z})^2}, \qquad S_{sk} = \frac{1}{N S_q^3} \sum_i (z_i - \bar{z})^3, \qquad S_{ku} = \frac{1}{N S_q^4} \sum_i (z_i - \bar{z})^4
+$$
+
+```moonbit
+let r = @afm.surface_roughness(healed)
+println("Sa = \{r.sa_nm} nm, Sq = \{r.sq_nm} nm, Sz = \{r.sz_nm} nm, Sku = \{r.kurtosis}")
+```
+
+#### `extract_line_profile`
+
+```moonbit
+pub fn extract_line_profile(
+  img : AfmImage,
+  x0_nm : Double,
+  y0_nm : Double,
+  x1_nm : Double,
+  y1_nm : Double,
+  samples~ : Int32 = 200,
+  strip_width_px~ : Int32 = 1,
+) -> LineProfile raise AfmError
+```
+
+始点 `(x0_nm, y0_nm)` から終点 `(x1_nm, y1_nm)` までの高さ断面を双一次補間で抽出します。`strip_width_px > 1` で線分に垂直な帯幅平均を行いノイズを低減できます。
+
+```moonbit
+let profile = @afm.extract_line_profile(
+  healed,
+  40.0,
+  250.0,
+  460.0,
+  250.0,
+  samples=200,
+  strip_width_px=5,
 )
-let step = @afm.measure_step_height(prof)
-println("Step height = \{step.step_height_nm} nm")
+```
 
-let grains = @afm.detect_grains(leveled, min_pixels=8)
-let hhcf = @afm.height_height_correlation(leveled, max_lag_px=24)
-println("Grains = \{grains.count}, xi = \{hhcf.xi_nm} nm, alpha = \{hhcf.alpha}")
+#### `measure_step_height`
+
+```moonbit
+pub fn measure_step_height(
+  profile : LineProfile,
+  split_fraction~ : Double = 0.5,
+) -> StepHeightResult raise AfmError
+```
+
+`profile` を `split_fraction` $\in (0, 1)$ で左右に分割し、各テラスの中央値高さからロバストにステップ高さを算出します。
+
+```moonbit
+let step = @afm.measure_step_height(profile, split_fraction=0.5)
+println("Step = \{step.step_height_nm} nm (\{step.lower_terrace_nm} -> \{step.upper_terrace_nm})")
+```
+
+#### `detect_grains`
+
+```moonbit
+pub fn detect_grains(
+  img : AfmImage,
+  threshold_nm~ : Double? = None,
+  min_pixels~ : Int32 = 4,
+) -> AfmGrainStats raise AfmError
+```
+
+大津法（`threshold_nm = None`）または明示しきい値（`Some(h_nm)`）により凸グレイン／ナノ島を二値化し、4 連結成分ラベリングおよび `min_pixels` フィルタリングを行って統計量を返します。
+
+```moonbit
+let auto_grains = @afm.detect_grains(healed, min_pixels=6)
+let fixed_grains = @afm.detect_grains(healed, threshold_nm=Some(1.2), min_pixels=6)
+println("Count = \{fixed_grains.count}, coverage = \{fixed_grains.coverage_pct}%")
+```
+
+#### `height_height_correlation`
+
+```moonbit
+pub fn height_height_correlation(
+  img : AfmImage,
+  max_lag_px~ : Int32 = 40,
+) -> HhcfResult raise AfmError
+```
+
+X・Y 方向のラグ距離 `max_lag_px` までの高さ相関関数 $H(r)$ を計算し、自己アフィン表面スケーリングパラメータ（$\sigma$, $\xi$, $\alpha$）を推定します。
+
+$$
+H(r) = \left\langle \left[z(\mathbf{x} + \mathbf{r}) - z(\mathbf{x})\right]^2 \right\rangle \approx 2\sigma^2 \left[1 - \exp\!\left(-\left(\frac{r}{\xi}\right)^{2\alpha}\right)\right]
+$$
+
+```moonbit
+let hhcf = @afm.height_height_correlation(healed, max_lag_px=40)
+println("sigma = \{hhcf.sigma_nm} nm, xi = \{hhcf.xi_nm} nm, alpha = \{hhcf.alpha}")
 ```
 
 <Aside type="tip" title="AFM トポグラフィー図の作成">
-  `@plot.render_afm_svg(leveled, config=@plot.AfmPlotConfig::default(colormap=@plot.GwyddionGold, show_scale_bar=true, show_roughness_badge=true))` を呼ぶと、カラーバー・スケールバー・$S_a/S_q$ バッジ付きの論文品質 AFM 像が生成されます。
+  `@plot.render_afm_svg(healed, config=@plot.AfmPlotConfig::default(colormap=@plot.GwyddionGold, show_scale_bar=true, show_roughness_badge=true))` を呼ぶと、カラーバー・スケールバー・$S_a/S_q$ バッジ付きの論文品質 AFM 像が生成されます。
 </Aside>

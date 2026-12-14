@@ -1,107 +1,684 @@
 ---
 title: xrr — Parratt XRR & NRR Reflectometry
-description: Complete API reference for ks250206/moonMatlib/xrr covering exact Parratt (1954) multilayer recursion, Névot-Croce interfacial roughness, X-ray & NIST neutron SLD computation, erf SLD depth profiles, and nonlinear reflectivity fitting.
+description: Complete language-reference API documentation for ks250206/moonMatlib/xrr covering exact Parratt (1954) multilayer recursion, complex Névot-Croce interfacial roughness, Cu/Mo Kα H-Bi anomalous dispersion tables, X-ray & NIST neutron SLD computation, erf SLD depth profiles, and nonlinear reflectivity fitting.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
 **Package:** `ks250206/moonMatlib/xrr`
 
-### Target & OS Support
+The `xrr` package models specular **X-ray Reflectometry (XRR)** and **Neutron Reflectometry (NRR)** from stratified thin-film multilayers using the exact **Parratt (1954)** recursive formalism with complex **Névot–Croce (1980)** Gaussian interfacial roughness. It provides built-in Cu $K\alpha$ and Mo $K\alpha$ anomalous dispersion tables (H–Bi), NIST coherent neutron scattering lengths, direct Scattering Length Density (SLD) calculation from `@crystal.CrystalStructure` with per-element `(f', f'')` overrides, fractional $\Delta q_z / q_z$ resolution smearing, smooth `erf` depth-profile reconstruction, and bounded Levenberg–Marquardt multilayer fitting.
+
+## Target & OS Support
 
 | Target | Status | Notes |
-| --- | --- | --- |
-| `wasm-gc` | ✅ Supported | Browser / Node / Wasmtime |
-| `wasm` (linear) | ✅ Supported | Pure MoonBit |
+| :--- | :---: | :--- |
+| `wasm-gc` | ✅ Supported | Browser / Node.js / Wasmtime (pure MoonBit, no C FFI) |
+| `wasm` (linear) | ✅ Supported | All linear-memory WebAssembly runtimes |
 | `js` | ✅ Supported | Browser / Node.js / Deno / Bun |
-| `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — pure MoonBit, zero external C FFI |
-
-The `xrr` package models specular **X-ray Reflectometry (XRR)** and **Neutron Reflectometry (NRR)** from thin-film multilayers using the exact **Parratt (1954)** recursive formalism with **Névot–Croce (1980)** Gaussian interfacial roughness, automatic Scattering Length Density (SLD) calculation from `CrystalStructure`, resolution smearing, smooth `erf` depth-profile reconstruction, and nonlinear multilayer fitting.
+| `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** |
 
 ## Physical Model
 
-For a stratified stack of layers $j = 0$ (ambient), $1 \dots N$ (films of thickness $d_j$), and $N+1$ (semi-infinite substrate), the vertical wavevector component inside layer $j$ at momentum transfer $q_z = \frac{4\pi}{\lambda}\sin\theta$ is:
+For a stratified stack of layers $j = 0$ (semi-infinite ambient), $1 \dots N$ (films of thickness $d_j$), and $N+1$ (semi-infinite substrate), the complex vertical wavevector component inside layer $j$ at specular momentum transfer $q_z = \frac{4\pi}{\lambda}\sin\theta$ is:
 
 $$
-k_{z,j} = \sqrt{\left(\frac{q_z}{2}\right)^2 - 4\pi \rho_j}, \qquad \rho_j = \rho_j' - i \rho_j''
+k_{z,j} = \sqrt{\left(\frac{q_z}{2}\right)^2 - 4\pi \left(\rho_j - \rho_0\right)}, \qquad \rho_j = \rho_j' - i \rho_j''
 $$
 
-where $\rho_j$ is the complex SLD (stored in standard units of $10^{-6}\;\text{\AA}^{-2}$). The rough Fresnel reflection coefficient at interface $(j, j+1)$ with RMS roughness $\sigma_{j+1}$ is attenuated by the Névot–Croce factor:
+where $\rho_j$ is the complex SLD (stored in standard reflectometry units of $10^{-6}\;\text{\AA}^{-2}$; $\operatorname{Im}(k_{z,j}) \ge 0$ for decaying waves into absorbing media). At interface $(j, j+1)$ with Gaussian RMS roughness $\sigma_{j+1}$, the exact complex Névot–Croce Fresnel reflection amplitude is:
 
 $$
 r_{j,j+1} = \frac{k_{z,j} - k_{z,j+1}}{k_{z,j} + k_{z,j+1}} \exp\!\left(-2 k_{z,j} k_{z,j+1} \sigma_{j+1}^2\right)
 $$
 
-and recursively combined from substrate to ambient:
+which is recursively combined from substrate ($X_{N+1} = 0$) to ambient via Parratt's relation:
 
 $$
-X_j = \frac{r_{j,j+1} + X_{j+1} e^{2 i k_{z,j+1} d_{j+1}}}{1 + r_{j,j+1} X_{j+1} e^{2 i k_{z,j+1} d_{j+1}}}, \qquad R(q_z) = |X_0|^2
+X_j = \frac{r_{j,j+1} + X_{j+1} e^{2 i k_{z,j+1} d_{j+1}}}{1 + r_{j,j+1} X_{j+1} e^{2 i k_{z,j+1} d_{j+1}}}, \qquad R(q_z) = S\,\lvert X_0(q_z) \rvert^2 + B
 $$
 
-## Defining Layers, Optical Constants & SLD
-
-A `Layer` specifies `name`, `thickness_angstrom`, `sld_real` ($10^{-6}\;\text{\AA}^{-2}$), `sld_imag` ($10^{-6}\;\text{\AA}^{-2}$), and `roughness_angstrom` (RMS roughness of the top interface of that layer).
-
-| Constructor / Helper | Purpose |
-| --- | --- |
-| `Layer::vacuum(name?)` | Vacuum / air ambient medium ($\rho = 0$) |
-| `Layer::new(name, thickness_angstrom, sld_real, sld_imag?, roughness_angstrom?)` | Film layer specified directly in SLD units ($10^{-6}\;\text{\AA}^{-2}$) |
-| `Layer::substrate(name, sld_real, sld_imag?, roughness_angstrom?)` | Semi-infinite substrate with top-interface roughness |
-| `Layer::from_optical_constants(name, thickness, delta, beta, wavelength, roughness_angstrom?)` | Build directly from X-ray refractive index $n = 1 - \delta + i\beta$ |
-| `Layer::from_structure(name, thickness, struct, probe, roughness_angstrom?)` | Compute X-ray (`ReflectivityProbe::XRay(lambda)` / `ReflectivityProbe::cu_ka1()`) or neutron (`ReflectivityProbe::Neutron`) SLD directly from a `@crystal.CrystalStructure` |
-
-Additional SLD and coordinate utilities:
-
-- `xray_sld_from_structure(struct, wavelength_angstrom) -> (Double, Double)`
-- `neutron_sld_from_structure(struct) -> Double`
-- `lookup_neutron_scattering_length_fm(symbol) -> Double?` — NIST coherent bound neutron scattering lengths $b_c$ in femtometers ($\text{fm}$)
-- `two_theta_to_qz(two_theta_deg, wavelength)` / `qz_to_two_theta(qz, wavelength)` / `qz_grid(qz_min, qz_max, n)`
-- `critical_qz(sld_real, ambient_sld_real?)` and `critical_angle_deg(sld_real, wavelength, ambient_sld_real?)`
-- Constant: `CU_KA1_ANGSTROM = 1.540598`
-
-## Forward Simulation & SLD Depth Profiles
-
-- `reflectivity_point(qz, ambient, layers, substrate, scale?, background?, dq_over_q?) -> Double`
-- `simulate_reflectivity(qz_grid, ambient, layers, substrate, scale?, background?, dq_over_q?) -> Array[Double]` — Supports constant fractional resolution smearing $\Delta q_z / q_z$ (`dq_over_q`), beam intensity `scale`, and flat detector `background`.
-- `compute_sld_profile(ambient, layers, substrate, z_step?, z_padding?) -> SldProfile` — Generates smooth `erf`-convolved real and imaginary SLD depth profiles (`z_angstrom`, `sld_real`, `sld_imag`) suitable for plotting alongside $R(q_z)$.
-
-## Multilayer Reflectivity Fitting (`fit_reflectivity`)
-
-`fit_reflectivity` refines film thicknesses, SLDs, interfacial roughnesses, substrate roughness, scale, and background via `yyyt0807/curvefit` in either **log-reflectivity** (`log_fit=true`, default — essential to balance $R \sim 1$ near the critical edge and $R \sim 10^{-7}$ at high $q_z$) or linear residual space:
+## Quick Start
 
 ```moonbit
+// 1. Build a TiO2 / Si thin-film stack and simulate Cu Ka1 XRR
 let qz = @xrr.qz_grid(0.012, 0.36, 150)
 let ambient = @xrr.Layer::vacuum()
-let init_layers = [
-  @xrr.Layer::new("TiO2", 116.0, 31.0, sld_imag=0.5, roughness_angstrom=5.0),
-]
+let true_film = @xrr.Layer::new(
+  "TiO2",
+  120.0,
+  32.0,
+  sld_imag=0.5,
+  roughness_angstrom=4.0,
+)
 let substrate = @xrr.Layer::substrate(
   "Si",
   20.1,
   sld_imag=0.45,
   roughness_angstrom=3.0,
 )
+let r_obs = @xrr.simulate_reflectivity(
+  qz,
+  ambient,
+  [true_film],
+  substrate,
+  scale=1.0,
+  background=1.0e-7,
+  dq_over_q=0.01,
+)
 
+// 2. Fit film thickness, SLD, and interfacial roughness in log10(R) space
+let init_film = @xrr.Layer::new(
+  "TiO2",
+  115.0,
+  30.5,
+  sld_imag=0.5,
+  roughness_angstrom=5.5,
+)
 let fit = @xrr.fit_reflectivity(
   qz,
   r_obs,
   ambient,
-  init_layers,
+  [init_film],
   substrate,
-  scale=1.0,
   background=1.0e-7,
-  dq_over_q=0.0,
+  dq_over_q=0.01,
   refine_thickness=true,
   refine_sld=true,
   refine_roughness=true,
   refine_substrate_roughness=true,
   log_fit=true,
 )
+
+// 3. Reconstruct continuous erf SLD depth profile
 let sld_profile = @xrr.compute_sld_profile(ambient, fit.layers, fit.substrate)
+println("Refined d = \{fit.layers[0].thickness_angstrom} Å, RMS log residual = \{fit.rms_log_residual}")
 ```
 
-`ReflectivityFitResult` returns the refined `layers` and `substrate`, `scale`, `background`, `r_calc`, `residuals`, `rms_log_residual`, `cost`, `parameter_names`, `parameter_values`, `parameter_esds`, `iterations`, and `converged`.
+---
+
+## Constants & Errors
+
+### `CU_KA1_ANGSTROM`
+
+```moonbit
+pub const CU_KA1_ANGSTROM : Double = 1.540598
+```
+
+Cu $K\alpha_1$ X-ray wavelength in Angstrom ($1.540598\;\text{\AA}$, $8.048\;\text{keV}$).
+
+### `XrrError`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) suberror XrrError {
+  InvalidLayer(String)
+  InvalidRange(String)
+  FitFailed(String)
+}
+```
+
+| Variant | Cause |
+| :--- | :--- |
+| `InvalidLayer(String)` | Invalid layer parameters (e.g., negative thickness, negative roughness, negative `sld_imag`, invalid unit-cell volume, non-positive wavelength, or an element lacking a built-in neutron scattering length). |
+| `InvalidRange(String)` | Invalid grid or coordinate arguments (e.g., `qz_min >= qz_max`, `n_points < 2`, negative `qz`, non-positive `wavelength`, `z_step <= 0`, or invalid `two_theta` / `qz` domain). |
+| `FitFailed(String)` | Reflectivity fit configuration error or nonlinear least-squares solver failure (e.g., mismatched `qz` / `r_obs` lengths, zero free parameters, or solver divergence). |
+
+---
+
+## Complete Types Reference
+
+### `ReflectivityProbe`
+
+Selects the probe radiation type when computing SLDs directly from a `@crystal.CrystalStructure`.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) enum ReflectivityProbe {
+  XRay(Double)
+  Neutron
+}
+```
+
+| Variant | Description |
+| :--- | :--- |
+| `XRay(Double)` | Monochromatic X-rays with wavelength in Angstrom (e.g., `XRay(1.540598)` for Cu $K\alpha_1$ or `XRay(0.709319)` for Mo $K\alpha_1$). |
+| `Neutron` | Thermal / cold neutrons using NIST coherent bound scattering lengths $b_c$. |
+
+### `Layer`
+
+A single finite film layer, semi-infinite ambient medium, or semi-infinite substrate in a stratified optical stack.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct Layer {
+  name : String
+  thickness_angstrom : Double
+  sld_real : Double
+  sld_imag : Double
+  roughness_angstrom : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| :--- | :--- | :--- | :--- |
+| `name` | `String` | — | Human-readable label (e.g., `"Air"`, `"TiO2"`, `"Si"`). |
+| `thickness_angstrom` | `Double` | $\text{\AA}$ | Layer thickness $d_j$ (`0.0` for semi-infinite ambient and substrate media). |
+| `sld_real` | `Double` | $10^{-6}\;\text{\AA}^{-2}$ | Real part of the Scattering Length Density $\rho_j'$ (dispersion). Can be negative for neutron scatterers such as $\text{H}$, $\text{Ti}$, or $\text{Mn}$. |
+| `sld_imag` | `Double` | $10^{-6}\;\text{\AA}^{-2}$ | Imaginary part of the SLD $\rho_j'' \ge 0$ (photoelectric X-ray absorption or neutron absorption). |
+| `roughness_angstrom` | `Double` | $\text{\AA}$ | Névot–Croce Gaussian RMS roughness $\sigma_j \ge 0$ at the **top** interface of this layer (the interface between layer $j-1$ above and layer $j$). |
+
+### `SldProfile`
+
+Depth-resolved continuous real and imaginary SLD profile across a multilayer stack.
+
+```moonbit
+#derive(@debug.Debug)
+pub struct SldProfile {
+  z_angstrom : Array[Double]
+  sld_real : Array[Double]
+  sld_imag : Array[Double]
+}
+```
+
+| Field | Type | Unit | Description |
+| :--- | :--- | :--- | :--- |
+| `z_angstrom` | `Array[Double]` | $\text{\AA}$ | Depth coordinate $z$ (`z = 0` is the top interface between ambient and the first layer; negative $z$ extends into ambient, positive $z$ into the film stack and substrate). |
+| `sld_real` | `Array[Double]` | $10^{-6}\;\text{\AA}^{-2}$ | Smooth `erf`-convolved real SLD $\rho'(z)$ at each depth point. |
+| `sld_imag` | `Array[Double]` | $10^{-6}\;\text{\AA}^{-2}$ | Smooth `erf`-convolved imaginary SLD $\rho''(z)$ at each depth point. |
+
+### `ReflectivityFitResult`
+
+Complete result returned by `fit_reflectivity`.
+
+```moonbit
+#derive(@debug.Debug)
+pub struct ReflectivityFitResult {
+  layers : Array[Layer]
+  substrate : Layer
+  scale : Double
+  background : Double
+  qz : Array[Double]
+  r_obs : Array[Double]
+  r_calc : Array[Double]
+  residuals : Array[Double]
+  rms_log_residual : Double
+  cost : Double
+  parameter_names : Array[String]
+  parameter_values : Array[Double]
+  parameter_esds : Array[Double]?
+  iterations : Int32
+  converged : Bool
+}
+```
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `layers` | `Array[Layer]` | Refined film layers with updated thickness, SLD, and top-interface roughness. |
+| `substrate` | `Layer` | Refined substrate layer (updated roughness when `refine_substrate_roughness=true`). |
+| `scale` | `Double` | Refined beam intensity scale factor $S$. |
+| `background` | `Double` | Refined flat detector background $B$. |
+| `qz` | `Array[Double]` | Momentum transfer grid $q_z$ ($\text{\AA}^{-1}$). |
+| `r_obs` | `Array[Double]` | Observed specular reflectivity values. |
+| `r_calc` | `Array[Double]` | Best-fit calculated reflectivity curve $R_{\text{calc}}(q_z)$. |
+| `residuals` | `Array[Double]` | Residual vector (`log10(r_obs) - log10(r_calc)` when `log_fit=true`, or `r_obs - r_calc` when `log_fit=false`). |
+| `rms_log_residual` | `Double` | Root-mean-square residual in $\log_{10}(R)$ decades. |
+| `cost` | `Double` | Final least-squares objective cost $\frac{1}{2}\sum r_i^2$ in the fitted space. |
+| `parameter_names` | `Array[String]` | Names of all model parameters passed to the optimizer. |
+| `parameter_values` | `Array[Double]` | Best-fit parameter values corresponding to `parameter_names`. |
+| `parameter_esds` | `Array[Double]?` | Optional estimated standard deviations (1-$\sigma$ uncertainties) for each parameter. |
+| `iterations` | `Int32` | Number of Levenberg–Marquardt iterations executed. |
+| `converged` | `Bool` | `true` if the optimizer met its convergence criteria. |
+
+---
+
+## Complete Functions & Methods Reference
+
+### Probe Helpers
+
+#### `ReflectivityProbe::cu_ka1`
+
+```moonbit
+pub fn ReflectivityProbe::cu_ka1() -> ReflectivityProbe
+```
+
+Convenience constructor returning `ReflectivityProbe::XRay(CU_KA1_ANGSTROM)` ($1.540598\;\text{\AA}$).
+
+#### `ReflectivityProbe::wavelength_angstrom`
+
+```moonbit
+pub fn ReflectivityProbe::wavelength_angstrom(
+  self : ReflectivityProbe,
+) -> Double?
+```
+
+Returns `Some(lambda)` in Angstrom for `XRay(lambda)`, or `None` for `Neutron`.
+
+```moonbit
+let probe_x = @xrr.ReflectivityProbe::cu_ka1()
+let probe_n = @xrr.Neutron
+let wl_x = probe_x.wavelength_angstrom() // Some(1.540598)
+let wl_n = probe_n.wavelength_angstrom() // None
+```
+
+---
+
+### Layer Construction
+
+#### `Layer::new`
+
+```moonbit
+pub fn Layer::new(
+  name : String,
+  thickness_angstrom : Double,
+  sld_real : Double,
+  sld_imag~ : Double = 0.0,
+  roughness_angstrom~ : Double = 0.0,
+) -> Layer raise XrrError
+```
+
+Creates a validated finite film layer with SLD in $10^{-6}\;\text{\AA}^{-2}$ and thickness / top-interface roughness in $\text{\AA}$. Raises `XrrError::InvalidLayer` if `thickness_angstrom < 0`, `sld_imag < 0`, `roughness_angstrom < 0`, or any numeric value is non-finite.
+
+```moonbit
+let sio2 = @xrr.Layer::new("SiO2", 25.0, 18.9, sld_imag=0.24, roughness_angstrom=3.5)
+```
+
+#### `Layer::vacuum`
+
+```moonbit
+pub fn Layer::vacuum(name~ : String = "Air") -> Layer
+```
+
+Creates a semi-infinite vacuum / air ambient layer with $\rho = 0$ and zero thickness and roughness.
+
+```moonbit
+let air = @xrr.Layer::vacuum()
+let vac = @xrr.Layer::vacuum(name="Vacuum")
+```
+
+#### `Layer::substrate`
+
+```moonbit
+pub fn Layer::substrate(
+  name : String,
+  sld_real : Double,
+  sld_imag~ : Double = 0.0,
+  roughness_angstrom~ : Double = 0.0,
+) -> Layer raise XrrError
+```
+
+Creates a semi-infinite substrate (`thickness_angstrom = 0.0`) with optional imaginary SLD and top-interface roughness. Raises `XrrError::InvalidLayer` on invalid values.
+
+```moonbit
+let si_sub = @xrr.Layer::substrate("Si", 20.07, sld_imag=0.46, roughness_angstrom=2.5)
+```
+
+#### `Layer::from_optical_constants`
+
+```moonbit
+pub fn Layer::from_optical_constants(
+  name : String,
+  thickness_angstrom : Double,
+  delta : Double,
+  beta : Double,
+  wavelength_angstrom : Double,
+  roughness_angstrom~ : Double = 0.0,
+) -> Layer raise XrrError
+```
+
+Constructs a `Layer` directly from X-ray complex refractive index decrements $(\delta, \beta)$ where $n = 1 - \delta + i\beta$:
+
+$$
+\rho' = \frac{2\pi \delta}{\lambda^2} \times 10^6, \qquad \rho'' = \frac{2\pi \beta}{\lambda^2} \times 10^6 \qquad [10^{-6}\;\text{\AA}^{-2}]
+$$
+
+Raises `XrrError::InvalidLayer` if `wavelength_angstrom <= 0` or layer parameters are invalid.
+
+```moonbit
+// Au at Cu Ka1: delta = 4.66e-5, beta = 4.52e-6
+let au = @xrr.Layer::from_optical_constants(
+  "Au",
+  150.0,
+  4.66e-5,
+  4.52e-6,
+  @xrr.CU_KA1_ANGSTROM,
+  roughness_angstrom=4.0,
+)
+```
+
+#### `Layer::from_structure`
+
+```moonbit
+pub fn Layer::from_structure(
+  name : String,
+  thickness_angstrom : Double,
+  structure : @crystal.CrystalStructure,
+  probe : ReflectivityProbe,
+  roughness_angstrom~ : Double = 0.0,
+  anomalous~ : Map[String, (Double, Double)] = Map([]),
+) -> Layer raise XrrError
+```
+
+Constructs a `Layer` directly from a `@crystal.CrystalStructure` by computing its X-ray or neutron SLD for `probe`. For `XRay(lambda)`, uses built-in wavelength-aware anomalous dispersion tables with optional per-element `(f', f'')` overrides via `anomalous` (for example, near a synchrotron absorption edge). Raises `XrrError::InvalidLayer` on invalid structure, wavelength, or unsupported neutron scatterer.
+
+```moonbit
+let si_struct = @crystal.CrystalStructure::new(
+  "Si",
+  @crystal.Lattice::cubic(5.431),
+  @crystal.SpaceGroup::from_number(227),
+  [@crystal.Site::single("Si1", "Si", @crystal.Vec3::new(0.125, 0.125, 0.125))],
+)
+// X-ray layer at Cu Ka1
+let si_xrr = @xrr.Layer::from_structure(
+  "Si", 0.0, si_struct, @xrr.ReflectivityProbe::cu_ka1(), roughness_angstrom=2.0,
+)
+// Synchrotron layer with custom (f', f'') override
+let custom_anom = Map([("Si", (0.18, 0.12))])
+let si_sync = @xrr.Layer::from_structure(
+  "Si", 500.0, si_struct, @xrr.XRay(1.0), anomalous=custom_anom,
+)
+// Neutron layer
+let si_nrr = @xrr.Layer::from_structure("Si", 0.0, si_struct, @xrr.Neutron)
+```
+
+---
+
+### Scattering Length Densities & Anomalous Dispersion Tables
+
+#### `lookup_xray_anomalous`
+
+```moonbit
+pub fn lookup_xray_anomalous(
+  symbol : String,
+  wavelength_angstrom : Double,
+) -> (Double, Double)
+```
+
+Wavelength-aware anomalous X-ray scattering correction `(f', f'')` lookup for elements **H through Bi** (Sasaki 1989 / Henke 1993 / International Tables Vol. C):
+
+- **Near Cu $K\alpha$** ($\lvert\lambda - 1.5406\rvert \le 0.05\;\text{\AA}$): exact tabulated Cu $K\alpha$ values for H–Bi.
+- **Near Mo $K\alpha$** ($\lvert\lambda - 0.7093\rvert \le 0.03\;\text{\AA}$): exact tabulated Mo $K\alpha$ values for H–Bi.
+- **Other wavelengths**: applies off-edge dispersion scaling $(\lambda / \lambda_{\text{ref}})^2$ relative to the nearest reference line (Mo $K\alpha$ for $\lambda < 1.1\;\text{\AA}$, Cu $K\alpha$ for $\lambda \ge 1.1\;\text{\AA}$).
+
+For synchrotron energies near an absorption edge, pass explicit `(f', f'')` overrides via `xray_sld_from_structure(..., anomalous=...)` or `Layer::from_structure(..., anomalous=...)`.
+
+```moonbit
+let (fp_fe_cu, fpp_fe_cu) = @xrr.lookup_xray_anomalous("Fe", @xrr.CU_KA1_ANGSTROM)
+let (fp_fe_mo, fpp_fe_mo) = @xrr.lookup_xray_anomalous("Fe", 0.709319)
+```
+
+#### `xray_sld_from_structure`
+
+```moonbit
+pub fn xray_sld_from_structure(
+  structure : @crystal.CrystalStructure,
+  wavelength_angstrom : Double,
+  anomalous~ : Map[String, (Double, Double)] = Map([]),
+) -> (Double, Double) raise XrrError
+```
+
+Computes the X-ray complex SLD `(sld_real, sld_imag)` (in $10^{-6}\;\text{\AA}^{-2}$) of a `@crystal.CrystalStructure` at `wavelength_angstrom`:
+
+$$
+\rho' = \frac{r_e}{V_{\text{cell}}} \sum_i n_i (Z_i + f'_i) \times 10^6, \qquad \rho'' = \frac{r_e}{V_{\text{cell}}} \sum_i n_i f''_i \times 10^6
+$$
+
+where $r_e = 2.8179403262 \times 10^{-5}\;\text{\AA}$ is the classical electron radius. Uses `lookup_xray_anomalous` by default, with any element present in `anomalous` overridden by its supplied `(f', f'')`. Raises `XrrError::InvalidLayer` if unit-cell volume or wavelength is invalid.
+
+```moonbit
+let (rho_re, rho_im) = @xrr.xray_sld_from_structure(si_struct, @xrr.CU_KA1_ANGSTROM)
+let (rho_re_e, rho_im_e) = @xrr.xray_sld_from_structure(
+  si_struct,
+  1.2,
+  anomalous=Map([("Si", (0.20, 0.21))]),
+)
+```
+
+#### `lookup_neutron_scattering_length_fm`
+
+```moonbit
+pub fn lookup_neutron_scattering_length_fm(symbol : String) -> Double?
+```
+
+Looks up the NIST coherent bound neutron scattering length $b_c$ (in $\text{fm} = 10^{-15}\;\text{m}$, Sears 1992) for common elements and isotopes (including `"H"`, `"D"` / `"2H"`, `"C"`, `"N"`, `"O"`, `"Si"`, `"Ti"`, `"Fe"`, `"Ni"`, `"Cu"`, `"Au"`, `"Bi"`, etc.). Returns `None` if not in the built-in table.
+
+```moonbit
+let bc_h = @xrr.lookup_neutron_scattering_length_fm("H")  // Some(-3.739)
+let bc_d = @xrr.lookup_neutron_scattering_length_fm("D")  // Some(6.671)
+let bc_si = @xrr.lookup_neutron_scattering_length_fm("Si") // Some(4.1491)
+```
+
+#### `neutron_sld_from_structure`
+
+```moonbit
+pub fn neutron_sld_from_structure(
+  structure : @crystal.CrystalStructure,
+) -> Double raise XrrError
+```
+
+Computes the coherent neutron SLD (in $10^{-6}\;\text{\AA}^{-2}$) of a `@crystal.CrystalStructure`:
+
+$$
+\rho_n = \frac{10}{V_{\text{cell}}} \sum_i n_i \, b_{c,i}\,[\text{fm}]
+$$
+
+Raises `XrrError::InvalidLayer` if the unit-cell volume is non-positive or an element is absent from `lookup_neutron_scattering_length_fm`.
+
+```moonbit
+let sld_n = @xrr.neutron_sld_from_structure(si_struct) // ~2.07 x 10^-6 Å^-2
+```
+
+---
+
+### Coordinate Conversions, Critical Edge & Grids
+
+#### `two_theta_to_qz`
+
+```moonbit
+pub fn two_theta_to_qz(
+  two_theta_deg : Double,
+  wavelength_angstrom : Double,
+) -> Double raise XrrError
+```
+
+Converts scattering angle $2\theta$ (degrees) to specular momentum transfer $q_z = \frac{4\pi}{\lambda}\sin\theta$ ($\text{\AA}^{-1}$). Raises `XrrError::InvalidRange` if `wavelength_angstrom <= 0` or `two_theta_deg` is out of range.
+
+#### `qz_to_two_theta`
+
+```moonbit
+pub fn qz_to_two_theta(
+  qz : Double,
+  wavelength_angstrom : Double,
+) -> Double raise XrrError
+```
+
+Inverse of `two_theta_to_qz`: converts momentum transfer $q_z$ ($\text{\AA}^{-1}$) to scattering angle $2\theta = 2 \arcsin\!\left(\frac{q_z \lambda}{4\pi}\right)$ (degrees). Raises `XrrError::InvalidRange` if `wavelength_angstrom <= 0`, `qz < 0`, or $\frac{q_z \lambda}{4\pi} > 1$.
+
+#### `critical_qz`
+
+```moonbit
+pub fn critical_qz(
+  sld_real : Double,
+  ambient_sld_real~ : Double = 0.0,
+) -> Double
+```
+
+Computes the critical momentum transfer for total external reflection ($\text{\AA}^{-1}$):
+
+$$
+q_c = \sqrt{16\pi \max(\rho' - \rho'_{\text{amb}},\, 0) \times 10^{-6}}
+$$
+
+#### `critical_angle_deg`
+
+```moonbit
+pub fn critical_angle_deg(
+  sld_real : Double,
+  wavelength_angstrom : Double,
+  ambient_sld_real~ : Double = 0.0,
+) -> Double raise XrrError
+```
+
+Computes the critical grazing incidence angle $\theta_c = \arcsin\!\left(\frac{q_c \lambda}{4\pi}\right)$ in degrees for a layer with `sld_real` ($10^{-6}\;\text{\AA}^{-2}$) at `wavelength_angstrom`. Raises `XrrError::InvalidRange` if `wavelength_angstrom <= 0`.
+
+#### `qz_grid`
+
+```moonbit
+pub fn qz_grid(
+  qz_min : Double,
+  qz_max : Double,
+  n_points : Int32,
+) -> Array[Double] raise XrrError
+```
+
+Generates a uniformly spaced array of `n_points` momentum transfer values from `qz_min` to `qz_max` (inclusive). Raises `XrrError::InvalidRange` if `n_points < 2`, `qz_min < 0`, or `qz_max <= qz_min`.
+
+```moonbit
+let q = @xrr.two_theta_to_qz(1.0, @xrr.CU_KA1_ANGSTROM)         // ~0.0712 Å^-1
+let tt = @xrr.qz_to_two_theta(q, @xrr.CU_KA1_ANGSTROM)          // 1.0 deg
+let qc_si = @xrr.critical_qz(20.07)                             // ~0.0318 Å^-1
+let tc_si = @xrr.critical_angle_deg(20.07, @xrr.CU_KA1_ANGSTROM) // ~0.223 deg
+let grid = @xrr.qz_grid(0.01, 0.35, 200)
+```
+
+---
+
+### Forward Simulation & SLD Depth Profiles
+
+#### `reflectivity_point`
+
+```moonbit
+pub fn reflectivity_point(
+  qz : Double,
+  ambient : Layer,
+  layers : Array[Layer],
+  substrate : Layer,
+  scale~ : Double = 1.0,
+  background~ : Double = 0.0,
+  dq_over_q~ : Double = 0.0,
+) -> Double raise XrrError
+```
+
+Evaluates specular reflectivity $R(q_z) = \text{scale} \cdot \lvert X_0(q_z) \rvert^2 + \text{background}$ at a single $q_z$ ($\text{\AA}^{-1}$) using exact Parratt (1954) recursion with complex Névot–Croce interfacial roughness. When `dq_over_q > 0`, convolves $R(q_z)$ with a Gaussian instrumental resolution kernel of fractional width $\sigma_q / q_z = \text{dq\_over\_q}$. Raises `XrrError::InvalidRange` or `XrrError::InvalidLayer`.
+
+#### `simulate_reflectivity`
+
+```moonbit
+pub fn simulate_reflectivity(
+  qz : Array[Double],
+  ambient : Layer,
+  layers : Array[Layer],
+  substrate : Layer,
+  scale~ : Double = 1.0,
+  background~ : Double = 0.0,
+  dq_over_q~ : Double = 0.0,
+) -> Array[Double] raise XrrError
+```
+
+Evaluates the specular XRR or NRR curve across an entire `qz` array using the same Parratt + Névot–Croce engine and optional `dq_over_q` resolution smearing.
+
+```moonbit
+let r_single = @xrr.reflectivity_point(
+  0.08,
+  @xrr.Layer::vacuum(),
+  [sio2],
+  si_sub,
+  scale=1.0,
+  background=1.0e-7,
+  dq_over_q=0.02,
+)
+let r_curve = @xrr.simulate_reflectivity(
+  grid,
+  @xrr.Layer::vacuum(),
+  [sio2],
+  si_sub,
+  scale=1.0,
+  background=1.0e-7,
+  dq_over_q=0.02,
+)
+```
+
+#### `compute_sld_profile`
+
+```moonbit
+pub fn compute_sld_profile(
+  ambient : Layer,
+  layers : Array[Layer],
+  substrate : Layer,
+  z_step~ : Double = 1.0,
+  z_padding~ : Double = 30.0,
+) -> SldProfile raise XrrError
+```
+
+Computes the continuous depth-resolved real and imaginary SLD profile $\rho(z)$ using error-function (`erf`) transitions of width $\sqrt{2}\,\sigma_j$ across each rough Névot–Croce interface. Depth spans from `-z_padding` (inside `ambient`) through the total film stack thickness to `total_thickness + z_padding` (inside `substrate`) with step `z_step` ($\text{\AA}$). Raises `XrrError::InvalidRange` if `z_step <= 0` or `z_padding < 0`.
+
+```moonbit
+let profile = @xrr.compute_sld_profile(
+  @xrr.Layer::vacuum(),
+  [sio2],
+  si_sub,
+  z_step=0.5,
+  z_padding=25.0,
+)
+```
+
+---
+
+### Multilayer Nonlinear Fitting
+
+#### `fit_reflectivity`
+
+```moonbit
+pub fn fit_reflectivity(
+  qz : Array[Double],
+  r_obs : Array[Double],
+  ambient : Layer,
+  initial_layers : Array[Layer],
+  substrate : Layer,
+  scale~ : Double = 1.0,
+  background~ : Double = 0.0,
+  dq_over_q~ : Double = 0.0,
+  refine_thickness~ : Bool = true,
+  refine_sld~ : Bool = true,
+  refine_roughness~ : Bool = true,
+  refine_substrate_roughness~ : Bool = false,
+  refine_scale~ : Bool = false,
+  refine_background~ : Bool = false,
+  log_fit~ : Bool = true,
+  max_iterations~ : Int32 = 150,
+  max_evaluations~ : Int32 = 5000,
+) -> ReflectivityFitResult raise XrrError
+```
+
+Fits a Parratt multilayer reflectivity model to observed `(qz, r_obs)` measurements using bounded Levenberg–Marquardt nonlinear least squares (`yyyt0807/curvefit`).
+
+- Set `log_fit=true` (default) to minimize residuals in $\log_{10}(R)$ space, weighting both the critical edge ($R \sim 1$) and high-$q_z$ Kiessig fringes ($R \sim 10^{-7}$) evenly; set `log_fit=false` for linear least squares.
+- Independently toggle refinement of layer thicknesses (`refine_thickness`), layer real SLDs (`refine_sld`), layer top-interface roughnesses (`refine_roughness`), substrate top-interface roughness (`refine_substrate_roughness`), overall beam `scale` (`refine_scale`), and detector `background` (`refine_background`).
+- Returns refined `layers`, `substrate`, `scale`, `background`, `r_calc`, `residuals`, `rms_log_residual`, `cost`, parameter names/values/ESDs, iteration count, and convergence status. Raises `XrrError::InvalidRange`, `XrrError::InvalidLayer`, or `XrrError::FitFailed`.
+
+```moonbit
+let fit_res = @xrr.fit_reflectivity(
+  qz,
+  r_obs,
+  @xrr.Layer::vacuum(),
+  [init_film],
+  substrate,
+  scale=1.0,
+  background=1.0e-7,
+  dq_over_q=0.01,
+  refine_thickness=true,
+  refine_sld=true,
+  refine_roughness=true,
+  refine_substrate_roughness=true,
+  refine_scale=false,
+  refine_background=false,
+  log_fit=true,
+  max_iterations=120,
+  max_evaluations=4000,
+)
+println("converged = \{fit_res.converged}, rms_log = \{fit_res.rms_log_residual}")
+```
 
 <Aside type="tip">
-  Pass both `fit` and `Some(sld_profile)` to `@plot.render_xrr_svg(fit, config=@plot.XrrPlotConfig::default(sld_inset=Some(sld_profile)))` to generate a publication log-scale $R(q_z)$ plot with an embedded SLD depth-profile inset (or set `porod_q4=true` for Fresnel/Porod $R \cdot q_z^4$ display).
+  Pass both `fit_res` and `Some(profile)` to `@plot.render_xrr_svg(fit_res, config=@plot.XrrPlotConfig::default(sld_inset=Some(profile)))` to generate a publication log-scale $R(q_z)$ figure with an embedded SLD depth-profile inset (or set `porod_q4=true` for Fresnel/Porod $R \cdot q_z^4$ display).
 </Aside>

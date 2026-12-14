@@ -1,11 +1,13 @@
 ---
 title: sem — SEM 粒径分布・ASTM 結晶粒度
-description: ks250206/moonMatlib/sem パッケージの完全リファレンス。PNG/TIFF/JPEG/BMP 読込、平滑化・Sobel エッジ・コントラスト補正、Otsu・適応的二値化、モルフォロジー演算、粒子解析（円相当径・円形度・D10/D50/D90・対数正規フィット）、ASTM E112 Heyn 切片法結晶粒度。
+description: ks250206/moonMatlib/sem パッケージの完全 API リファレンス。フル精度 LE/BE 12/16-bit TIFF および PNG/JPEG/BMP/GIF/QOI/TGA デコード、crop・exclude_bottom_bar、空間フィルタ、Otsu・O(N) 適応的二値化、円盤モルフォロジー、粒子解析（D10/D50/D90・円形度・対数正規フィット）、4方向 ASTM E112 Heyn 切片法結晶粒度。
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-`ks250206/moonMatlib/sem` は、走査型電子顕微鏡（SEM）顕微鏡像の読み込み・前処理・二値化・モルフォロジー処理・定量的粒子径分布解析および **ASTM E112 Heyn 線分切片法** による結晶粒度評価を Pure MoonBit で実行する画像解析パッケージです。
+**パッケージ:** `ks250206/moonMatlib/sem`
+
+`ks250206/moonMatlib/sem` は、走査型電子顕微鏡（SEM）像の読み込み・前処理・二値化・モルフォロジー処理・定量粒子解析および **4 方向 ASTM E112 Heyn 線分切片法** による結晶粒度評価を外部 C ライブラリなしで実行する Pure MoonBit 画像解析パッケージです。リトルエンディアン（`II`）／ビッグエンディアン（`MM`）1/2/4/8/12/16-bit フル精度 TIFF デコーダ、`riantr/moonbit_image` による PNG/JPEG/BMP/GIF/QOI/TGA デコード、SEM 下部データバー除外（`exclude_bottom_bar`）、および 4 方向等方 ASTM E112 結晶粒度測定を備えています。
 
 ## 対応ターゲット・対応 OS
 
@@ -16,74 +18,573 @@ import { Aside } from '@astrojs/starlight/components';
 | **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
 | **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64)（外部 C FFI 不要） |
 
-## 1. 画像入出力（PNG / TIFF / JPEG / BMP）
+## クイックスタート
 
-`riantr/moonbit_image` による Pure MoonBit デコーダ／エンコーダを内蔵しており、外部画像ライブラリなしで顕微鏡像をメモリ上の `Bytes` から直接 `SemImage`（`[0.0, 1.0]` 正規化輝度配列＋`pixel_size_nm`）へ変換できます。
+```moonbit
+fn main {
+  // 1. 12-bit-in-16-bit SEM TIFF 像を読み込み、下部 8% のデータバーを除外
+  let raw = @sem.SemImage::from_image_bytes(
+    tiff_bytes,
+    pixel_size_nm=4.5,
+    sample_bit_depth=12,
+  ) catch {
+    _ => return
+  }
+  let roi = raw.exclude_bottom_bar(0.08) catch { _ => return }
 
-- `SemImage::from_image_bytes(bytes, pixel_size_nm?)` — PNG / JPEG / TIFF / BMP の自動判別デコードとグレースケール変換
-- `SemImage::new(nx, ny, data, pixel_size_nm?)` — 配列からの直接構築
-- `SemImage::to_png_bytes()` — グレースケール PNG バイト列へのエンコード
+  // 2. コントラスト正規化・ガウシアン平滑化
+  let clean = roi
+    |> @sem.percentile_contrast(low_pct=1.0, high_pct=99.0)
+    |> @sem.gaussian_blur(sigma_px=1.0) catch {
+    _ => return
+  }
 
-## 2. フィルタリング・二値化・モルフォロジー演算
+  // 3. 大津二値化・オープニング・閉空孔塗りつぶし
+  let thr = @sem.otsu_threshold(clean)
+  let mask = @sem.threshold_binary(clean, thr, invert=false)
+    |> @sem.morph_open(radius=1)
+    |> @sem.fill_holes() catch {
+    _ => return
+  }
 
-### 画像フィルタ・エッジ検出
+  // 4. 粒子径分布統計（D10 / D50 / D90・対数正規フィット）
+  let stats = @sem.analyze_particles(
+    mask,
+    clean.pixel_size_nm,
+    min_pixels=12,
+    exclude_border=true,
+    num_bins=16,
+  ) catch {
+    _ => return
+  }
+  println(
+    "N=\{stats.count}, D10=\{stats.d10_nm}, D50=\{stats.d50_nm}, D90=\{stats.d90_nm} nm",
+  )
 
-| API | 機能 |
+  // 5. 4 方向 ASTM E112 Heyn 線分切片法による結晶粒度評価
+  let edges = @sem.sobel_edges(clean)
+  let gb_mask = @sem.threshold_binary(edges, @sem.otsu_threshold(edges))
+  let grain = @sem.heyn_grain_size(
+    gb_mask,
+    clean.pixel_size_nm,
+    num_lines=16,
+    include_diagonals=true,
+  ) catch {
+    _ => return
+  }
+  println("Mean intercept = \{grain.mean_intercept_um} um, ASTM G = \{grain.astm_g}")
+}
+```
+
+---
+
+## エラー型
+
+### `SemError`
+
+```moonbit
+pub(all) suberror SemError {
+  InvalidImage(String)
+  DecodeFailed(String)
+  InvalidParameter(String)
+}
+```
+
+| バリアント | 送出条件 |
 | :--- | :--- |
-| `gaussian_blur(img, sigma_px?)` | 分離可能 2D ガウシアン平滑化によるショットノイズ低減 |
-| `median_filter(img, radius?)` | エッジ保存型メディアンフィルタ（ごま塩ノイズ除去） |
-| `percentile_contrast(img, low_pct?, high_pct?)` | パーセンタイル区間によるコントラストストレッチ |
-| `sobel_edges(img)` | Sobel 勾配強度による粒界・輪郭強調 |
+| `InvalidImage(String)` | 画素寸法が 0 以下、`data.length() != nx * ny`、または非有限輝度値が含まれる場合。 |
+| `DecodeFailed(String)` | 破損・未対応の画像バイナリ、切り詰められた TIFF IFD／ストリップ、または PNG エンコード失敗。 |
+| `InvalidParameter(String)` | 範囲外座標・クロップ領域、不正な `pixel_size_nm`・`bar_fraction`・`sample_bit_depth`・フィルタ半径／シグマ・パーセンタイル範囲・`min_pixels`・`num_bins`・`num_lines`。 |
 
-### 二値化（`BinaryMask`）とモルフォロジー
+---
 
-- `otsu_threshold(img)` / `threshold_binary(img, thresh, invert?)` — 大津の判別分析法による自動大域しきい値決定と二値化
-- `adaptive_threshold(img, window_radius?, offset?, invert?)` — 積分画像を用いた $O(N)$ 局所適応的二値化（輝度ムラのある SEM 像に有効）
-- `erode(mask, radius?)` / `dilate(mask, radius?)` — 収縮・膨張
-- `morph_open(mask, radius?)` / `morph_close(mask, radius?)` — オープニング（微小ノイズ除去）・クロージング（微小欠損補完）
-- `fill_holes(mask)` — 粒子内部の閉空孔を自動塗りつぶし
+## 型リファレンス
 
-## 3. 粒子解析と粒径分布（`analyze_particles`）
+### `SemImage`
 
-連結成分ラベリングにより各粒子（`SemParticle`）の幾何形状と統計分布（`SemParticleStats`）を一括算出します。
+行優先（`y * nx + x`）の `[0.0, 1.0]` 正規化グレースケール輝度と較正画素ピッチ `pixel_size_nm` を保持する SEM 画像。
+
+```moonbit
+pub struct SemImage {
+  nx : Int32
+  ny : Int32
+  pixel_size_nm : Double
+  data : Array[Double]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `nx` | `Int32` | px | 画像幅（画素）。 |
+| `ny` | `Int32` | px | 画像高さ（画素）。 |
+| `pixel_size_nm` | `Double` | $\text{nm/px}$ | 物理画素ピッチ。 |
+| `data` | `Array[Double]` | 無次元 | `[0.0, 1.0]` 正規化グレースケール輝度配列（行優先）。 |
+
+### `BinaryMask`
+
+2 次元行優先の二値セグメンテーションマスク（`true` が前景粒子または粒界）。
+
+```moonbit
+pub struct BinaryMask {
+  nx : Int32
+  ny : Int32
+  data : Array[Bool]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `nx` | `Int32` | px | マスク幅（画素）。 |
+| `ny` | `Int32` | px | マスク高さ（画素）。 |
+| `data` | `Array[Bool]` | — | 長さ `nx * ny` の行優先真偽値配列。 |
+
+### `SemParticle`
+
+4 連結ラベリングで検出された個別粒子／空孔の幾何・形態記述子。
+
+```moonbit
+pub struct SemParticle {
+  id : Int32
+  pixel_count : Int32
+  area_nm2 : Double
+  perimeter_nm : Double
+  equiv_diameter_nm : Double
+  centroid_x_px : Double
+  centroid_y_px : Double
+  major_axis_nm : Double
+  minor_axis_nm : Double
+  aspect_ratio : Double
+  orientation_deg : Double
+  circularity : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `id` | `Int32` | — | 1 始まりの粒子 ID。 |
+| `pixel_count` | `Int32` | px | 粒子の構成画素数。 |
+| `area_nm2` | `Double` | $\text{nm}^2$ | 較正面積 $A = \text{pixel\_count} \cdot (\text{pixel\_size\_nm})^2$。 |
+| `perimeter_nm` | `Double` | $\text{nm}$ | Cauchy–Crofton 4 方向ユークリッド周囲長 $P$。 |
+| `equiv_diameter_nm` | `Double` | $\text{nm}$ | 円相当径 $d_{\text{eq}} = 2\sqrt{A / \pi}$。 |
+| `centroid_x_px` | `Double` | px | 重心 X 座標（画素）。 |
+| `centroid_y_px` | `Double` | px | 重心 Y 座標（画素）。 |
+| `major_axis_nm` | `Double` | $\text{nm}$ | 2 次モーメント等価楕円の長軸長。 |
+| `minor_axis_nm` | `Double` | $\text{nm}$ | 2 次モーメント等価楕円の短軸長。 |
+| `aspect_ratio` | `Double` | 無次元 | アスペクト比 $\text{major\_axis\_nm} / \text{minor\_axis\_nm} \ge 1.0$。 |
+| `orientation_deg` | `Double` | deg | 長軸配向角（度）。 |
+| `circularity` | `Double` | 無次元 | 円形度 $C = 4\pi A / P^2 \in (0, 1]$（真円で `1.0`）。 |
+
+### `SizeHistogram`
+
+円相当径ヒストグラムおよびフィットされた対数正規確率密度曲線。
+
+```moonbit
+pub struct SizeHistogram {
+  bin_centers_nm : Array[Double]
+  counts : Array[Int32]
+  lognorm_pdf : Array[Double]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `bin_centers_nm` | `Array[Double]` | $\text{nm}$ | 各ビンの中心径。 |
+| `counts` | `Array[Int32]` | 個数 | 各ビンの粒子度数。 |
+| `lognorm_pdf` | `Array[Double]` | $\text{nm}^{-1}$ | 各ビン中心における対数正規確率密度。 |
+
+### `SemParticleStats`
+
+`analyze_particles` が返す粒子集団統計および対数正規分布フィット結果。
+
+```moonbit
+pub struct SemParticleStats {
+  particles : Array[SemParticle]
+  count : Int32
+  area_fraction_pct : Double
+  mean_diameter_nm : Double
+  std_diameter_nm : Double
+  d10_nm : Double
+  d50_nm : Double
+  d90_nm : Double
+  lognorm_mu : Double
+  lognorm_sigma : Double
+  histogram : SizeHistogram
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `particles` | `Array[SemParticle]` | — | フィルタリング後に残存した個別粒子配列。 |
+| `count` | `Int32` | — | 検出粒子総数。 |
+| `area_fraction_pct` | `Double` | $\%$ | 全画像に対する前景面積率。 |
+| `mean_diameter_nm` | `Double` | $\text{nm}$ | 円相当径の算術平均。 |
+| `std_diameter_nm` | `Double` | $\text{nm}$ | 円相当径の標準偏差。 |
+| `d10_nm` | `Double` | $\text{nm}$ | 累積 10% 粒径（$D_{10}$）。 |
+| `d50_nm` | `Double` | $\text{nm}$ | 中央径・累積 50% 粒径（$D_{50}$）。 |
+| `d90_nm` | `Double` | $\text{nm}$ | 累積 90% 粒径（$D_{90}$）。 |
+| `lognorm_mu` | `Double` | $\ln(\text{nm})$ | 対数正規分布の最尤位置パラメータ $\mu = \operatorname{mean}(\ln d)$。 |
+| `lognorm_sigma` | `Double` | 無次元 | 対数正規分布の最尤尺度パラメータ $\sigma = \operatorname{std}(\ln d)$。 |
+| `histogram` | `SizeHistogram` | — | 粒径ヒストグラムと対数正規 PDF。 |
+
+### `HeynGrainResult`
+
+ASTM E112 Heyn 線分切片法による結晶粒度測定結果。
+
+```moonbit
+pub struct HeynGrainResult {
+  total_line_length_um : Double
+  intercept_count : Int32
+  mean_intercept_um : Double
+  astm_g : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `total_line_length_um` | `Double` | $\mu\text{m}$ | 走査したテスト線群の総較正長。 |
+| `intercept_count` | `Int32` | 回 | 粒界切片の総カウント数。 |
+| `mean_intercept_um` | `Double` | $\mu\text{m}$ | 平均線分切片長 $\bar{\ell} = L_{\text{total}} / N_{\text{intercepts}}$。 |
+| `astm_g` | `Double` | 無次元 | ASTM E112 結晶粒度番号 $G = -3.2877 - 6.643856 \log_{10}(\bar{\ell}_{\text{mm}})$。 |
+
+---
+
+## 関数・メソッドリファレンス
+
+### 画像入出力・較正・クロップ（`SemImage`）
+
+#### `SemImage::new`
+
+```moonbit
+pub fn SemImage::new(
+  nx : Int32,
+  ny : Int32,
+  data : Array[Double],
+  pixel_size_nm~ : Double = 1.0,
+) -> SemImage raise SemError
+```
+
+画素寸法 `(nx, ny)`、行優先輝度配列 `data`、および画素ピッチ `pixel_size_nm > 0.0`（デフォルト `1.0` nm/px）から検証済み `SemImage` を構築します。
+
+```moonbit
+let img = @sem.SemImage::new(4, 4, Array::make(16, 0.5), pixel_size_nm=2.5)
+```
+
+#### `SemImage::get`
+
+```moonbit
+pub fn SemImage::get(self : SemImage, x : Int32, y : Int32) -> Double raise SemError
+```
+
+画素 `(x, y)` の正規化輝度を返します（範囲外で `InvalidParameter`）。
+
+```moonbit
+let v = img.get(1, 2)
+```
+
+#### `SemImage::crop`
+
+```moonbit
+pub fn SemImage::crop(
+  self : SemImage,
+  x0 : Int32,
+  y0 : Int32,
+  width : Int32,
+  height : Int32,
+) -> SemImage raise SemError
+```
+
+較正済み `pixel_size_nm` を維持したまま矩形領域 $[x_0, x_0 + \text{width}) \times [y_0, y_0 + \text{height})$ を切り出します。
+
+```moonbit
+let sub = img.crop(64, 64, 512, 512)
+```
+
+#### `SemImage::exclude_bottom_bar`
+
+```moonbit
+pub fn SemImage::exclude_bottom_bar(
+  self : SemImage,
+  bar_fraction : Double,
+) -> SemImage raise SemError
+```
+
+画像下端の SEM 装置情報／データバー（高さ比 `bar_fraction`、$0.0 \le \text{bar\_fraction} < 1.0$、例: 8% バーなら `0.08`）を除外し、`pixel_size_nm` を保持した切り出し画像を返します。
+
+```moonbit
+let clean_roi = raw.exclude_bottom_bar(0.075)
+```
+
+#### `SemImage::from_image_bytes`
+
+```moonbit
+pub fn SemImage::from_image_bytes(
+  bytes : Bytes,
+  pixel_size_nm~ : Double = 1.0,
+  sample_bit_depth? : Int32,
+) -> SemImage raise SemError
+```
+
+メモリ上の画像バイト列を `[0.0, 1.0]` 正規化グレースケール `SemImage` へデコードします。
+- **内蔵フル精度 TIFF デコーダ**: リトルエンディアン（`II`）・ビッグエンディアン（`MM`）の 1/2/4/8/16-bit TIFF に対応し、8-bit へ切り捨てず `Double` 精度を完全保持します。
+  - `sample_bit_depth` 省略時は 16-bit TIFF の宣言フルスケール `65535.0` で正規化します。
+  - 16-bit TIFF コンテナに格納された 12-bit SEM 検出器データ（`0..4095`）を読み込む場合は、明示的に `sample_bit_depth=12` を指定すると `4095.0`（$2^{12} - 1$）で正確に正規化されます。
+- **その他形式**: `riantr/moonbit_image` により **PNG, JPEG, BMP, GIF, QOI, TGA** を自動判別デコードし、RGB/RGBA を輝度へ変換します。
+
+```moonbit
+// 標準 16-bit TIFF（65535.0 で正規化）
+let tiff16 = @sem.SemImage::from_image_bytes(raw_tiff, pixel_size_nm=5.0)
+
+// 16-bit TIFF 格納の 12-bit SEM データ（4095.0 で正規化）
+let tiff12 = @sem.SemImage::from_image_bytes(
+  raw_sem_12bit_tiff,
+  pixel_size_nm=5.0,
+  sample_bit_depth=12,
+)
+```
+
+#### `SemImage::to_png_bytes`
+
+```moonbit
+pub fn SemImage::to_png_bytes(self : SemImage) -> Bytes raise SemError
+```
+
+`riantr/moonbit_image` を用いて 8-bit グレースケール PNG バイト列へエンコードします。
+
+```moonbit
+let png_out = clean_roi.to_png_bytes()
+```
+
+---
+
+### 二値マスク構築・参照（`BinaryMask`）
+
+#### `BinaryMask::new`, `BinaryMask::get`
+
+```moonbit
+pub fn BinaryMask::new(
+  nx : Int32,
+  ny : Int32,
+  data : Array[Bool],
+) -> BinaryMask raise SemError
+pub fn BinaryMask::get(self : BinaryMask, x : Int32, y : Int32) -> Bool raise SemError
+```
+
+検証済み `BinaryMask` を構築し、画素 `(x, y)` の前景真偽値を参照します。
+
+```moonbit
+let mask = @sem.BinaryMask::new(2, 2, [true, false, false, true])
+let is_fg = mask.get(0, 0)
+```
+
+---
+
+### グレースケールフィルタ・エッジ検出
+
+#### `gaussian_blur`
+
+```moonbit
+pub fn gaussian_blur(
+  img : SemImage,
+  sigma_px~ : Double = 1.0,
+) -> SemImage raise SemError
+```
+
+標準偏差 `sigma_px > 0.0`（画素）の分離可能 2 次元ガウシアン平滑化を適用し、二次電子ショットノイズを低減します。
+
+```moonbit
+let blurred = @sem.gaussian_blur(clean_roi, sigma_px=1.2)
+```
+
+#### `median_filter`
+
+```moonbit
+pub fn median_filter(
+  img : SemImage,
+  radius~ : Int32 = 1,
+) -> SemImage raise SemError
+```
+
+半幅 `radius >= 1` の正方窓 `(2 * radius + 1) x (2 * radius + 1)` によるエッジ保存型 2 次元メディアンフィルタを適用します。
+
+```moonbit
+let denoised = @sem.median_filter(clean_roi, radius=1)
+```
+
+#### `percentile_contrast`
+
+```moonbit
+pub fn percentile_contrast(
+  img : SemImage,
+  low_pct~ : Double = 1.0,
+  high_pct~ : Double = 99.0,
+) -> SemImage raise SemError
+```
+
+`low_pct` パーセンタイルを `0.0`、`high_pct` パーセンタイルを `1.0` に線形ストレッチし外れ値をクリップします（`0.0 <= low_pct < high_pct <= 100.0`）。
+
+```moonbit
+let stretched = @sem.percentile_contrast(clean_roi, low_pct=1.0, high_pct=99.0)
+```
+
+#### `sobel_edges`
+
+```moonbit
+pub fn sobel_edges(img : SemImage) -> SemImage
+```
+
+標準 $3 \times 3$ 水平・垂直 Sobel 演算子を用いて `[0.0, 1.0]` 正規化エッジ勾配強度を算出します。
+
+```moonbit
+let grad = @sem.sobel_edges(blurred)
+```
+
+---
+
+### 二値化・モルフォロジー演算
+
+#### `otsu_threshold`
+
+```moonbit
+pub fn otsu_threshold(img : SemImage) -> Double
+```
+
+256 ビンヒストグラムに対する大津のクラス間分散最大化により最適大域しきい値を算出します（同率最大ビンは平均化して双峰の谷中央へ配置）。
+
+```moonbit
+let thr = @sem.otsu_threshold(blurred)
+```
+
+#### `threshold_binary`
+
+```moonbit
+pub fn threshold_binary(
+  img : SemImage,
+  thresh : Double,
+  invert~ : Bool = false,
+) -> BinaryMask
+```
+
+大域しきい値 `thresh` で `BinaryMask` を生成します。`invert = false` で `intensity >= thresh`（明粒子）、`invert = true` で `intensity < thresh`（暗空孔）を前景とします。
+
+```moonbit
+let bright_particles = @sem.threshold_binary(blurred, thr, invert=false)
+let dark_pores = @sem.threshold_binary(blurred, thr, invert=true)
+```
+
+#### `adaptive_threshold`
+
+```moonbit
+pub fn adaptive_threshold(
+  img : SemImage,
+  window_radius~ : Int32 = 7,
+  offset~ : Double = 0.02,
+  invert~ : Bool = false,
+) -> BinaryMask raise SemError
+```
+
+2 次元積分画像（summed-area table）を用いた $O(N)$ 局所平均適応的二値化を実行します。照明ムラやチャージアップ勾配がある SEM 像で有効です。`invert = false` で `I > local_mean + offset`、`invert = true` で `I < local_mean - offset` を前景とします。
+
+```moonbit
+let local_mask = @sem.adaptive_threshold(
+  blurred,
+  window_radius=11,
+  offset=0.03,
+  invert=false,
+)
+```
+
+#### `erode`, `dilate`, `morph_open`, `morph_close`, `fill_holes`
+
+```moonbit
+pub fn erode(mask : BinaryMask, radius~ : Int32 = 1) -> BinaryMask raise SemError
+pub fn dilate(mask : BinaryMask, radius~ : Int32 = 1) -> BinaryMask raise SemError
+pub fn morph_open(mask : BinaryMask, radius~ : Int32 = 1) -> BinaryMask raise SemError
+pub fn morph_close(mask : BinaryMask, radius~ : Int32 = 1) -> BinaryMask raise SemError
+pub fn fill_holes(mask : BinaryMask) -> BinaryMask
+```
+
+`BinaryMask` に対する二値モルフォロジー演算群です。
+- `erode` / `dilate`: 半径 `radius >= 1` の等方円盤構造要素による収縮・膨張。
+- `morph_open`: `erode` 後に `dilate`（孤立ノイズ点・細橋の除去）。
+- `morph_close`: `dilate` 後に `erode`（微小ギャップ・ピンホールの補完）。
+- `fill_holes`: 外周シード 4 連結 BFS により前景に完全包囲された内部空孔を塗りつぶし。
+
+```moonbit
+let e = @sem.erode(local_mask, radius=1)
+let d = @sem.dilate(e, radius=1)
+let opened = @sem.morph_open(local_mask, radius=1)
+let closed = @sem.morph_close(opened, radius=1)
+let solid = @sem.fill_holes(closed)
+```
+
+---
+
+### 粒子解析・ASTM E112 結晶粒度
+
+#### `analyze_particles`
+
+```moonbit
+pub fn analyze_particles(
+  mask : BinaryMask,
+  pixel_size_nm : Double,
+  min_pixels~ : Int32 = 4,
+  exclude_border~ : Bool = true,
+  num_bins~ : Int32 = 12,
+) -> SemParticleStats raise SemError
+```
+
+`mask` 内の 4 連結粒子／空孔をラベリングし、個別粒子形状（Cauchy–Crofton 4 方向周囲長、円相当径 $d_{\text{eq}} = 2\sqrt{A/\pi}$、慣性楕円軸・アスペクト比・配向角、円形度 $4\pi A / P^2$）と集団統計（個数・面積率・$D_{10}/D_{50}/D_{90}$・最尤対数正規フィット・ヒストグラム）を一括算出します。`exclude_border = true`（デフォルト）で画像端に接する不完全粒子を除外します。
+
+```moonbit
+let stats = @sem.analyze_particles(
+  solid,
+  clean_roi.pixel_size_nm,
+  min_pixels=10,
+  exclude_border=true,
+  num_bins=16,
+)
+println("D50 = \{stats.d50_nm} nm, mu = \{stats.lognorm_mu}, sigma = \{stats.lognorm_sigma}")
+```
+
+#### `heyn_grain_size`
+
+```moonbit
+pub fn heyn_grain_size(
+  boundary_mask : BinaryMask,
+  pixel_size_nm : Double,
+  num_lines~ : Int32 = 12,
+  include_diagonals~ : Bool = true,
+) -> HeynGrainResult raise SemError
+```
+
+二値粒界マスクに対し `num_lines` 本の等間隔テスト線を走査し、**ASTM E112 Heyn 線分切片法** による結晶粒度を算出します。
+- **`include_diagonals = true`（デフォルト）**: ASTM E112 **4 方向等方グリッド**（0°, 90°, 45°, 135°）を使用し、対角線の正確なステップ長 $\sqrt{2}\cdot\text{pixel\_size\_nm}$ により異方性・伸長結晶粒における配向バイアスを低減します。
+- **`include_diagonals = false`**: 水平（0°）および垂直（90°）テスト線のみで測定します。
+- 平均線分切片長 $\bar{\ell}$（$\mu\text{m}$）および ASTM E112 結晶粒度番号 $G$ を算出します。
 
 $$
-d_{\text{eq}} = 2\sqrt{\frac{A}{\pi}}, \qquad C = \frac{4\pi A}{P^2}
-$$
-
-- **個別粒子（`SemParticle`）**: 面積 `area_nm2`、Cauchy-Crofton 法による周囲長 `perimeter_nm`、円相当径 `equiv_diameter_nm`、円形度 `circularity`（真円で 1.0）、慣性モーメント楕円長軸・短軸・アスペクト比・配向角（`major_axis_nm`, `minor_axis_nm`, `aspect_ratio`, `orientation_deg`）、重心座標。
-- **集団統計（`SemParticleStats`）**: 個数 `count`、面積率 `area_fraction_pct`、平均・標準偏差、累積分位点 **`d10_nm` / `d50_nm` / `d90_nm`**、対数正規分布パラメータ（`lognorm_mu`, `lognorm_sigma`）、およびヒストグラム＋対数正規 PDF 曲線（`SizeHistogram`）。`exclude_border=true` で画像端に接する不完全粒子を除外できます。
-
-## 4. ASTM E112 Heyn 線分切片法による結晶粒度（`heyn_grain_size`）
-
-多結晶組織の粒界マスクに対し、水平・垂直テスト線群を走査して平均切片長 $\bar{\ell}$ [$\mu\text{m}$] と **ASTM 結晶粒度番号 $G$** を算出します。
-
-$$
-G = -6.643856\,\log_{10}\!\left(\frac{\bar{\ell}\ [\mu\text{m}]}{1000}\right) - 3.288
+G = -3.2877 - 6.643856 \log_{10}\!\left(\bar{\ell}_{\text{mm}}\right)
 $$
 
 ```moonbit
-// SEM 画像バイト列の読み込み → 前処理 → 粒子径分布 & ASTM E112 評価
-let sem = @sem.SemImage::from_image_bytes(png_bytes, pixel_size_nm=4.5)
-let smooth = sem
-  |> @sem.percentile_contrast(low_pct=1.0, high_pct=99.0)
-  |> @sem.gaussian_blur(sigma_px=1.0)
-
-let thresh = @sem.otsu_threshold(smooth)
-let mask = @sem.threshold_binary(smooth, thresh)
-  |> @sem.morph_open(radius=1)
-  |> @sem.fill_holes()
-
-let stats = @sem.analyze_particles(
-  mask, sem.pixel_size_nm, min_pixels=12, exclude_border=true, num_bins=16,
+// 4 方向等方 ASTM E112 グリッド（0°, 90°, 45°, 135°）
+let grain_4dir = @sem.heyn_grain_size(
+  gb_mask,
+  clean_roi.pixel_size_nm,
+  num_lines=16,
+  include_diagonals=true,
 )
-println("N=\{stats.count}, D10=\{stats.d10_nm}, D50=\{stats.d50_nm}, D90=\{stats.d90_nm} nm")
-println("Area fraction = \{stats.area_fraction_pct} %")
 
-let grain = @sem.heyn_grain_size(mask, sem.pixel_size_nm, num_lines=20)
-println("Mean intercept = \{grain.mean_intercept_um} um, ASTM G = \{grain.astm_g}")
+// 直交 2 方向のみ（0°, 90°）
+let grain_2dir = @sem.heyn_grain_size(
+  gb_mask,
+  clean_roi.pixel_size_nm,
+  num_lines=16,
+  include_diagonals=false,
+)
+println("4-dir ASTM G = \{grain_4dir.astm_g}, 2-dir ASTM G = \{grain_2dir.astm_g}")
 ```
 
 <Aside type="tip" title="SEM 像・粒径ヒストグラムの論文図出力">
-  `@plot.render_sem_svg(sem, config=@plot.SemPlotConfig::default(show_scale_bar=true, particles_overlay=Some(stats)))` で検出粒子の輪郭・重心重畳像を、`@plot.render_sem_histogram_svg(stats)` で対数正規フィット曲線付きの粒径分布ヒストグラムをそのまま出力できます。
+  `@plot.render_sem_svg(clean_roi, config=@plot.SemPlotConfig::default(show_scale_bar=true, particles_overlay=Some(stats)))` で検出粒子の輪郭・重心重畳像を、`@plot.render_sem_histogram_svg(stats)` で対数正規フィット曲線付きの粒径分布ヒストグラムをそのまま出力できます。
 </Aside>

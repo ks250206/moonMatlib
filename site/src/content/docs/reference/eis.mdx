@@ -1,99 +1,658 @@
 ---
 title: eis — Impedance, CNLS, Lin-KK & DRT
-description: Complete API reference for ks250206/moonMatlib/eis covering composable equivalent-circuit ASTs, Randles and Dual-RC CNLS fitting, Linear Kramers-Kronig validation, and Tikhonov-regularized Distribution of Relaxation Times (DRT).
+description: Exhaustive API reference for ks250206/moonMatlib/eis covering overflow-safe Complex arithmetic, composable equivalent-circuit ASTs, Randles and Dual-RC CNLS fitting, Schönleber/Boukamp Lin-KK validation with series L/C and automatic mu-selection, and Lawson-Hanson NNLS Tikhonov-regularized DRT.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
 **Package:** `ks250206/moonMatlib/eis`
 
-### Target & OS Support
+The `eis` package provides a pure-MoonBit **Electrochemical Impedance Spectroscopy (EIS)** engine: overflow-safe complex arithmetic, a composable equivalent-circuit AST, **Complex Nonlinear Least Squares (CNLS)** fitting for Randles and Dual-RC Li-ion battery models, **Linear Kramers–Kronig (Lin-KK)** validation (Boukamp 1995 / Schönleber et al. 2014) with causal series $L/C$ elements and automatic $\mu$-criterion Voigt order selection, and **Lawson–Hanson NNLS Tikhonov-regularized Distribution of Relaxation Times (DRT)** inversion ($\gamma \ge 0$).
+
+## Target & OS Support
 
 | Target | Status | Notes |
 | --- | --- | --- |
-| `wasm-gc` | ✅ Supported | Browser / Node / Wasmtime |
+| `wasm-gc` | ✅ Supported | Browser / Node.js / Wasmtime |
 | `wasm` (linear) | ✅ Supported | Pure MoonBit |
 | `js` | ✅ Supported | Browser / Node.js / Deno / Bun |
 | `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — pure MoonBit, zero external C FFI |
 
-The `eis` package provides a pure-MoonBit **Electrochemical Impedance Spectroscopy (EIS)** engine: a composable equivalent-circuit AST, **Complex Nonlinear Least Squares (CNLS)** fitting for Randles and Dual-RC battery models, **Linear Kramers–Kronig (Lin-KK)** data-quality validation, and **Tikhonov-regularized Distribution of Relaxation Times (DRT)** inversion.
-
-## Complex Arithmetic & EIS Spectrum
-
-- `Complex` struct (`re`, `im`) with `new`, `zero`, `one`, `from_real`, `from_imag`, `add`, `sub`, `mul`, `div`, `inv`, `conj`, `abs`, `phase_deg`, `pow_real`.
-- `EisSpectrum` (`freq_hz`, `z_re`, `z_im`) with constructors and derived views:
-  - `EisSpectrum::new(freq_hz, z_re, z_im) -> EisSpectrum raise EisError`
-  - `log_freq_grid(f_min_hz, f_max_hz, n) -> Array[Double]`
-  - `spec.neg_z_im()` ($-Z''$ for Nyquist plots), `spec.z_mag()` ($|Z|$), `spec.phase_deg()` ($\arg Z$ for Bode plots).
-
-## Composable Equivalent-Circuit AST (`CircuitElement`)
-
-Any arbitrary series/parallel ladder network can be expressed recursively as a `CircuitElement` value and evaluated at any frequency with `eval_impedance(elem, freq_hz)` or simulated across a grid via `simulate_circuit(elem, freqs)`:
-
-| Variant | Impedance $Z(\omega)$, $\omega = 2\pi f$ | Physical Element |
-| --- | --- | --- |
-| `Resistor(r)` | $R$ | Ohmic / charge-transfer resistance ($\Omega$) |
-| `Capacitor(c)` | $(j\omega C)^{-1}$ | Ideal capacitance (F) |
-| `Inductor(l)` | $j\omega L$ | Lead / adsorption inductance (H) |
-| `Cpe(q, alpha)` | $(Q (j\omega)^\alpha)^{-1}$ | Constant Phase Element ($0 < \alpha \le 1$) |
-| `WarburgSemiInf(sigma)` | $\sigma \omega^{-1/2} (1 - j)$ | Semi-infinite planar diffusion |
-| `WarburgFiniteShort(r_d, tau_d)` | $R_d \frac{\tanh\sqrt{j\omega\tau_d}}{\sqrt{j\omega\tau_d}}$ | Finite-length transmissive Warburg ($W_s$) |
-| `WarburgFiniteOpen(r_d, tau_d)` | $R_d \frac{\coth\sqrt{j\omega\tau_d}}{\sqrt{j\omega\tau_d}}$ | Finite-space reflective Warburg ($W_o$, Li-ion intercalation) |
-| `Series(elems)` | $\sum_k Z_k$ | Series connection |
-| `Parallel(elems)` | $\left(\sum_k Z_k^{-1}\right)^{-1}$ | Parallel connection |
+## Quick Start
 
 ```moonbit
-// R_s + (CPE_dl || (R_ct + W_semi))
-let randles = @eis.Series([
-  @eis.Resistor(12.0),
+fn main {
+  // 1. Build a Randles circuit and simulate across 0.05 Hz .. 100 kHz
+  let true_params : @eis.RandlesParams = {
+    r_s: 12.0,
+    r_ct: 75.0,
+    q_dl: 2.5e-5,
+    alpha_dl: 0.88,
+    sigma_w: 14.0,
+  }
+  let freqs = @eis.log_freq_grid(0.05, 1.0e5, 60) catch { _ => return }
+  let obs = @eis.simulate_circuit(true_params.to_circuit(), freqs) catch {
+    _ => return
+  }
+
+  // 2. Validate linearity, stability, and causality with automatic Lin-KK
+  let kk = @eis.kramers_kronig_check(obs) catch { _ => return }
+  println(
+    "Lin-KK valid = \{kk.is_valid}, mu = \{kk.mu}, max err = \{kk.max_abs_residual_pct}%",
+  )
+
+  // 3. CNLS equivalent-circuit fitting with modulus weighting
+  let guess : @eis.RandlesParams = {
+    r_s: 10.0,
+    r_ct: 60.0,
+    q_dl: 2.0e-5,
+    alpha_dl: 0.9,
+    sigma_w: 10.0,
+  }
+  let fit = @eis.fit_randles(obs, guess, refine_warburg=true, modulus_weight=true) catch {
+    _ => return
+  }
+  println("R_s = \{fit.params.r_s} Ohm, R_ct = \{fit.params.r_ct} Ohm")
+
+  // 4. Non-negative Tikhonov-regularized DRT inversion (Lawson-Hanson NNLS)
+  let drt = @eis.compute_drt(obs, lambda_reg=1.0e-2, num_tau=60) catch {
+    _ => return
+  }
+  println("DRT R_inf = \{drt.r_inf} Ohm, tau points = \{drt.tau_s.length()}")
+}
+```
+
+---
+
+## Errors
+
+### `EisError`
+
+```moonbit
+pub(all) suberror EisError {
+  InvalidSpectrum(String)
+  InvalidCircuit(String)
+  FitFailed(String)
+}
+```
+
+| Variant | When Raised |
+| --- | --- |
+| `InvalidSpectrum(String)` | Fewer than 2 frequency points, mismatched array lengths, non-positive or non-finite frequencies, or non-finite impedance values. |
+| `InvalidCircuit(String)` | Invalid circuit element parameters (e.g., negative resistance/inductance, non-positive capacitance/CPE $Q$ or Warburg $\tau_W$, $\alpha \notin [0, 1]$, or empty `Series`/`Parallel` lists). |
+| `FitFailed(String)` | CNLS optimization (`fit_randles`, `fit_dual_rc`), Lin-KK linear solve, or DRT NNLS solve fails or receives invalid solver parameters. |
+
+---
+
+## Types Reference
+
+### `Complex`
+
+Complex number $z = \text{re} + j\,\text{im}$ used for AC impedance calculations.
+
+```moonbit
+pub(all) struct Complex {
+  re : Double
+  im : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `re` | `Double` | $\Omega$ (or dimensionless) | Real part $\operatorname{Re}(z)$. |
+| `im` | `Double` | $\Omega$ (or dimensionless) | Imaginary part $\operatorname{Im}(z)$. |
+
+### `EisSpectrum`
+
+Electrochemical impedance spectrum. Follows the standard electrochemical sign convention where capacitive arcs have $Z'' = \text{z\_im} < 0$, so Nyquist diagrams plot $-Z''$ (`neg_z_im()`) versus $Z'$ (`z_re`).
+
+```moonbit
+pub(all) struct EisSpectrum {
+  freq_hz : Array[Double]
+  z_re : Array[Double]
+  z_im : Array[Double]
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `freq_hz` | `Array[Double]` | $\text{Hz}$ | Positive excitation frequencies $f_i > 0$. |
+| `z_re` | `Array[Double]` | $\Omega$ | Real impedance $Z'(f_i)$. |
+| `z_im` | `Array[Double]` | $\Omega$ | Imaginary impedance $Z''(f_i)$ (negative for capacitive arcs). |
+
+### `CircuitElement`
+
+Recursive equivalent-circuit abstract syntax tree (AST) for arbitrary series/parallel impedance networks ($\omega = 2\pi f$).
+
+```moonbit
+pub(all) enum CircuitElement {
+  Resistor(Double)
+  Capacitor(Double)
+  Inductor(Double)
+  Cpe(Double, Double)
+  WarburgSemiInf(Double)
+  WarburgFiniteShort(Double, Double)
+  WarburgFiniteOpen(Double, Double)
+  Series(Array[CircuitElement])
+  Parallel(Array[CircuitElement])
+}
+```
+
+| Variant | Impedance $Z(\omega)$ | Parameters & Physical Meaning |
+| --- | --- | --- |
+| `Resistor(r)` | $R$ | Ohmic or charge-transfer resistance $R \ge 0$ ($\Omega$). |
+| `Capacitor(c)` | $\dfrac{1}{j\omega C}$ | Ideal double-layer / bulk capacitance $C > 0$ ($\text{F}$). |
+| `Inductor(l)` | $j\omega L$ | Lead / cable / adsorption inductance $L \ge 0$ ($\text{H}$). |
+| `Cpe(q, alpha)` | $\dfrac{1}{Q\,(j\omega)^\alpha}$ | Constant Phase Element with $Q > 0$ ($\text{S}\cdot\text{s}^\alpha$) and exponent $\alpha \in [0, 1]$ ($\alpha = 1$: ideal capacitor; $\alpha = 0$: resistor). |
+| `WarburgSemiInf(a_w)` | $\dfrac{A_W}{\sqrt{j\omega}} = \dfrac{A_W (1 - j)}{\sqrt{2\omega}}$ | Semi-infinite planar diffusion with Warburg coefficient $A_W \ge 0$ ($\Omega\cdot\text{s}^{-1/2}$). |
+| `WarburgFiniteShort(r_w, tau_w)` | $R_W \dfrac{\tanh\!\left(\sqrt{j\omega\tau_W}\right)}{\sqrt{j\omega\tau_W}}$ | Finite-length transmissive (short) Warburg $W_s$ with $R_W \ge 0$ ($\Omega$) and diffusion time constant $\tau_W > 0$ ($\text{s}$). |
+| `WarburgFiniteOpen(r_w, tau_w)` | $R_W \dfrac{\coth\!\left(\sqrt{j\omega\tau_W}\right)}{\sqrt{j\omega\tau_W}}$ | Finite-space reflective/blocking (open) Warburg $W_o$ (e.g., Li-ion solid-state intercalation) with $R_W \ge 0$ ($\Omega$) and $\tau_W > 0$ ($\text{s}$). |
+| `Series(elems)` | $\sum_k Z_k$ | Series combination of elements. |
+| `Parallel(elems)` | $\left(\sum_k Z_k^{-1}\right)^{-1}$ | Parallel combination of elements. |
+
+### `RandlesParams`
+
+Parameters for the classic Randles equivalent circuit: $R_s + \left[\text{CPE}_{dl} \parallel (R_{ct} + W)\right]$.
+
+```moonbit
+pub(all) struct RandlesParams {
+  r_s : Double
+  r_ct : Double
+  q_dl : Double
+  alpha_dl : Double
+  sigma_w : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `r_s` | `Double` | $\Omega$ | Series ohmic / electrolyte resistance $R_s$. |
+| `r_ct` | `Double` | $\Omega$ | Charge-transfer resistance $R_{ct}$. |
+| `q_dl` | `Double` | $\text{S}\cdot\text{s}^\alpha$ | Double-layer CPE prefactor $Q_{dl}$. |
+| `alpha_dl` | `Double` | dimensionless | Double-layer CPE depression exponent $\alpha_{dl} \in [0, 1]$. |
+| `sigma_w` | `Double` | $\Omega\cdot\text{s}^{-1/2}$ | Semi-infinite Warburg diffusion coefficient $A_W$ (`0.0` disables the Warburg branch). |
+
+### `DualRcParams`
+
+Parameters for the standard Li-ion battery / solid-electrolyte Dual-RC equivalent circuit: $R_s + (R_1 \parallel \text{CPE}_1) + (R_2 \parallel \text{CPE}_2) + W$ (e.g., SEI + charge transfer + diffusion).
+
+```moonbit
+pub(all) struct DualRcParams {
+  r_s : Double
+  r1 : Double
+  q1 : Double
+  a1 : Double
+  r2 : Double
+  q2 : Double
+  a2 : Double
+  sigma_w : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `r_s` | `Double` | $\Omega$ | High-frequency ohmic resistance $R_s$. |
+| `r1` | `Double` | $\Omega$ | First arc resistance $R_1$ (e.g., SEI or grain-interior). |
+| `q1` | `Double` | $\text{S}\cdot\text{s}^{a_1}$ | First arc CPE prefactor $Q_1$. |
+| `a1` | `Double` | dimensionless | First arc CPE exponent $\alpha_1 \in [0, 1]$. |
+| `r2` | `Double` | $\Omega$ | Second arc resistance $R_2$ (e.g., charge-transfer or grain-boundary). |
+| `q2` | `Double` | $\text{S}\cdot\text{s}^{a_2}$ | Second arc CPE prefactor $Q_2$. |
+| `a2` | `Double` | dimensionless | Second arc CPE exponent $\alpha_2 \in [0, 1]$. |
+| `sigma_w` | `Double` | $\Omega\cdot\text{s}^{-1/2}$ | Series Warburg diffusion coefficient (`0.0` disables Warburg). |
+
+### `EisFitResult[P]`
+
+Generic result returned by Complex Nonlinear Least Squares (CNLS) fitting (`fit_randles` and `fit_dual_rc`).
+
+```moonbit
+pub(all) struct EisFitResult[P] {
+  converged : Bool
+  params : P
+  esds : Array[Double]
+  z_calc : EisSpectrum
+  chi_sq : Double
+  r_factor : Double
+  residuals_re : Array[Double]
+  residuals_im : Array[Double]
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `converged` | `Bool` | — | Whether the Levenberg–Marquardt CNLS solver converged. |
+| `params` | `P` | — | Refined circuit parameter struct (`RandlesParams` or `DualRcParams`). |
+| `esds` | `Array[Double]` | param units | 1-$\sigma$ estimated standard deviations in parameter order (`[r_s, r_ct, q_dl, alpha_dl, sigma_w]` for Randles; `[r_s, r1, q1, a1, r2, q2, a2, sigma_w]` for Dual-RC). |
+| `z_calc` | `EisSpectrum` | $\Omega$ | Calculated impedance spectrum at all input frequencies. |
+| `chi_sq` | `Double` | dimensionless / $\Omega^2$ | Weighted sum of squared complex residuals $\chi^2$. |
+| `r_factor` | `Double` | dimensionless | Complex relative residual norm $\sqrt{\sum \lvert Z_{\text{obs}} - Z_{\text{calc}} \rvert^2 / \sum \lvert Z_{\text{obs}} \rvert^2}$. |
+| `residuals_re` | `Array[Double]` | $\Omega$ | Real-part residuals $Z'_{\text{obs}} - Z'_{\text{calc}}$. |
+| `residuals_im` | `Array[Double]` | $\Omega$ | Imaginary-part residuals $Z''_{\text{obs}} - Z''_{\text{calc}}$. |
+
+### `KramersKronigResult`
+
+Result of a Boukamp (1995) / Schönleber et al. (2014) Linear Kramers–Kronig (Lin-KK) linearity, stability, and causality test.
+
+```moonbit
+pub(all) struct KramersKronigResult {
+  tau_s : Array[Double]
+  r_inf : Double
+  r_elements : Array[Double]
+  l_series : Double
+  c_series : Double
+  mu : Double
+  z_calc : EisSpectrum
+  rel_residual_re : Array[Double]
+  rel_residual_im : Array[Double]
+  mean_abs_residual_pct : Double
+  max_abs_residual_pct : Double
+  is_valid : Bool
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `tau_s` | `Array[Double]` | $\text{s}$ | Logarithmically spaced Voigt relaxation time constants $\tau_k$. |
+| `r_inf` | `Double` | $\Omega$ | Fitted high-frequency series resistance $R_0$ ($R_\infty$). |
+| `r_elements` | `Array[Double]` | $\Omega$ | Fitted Voigt element resistances $R_k$ (signed; negative entries indicate oscillatory overfitting). |
+| `l_series` | `Double` | $\text{H}$ | Fitted causal series inductance $L$ when `include_inductance = true`, else `0.0`. |
+| `c_series` | `Double` | $\text{F}$ | Fitted causal series capacitance $C$ when `include_capacitance = true`, else `0.0`. |
+| `mu` | `Double` | dimensionless | Schönleber (2014) overfitting metric $\mu = 1 - \dfrac{\sum_{R_k < 0} \lvert R_k \rvert}{\sum_{R_k \ge 0} \lvert R_k \rvert}$. Values near `1.0` indicate no oscillation; values dropping below `mu_threshold` signal overfitting. |
+| `z_calc` | `EisSpectrum` | $\Omega$ | Reconstructed causal Lin-KK impedance spectrum. |
+| `rel_residual_re` | `Array[Double]` | dimensionless | Modulus-normalized real residuals $(Z'_{\text{obs}} - Z'_{\text{KK}}) / \lvert Z_{\text{obs}} \rvert$. |
+| `rel_residual_im` | `Array[Double]` | dimensionless | Modulus-normalized imaginary residuals $(Z''_{\text{obs}} - Z''_{\text{KK}}) / \lvert Z_{\text{obs}} \rvert$. |
+| `mean_abs_residual_pct` | `Double` | $\%$ | Mean absolute relative residual percentage across real and imaginary channels. |
+| `max_abs_residual_pct` | `Double` | $\%$ | Maximum absolute relative residual percentage across all frequencies. |
+| `is_valid` | `Bool` | — | `true` when `max_abs_residual_pct <= validity_threshold_pct`. |
+
+### `DrtResult`
+
+Result of non-negative Tikhonov-regularized Distribution of Relaxation Times (DRT) inversion.
+
+```moonbit
+pub(all) struct DrtResult {
+  tau_s : Array[Double]
+  freq_hz : Array[Double]
+  gamma : Array[Double]
+  r_inf : Double
+  z_calc : EisSpectrum
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `tau_s` | `Array[Double]` | $\text{s}$ | Logarithmically spaced relaxation time grid $\tau_k$. |
+| `freq_hz` | `Array[Double]` | $\text{Hz}$ | Characteristic frequencies $f_k = 1 / (2\pi \tau_k)$. |
+| `gamma` | `Array[Double]` | $\Omega$ | Non-negative distribution density $\gamma(\ln \tau_k) \ge 0$ solved via Lawson–Hanson NNLS. |
+| `r_inf` | `Double` | $\Omega$ | Fitted high-frequency ohmic intercept $R_\infty$. |
+| `z_calc` | `EisSpectrum` | $\Omega$ | Reconstructed impedance spectrum from `(r_inf, gamma)`. |
+
+---
+
+## Functions & Methods Reference
+
+### Complex Arithmetic (`Complex`)
+
+#### `Complex::new`, `Complex::zero`, `Complex::one`, `Complex::from_real`, `Complex::from_imag`
+
+```moonbit
+pub fn Complex::new(re : Double, im : Double) -> Complex
+pub fn Complex::zero() -> Complex
+pub fn Complex::one() -> Complex
+pub fn Complex::from_real(re : Double) -> Complex
+pub fn Complex::from_imag(im : Double) -> Complex
+```
+
+Construct `Complex` values directly (`re + j*im`), additive/multiplicative identities (`0 + 0j`, `1 + 0j`), purely real (`re + 0j`), or purely imaginary (`0 + j*im`).
+
+```moonbit
+let z = @eis.Complex::new(12.5, -34.0)
+let z0 = @eis.Complex::zero()
+let z1 = @eis.Complex::one()
+let zr = @eis.Complex::from_real(50.0)
+let zi = @eis.Complex::from_imag(-10.0)
+```
+
+#### `Complex::add`, `Complex::sub`, `Complex::mul`, `Complex::div`, `Complex::inv`
+
+```moonbit
+pub fn Complex::add(self : Complex, other : Complex) -> Complex
+pub fn Complex::sub(self : Complex, other : Complex) -> Complex
+pub fn Complex::mul(self : Complex, other : Complex) -> Complex
+pub fn Complex::div(self : Complex, other : Complex) -> Complex
+pub fn Complex::inv(self : Complex) -> Complex
+```
+
+Standard complex arithmetic. `Complex::div` uses Smith's overflow-safe scaling algorithm, and `Complex::inv` computes the multiplicative inverse $1 / z$ (admittance $Y = 1 / Z$).
+
+```moonbit
+let z_ser = zr.add(zi)
+let z_diff = z.sub(z1)
+let z_prod = z.mul(zr)
+let z_quot = z.div(z_ser)
+let y_adm = z.inv() // Complex admittance Y = 1 / Z
+```
+
+#### `Complex::abs`, `Complex::phase_deg`, `Complex::conj`, `Complex::pow_real`
+
+```moonbit
+pub fn Complex::abs(self : Complex) -> Double
+pub fn Complex::phase_deg(self : Complex) -> Double
+pub fn Complex::conj(self : Complex) -> Complex
+pub fn Complex::pow_real(self : Complex, p : Double) -> Complex
+```
+
+- `abs`: Overflow-safe modulus $\lvert z \rvert = \sqrt{\text{re}^2 + \text{im}^2}$.
+- `phase_deg`: Principal phase angle $\arg(z)$ in degrees within $(-180^\circ, 180^\circ]$.
+- `conj`: Complex conjugate $\text{re} - j\,\text{im}$.
+- `pow_real`: Principal real power $z^p = \lvert z \rvert^p \exp(j p \arg(z))$ (used internally for fractional CPE and Warburg operators).
+
+```moonbit
+let mag = z.abs()
+let phi = z.phase_deg()
+let z_bar = z.conj()
+let sqrt_jw = @eis.Complex::from_imag(628.3185).pow_real(0.5)
+```
+
+---
+
+### Spectrum Construction & Derived Views
+
+#### `EisSpectrum::new`
+
+```moonbit
+pub fn EisSpectrum::new(
+  freq_hz : Array[Double],
+  z_re : Array[Double],
+  z_im : Array[Double],
+) -> EisSpectrum raise EisError
+```
+
+Constructs and validates an `EisSpectrum` from parallel frequency, real impedance, and imaginary impedance arrays. Raises `InvalidSpectrum` if fewer than 2 points, mismatched lengths, non-positive frequencies, or non-finite values are present.
+
+```moonbit
+let spec = @eis.EisSpectrum::new(
+  [1000.0, 100.0, 10.0, 1.0],
+  [12.1, 18.4, 52.0, 84.5],
+  [-1.2, -16.8, -36.5, -14.2],
+)
+```
+
+#### `EisSpectrum::length`
+
+```moonbit
+pub fn EisSpectrum::length(self : EisSpectrum) -> Int32
+```
+
+Returns the number of frequency points in `self`.
+
+```moonbit
+let n_freqs = spec.length()
+```
+
+#### `EisSpectrum::z_mag`
+
+```moonbit
+pub fn EisSpectrum::z_mag(self : EisSpectrum) -> Array[Double]
+```
+
+Computes the impedance modulus $\lvert Z(f_i) \rvert = \sqrt{Z'(f_i)^2 + Z''(f_i)^2}$ at every frequency (for Bode magnitude plots).
+
+```moonbit
+let mags = spec.z_mag()
+```
+
+#### `EisSpectrum::phase_deg`
+
+```moonbit
+pub fn EisSpectrum::phase_deg(self : EisSpectrum) -> Array[Double]
+```
+
+Computes the impedance phase angle $\operatorname{atan2}(Z''(f_i), Z'(f_i))$ in degrees at every frequency (for Bode phase plots).
+
+```moonbit
+let phases = spec.phase_deg()
+```
+
+#### `EisSpectrum::neg_z_im`
+
+```moonbit
+pub fn EisSpectrum::neg_z_im(self : EisSpectrum) -> Array[Double]
+```
+
+Returns $-Z''(f_i)$ (positive for capacitive arcs) for standard electrochemical Nyquist plotting (`-Z''` vs `Z'`).
+
+```moonbit
+let nyquist_y = spec.neg_z_im()
+```
+
+#### `log_freq_grid`
+
+```moonbit
+pub fn log_freq_grid(
+  f_min_hz : Double,
+  f_max_hz : Double,
+  count : Int32,
+) -> Array[Double] raise EisError
+```
+
+Generates `count` logarithmically spaced frequencies spanning `f_min_hz` to `f_max_hz` ($\text{Hz}$). Raises `InvalidSpectrum` unless `count >= 2` and `0.0 < f_min_hz < f_max_hz`.
+
+```moonbit
+let freqs = @eis.log_freq_grid(1.0e-2, 1.0e5, 71)
+```
+
+---
+
+### Equivalent-Circuit Evaluation & Simulation
+
+#### `eval_impedance`
+
+```moonbit
+pub fn eval_impedance(
+  circuit : CircuitElement,
+  freq_hz : Double,
+) -> Complex raise EisError
+```
+
+Evaluates the exact complex impedance $Z(f)$ of any `CircuitElement` AST at a single frequency `freq_hz > 0.0`. Raises `InvalidSpectrum` for invalid frequency or `InvalidCircuit` for invalid circuit parameters.
+
+```moonbit
+let rc = @eis.Parallel([@eis.Resistor(100.0), @eis.Capacitor(1.0e-6)])
+let z_1khz = @eis.eval_impedance(rc, 1000.0)
+```
+
+#### `simulate_circuit`
+
+```moonbit
+pub fn simulate_circuit(
+  circuit : CircuitElement,
+  freq_hz : Array[Double],
+) -> EisSpectrum raise EisError
+```
+
+Evaluates `circuit` across all frequencies in `freq_hz` and returns the simulated `EisSpectrum`.
+
+```moonbit
+let cell = @eis.Series([
+  @eis.Inductor(1.2e-6),
+  @eis.Resistor(5.0),
   @eis.Parallel([
-    @eis.Cpe(2.5e-5, 0.88),
-    @eis.Series([@eis.Resistor(75.0), @eis.WarburgSemiInf(14.0)]),
+    @eis.Cpe(1.5e-5, 0.85),
+    @eis.Series([@eis.Resistor(45.0), @eis.WarburgFiniteOpen(30.0, 2.5)]),
   ]),
 ])
-let freqs = @eis.log_freq_grid(0.05, 1.0e5, 60)
-let sim = @eis.simulate_circuit(randles, freqs)
+let sim = @eis.simulate_circuit(cell, freqs)
 ```
 
-## Complex Nonlinear Least Squares (CNLS) Fitting
-
-`fit_randles` and `fit_dual_rc` fit real and imaginary impedance simultaneously via `yyyt0807/curvefit` with optional modulus weighting (`modulus_weight=true` weights each frequency by $|Z(\omega)|^{-1}$ so high-frequency ohmic arcs and low-frequency diffusion tails contribute evenly):
-
-- `fit_randles(spec, init : RandlesParams, refine_warburg?, modulus_weight?) -> EisFitResult[RandlesParams]`
-  - `RandlesParams`: `r_s`, `r_ct`, `q_dl`, `alpha_dl`, `sigma_w` (plus `.to_circuit()`)
-- `fit_dual_rc(spec, init : DualRcParams, refine_warburg?, modulus_weight?) -> EisFitResult[DualRcParams]`
-  - `DualRcParams`: `r_s`, `r1`, `q1`, `a1`, `r2`, `q2`, `a2`, `sigma_w` (models SEI + charge-transfer arcs in Li-ion batteries / solid electrolytes, plus `.to_circuit()`)
-
-`EisFitResult[P]` returns `converged`, fitted `params`, `esds`, `z_calc`, `chi_sq`, `r_factor`, `residuals_re`, and `residuals_im`.
-
-## Linear Kramers–Kronig Validation (`kramers_kronig_check`)
-
-Before interpreting an experimental impedance spectrum, validate linearity, causality, and stationarity using the **Schönleber / Boukamp Lin-KK** Voigt-element test:
-
-$$
-Z_{\text{KK}}(\omega) = R_\infty + \sum_{k=1}^{M} \frac{R_k}{1 + j\omega\tau_k}
-$$
+#### `RandlesParams::to_circuit`
 
 ```moonbit
-let kk = @eis.kramers_kronig_check(
-  obs_spectrum,
-  num_rc=25,
-  validity_threshold_pct=1.0,
+pub fn RandlesParams::to_circuit(self : RandlesParams) -> CircuitElement
+```
+
+Converts `RandlesParams` into its composable `CircuitElement` AST: `Series([Resistor(r_s), Parallel([Cpe(q_dl, alpha_dl), Series([Resistor(r_ct), WarburgSemiInf(sigma_w)])])])` (omitting the Warburg element when `sigma_w == 0.0`).
+
+```moonbit
+let ast = randles_params.to_circuit()
+```
+
+#### `DualRcParams::to_circuit`
+
+```moonbit
+pub fn DualRcParams::to_circuit(self : DualRcParams) -> CircuitElement
+```
+
+Converts `DualRcParams` into its composable `CircuitElement` AST: $R_s + (R_1 \parallel \text{CPE}_1) + (R_2 \parallel \text{CPE}_2) + W$.
+
+```moonbit
+let dual_ast = dual_params.to_circuit()
+```
+
+---
+
+### Complex Nonlinear Least Squares (CNLS) Fitting
+
+#### `fit_randles`
+
+```moonbit
+pub fn fit_randles(
+  spec : EisSpectrum,
+  initial : RandlesParams,
+  refine_warburg~ : Bool = true,
+  modulus_weight~ : Bool = true,
+) -> EisFitResult[RandlesParams] raise EisError
+```
+
+Fits the Randles circuit $R_s + \left[\text{CPE}_{dl} \parallel (R_{ct} + W)\right]$ simultaneously to $Z'$ and $Z''$ via bounded Levenberg–Marquardt CNLS (`@curvefit.solve`).
+- `refine_warburg`: Set `false` to hold `sigma_w` fixed (e.g., pure depressed semicircle without diffusion tail).
+- `modulus_weight`: When `true` (default), weights each residual by $1 / \lvert Z_{\text{obs}}(\omega) \rvert$ so high-frequency ohmic arcs and low-frequency diffusion tails contribute equally.
+- `esds` order: `[r_s, r_ct, q_dl, alpha_dl, sigma_w]`.
+
+```moonbit
+let init : @eis.RandlesParams = {
+  r_s: 10.0,
+  r_ct: 70.0,
+  q_dl: 2.0e-5,
+  alpha_dl: 0.9,
+  sigma_w: 12.0,
+}
+let fit = @eis.fit_randles(obs, init, refine_warburg=true, modulus_weight=true)
+println("R_ct = \{fit.params.r_ct} +/- \{fit.esds[1]} Ohm, R-factor = \{fit.r_factor}")
+```
+
+#### `fit_dual_rc`
+
+```moonbit
+pub fn fit_dual_rc(
+  spec : EisSpectrum,
+  initial : DualRcParams,
+  refine_warburg~ : Bool = false,
+  modulus_weight~ : Bool = true,
+) -> EisFitResult[DualRcParams] raise EisError
+```
+
+Fits the Li-ion battery / solid-electrolyte Dual-RC circuit $R_s + (R_1 \parallel \text{CPE}_1) + (R_2 \parallel \text{CPE}_2) + W$ via CNLS.
+- `refine_warburg`: Defaults to `false` (suitable for two-arc spectra without a low-frequency Warburg tail); set `true` to refine `sigma_w`.
+- `modulus_weight`: Modulus weighting $1 / \lvert Z_{\text{obs}}(\omega) \rvert$ when `true`.
+- `esds` order: `[r_s, r1, q1, a1, r2, q2, a2, sigma_w]`.
+
+```moonbit
+let init_dual : @eis.DualRcParams = {
+  r_s: 4.5,
+  r1: 15.0,
+  q1: 5.0e-6,
+  a1: 0.88,
+  r2: 55.0,
+  q2: 4.0e-5,
+  a2: 0.85,
+  sigma_w: 8.0,
+}
+let fit_dual = @eis.fit_dual_rc(
+  battery_spec,
+  init_dual,
+  refine_warburg=true,
+  modulus_weight=true,
 )
-// kk.is_valid, kk.mean_abs_residual_pct, kk.max_abs_residual_pct, kk.rel_residual_re, kk.rel_residual_im
+println("R_sei = \{fit_dual.params.r1} Ohm, R_ct = \{fit_dual.params.r2} Ohm")
 ```
 
-## Distribution of Relaxation Times (`compute_drt`)
+---
 
-`compute_drt(spec, lambda_reg?, num_tau?) -> DrtResult` solves the ill-posed Fredholm integral equation of the first kind using Tikhonov regularization (`CXREN/CBAKD` linear algebra) with non-negativity projection to deconvolve overlapping electrochemical time constants without assuming an equivalent circuit:
+### Linear Kramers–Kronig Validation & DRT Inversion
 
-$$
-Z(\omega) = R_\infty + \int_{-\infty}^{\infty} \frac{\gamma(\ln \tau)}{1 + j\omega\tau}\, d(\ln\tau)
-$$
+#### `kramers_kronig_check`
 
 ```moonbit
-let drt = @eis.compute_drt(obs_spectrum, lambda_reg=1.0e-3, num_tau=80)
-// drt.tau_s, drt.freq_hz, drt.gamma, drt.r_inf, drt.z_calc
+pub fn kramers_kronig_check(
+  spec : EisSpectrum,
+  num_rc~ : Int32 = 0,
+  validity_threshold_pct~ : Double = 1.5,
+  include_inductance~ : Bool = true,
+  include_capacitance~ : Bool = true,
+  mu_threshold~ : Double = 0.85,
+  max_rc~ : Int32 = 40,
+) -> KramersKronigResult raise EisError
+```
+
+Executes the **Boukamp (1995) / Schönleber et al. (2014) Lin-KK** validity test by linearly fitting a logarithmically spaced Voigt RC chain with optional causal series inductance $L$ and series capacitance $C$ under $1 / \lvert Z \rvert$ modulus weighting:
+
+$$
+Z_{\text{KK}}(\omega) = R_0 + j\omega L + \frac{1}{j\omega C} + \sum_{k=1}^{M} \frac{R_k}{1 + j\omega \tau_k}
+$$
+
+- **Automatic order selection (`num_rc = 0`, default)**: Sweeps $M \in [2, \min(\text{max\_rc}, n - 3)]$ and automatically selects the optimal Voigt count using Schönleber's $\mu$-criterion:
+  $$
+  \mu = 1 - \frac{\sum_{R_k < 0} \lvert R_k \rvert}{\sum_{R_k \ge 0} \lvert R_k \rvert} \le \text{mu\_threshold}
+  $$
+  preventing oscillatory overfitting while accurately capturing causal spectra with inductive leads or blocking capacitive tails.
+- **Fixed order (`num_rc > 0`)**: Evaluates with exactly `num_rc` Voigt elements.
+- `include_inductance`: Includes the causal $j\omega L$ term (`l_series`).
+- `include_capacitance`: Includes the causal $1 / (j\omega C)$ term (`c_series`).
+- `validity_threshold_pct`: Maximum allowed absolute relative residual (%) for `is_valid = true`.
+
+```moonbit
+// Automatic Lin-KK with Schönleber mu-criterion and causal series L/C terms
+let kk = @eis.kramers_kronig_check(
+  obs,
+  num_rc=0,
+  validity_threshold_pct=1.5,
+  include_inductance=true,
+  include_capacitance=true,
+  mu_threshold=0.85,
+  max_rc=40,
+)
+println(
+  "Valid=\{kk.is_valid}, M=\{kk.r_elements.length()}, mu=\{kk.mu}, L=\{kk.l_series} H, C=\{kk.c_series} F",
+)
+```
+
+#### `compute_drt`
+
+```moonbit
+pub fn compute_drt(
+  spec : EisSpectrum,
+  lambda_reg~ : Double = 1.0e-2,
+  num_tau~ : Int32 = 60,
+) -> DrtResult raise EisError
+```
+
+Computes the **non-negative Distribution of Relaxation Times (DRT)** by inverting the ill-posed Fredholm integral equation of the first kind:
+
+$$
+Z(\omega) = R_\infty + \int_{-\infty}^{\infty} \frac{\gamma(\ln \tau)}{1 + j\omega\tau}\, d(\ln \tau)
+$$
+
+subject to the physical non-negativity constraint $\gamma(\ln \tau) \ge 0$, solved rigorously via **Lawson–Hanson active-set Non-Negative Least Squares (NNLS)** with a 2nd-order finite-difference Tikhonov smoothness penalty $\lambda \lVert L_2 \boldsymbol{\gamma} \rVert_2^2$.
+- `lambda_reg`: Tikhonov regularization parameter $\lambda > 0$ (smaller values sharpen peaks; larger values suppress noise oscillations).
+- `num_tau`: Number of logarithmically spaced relaxation time nodes $\tau_k$ (must be $\ge 4$).
+
+```moonbit
+let drt = @eis.compute_drt(obs, lambda_reg=1.0e-2, num_tau=80)
+for i = 0; i < drt.tau_s.length(); i = i + 1 {
+  if drt.gamma[i] > 1.0 {
+    println("tau = \{drt.tau_s[i]} s (f = \{drt.freq_hz[i]} Hz): gamma = \{drt.gamma[i]} Ohm")
+  }
+}
 ```
 
 <Aside type="tip">

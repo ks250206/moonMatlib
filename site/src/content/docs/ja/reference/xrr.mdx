@@ -1,89 +1,669 @@
 ---
 title: xrr — Parratt XRR / NRR 反射率解析
-description: ks250206/moonMatlib/xrr パッケージの完全リファレンス。Parratt (1954) 再帰法と Névot-Croce 界面粗さ、XRR 光学定数と NIST 中性子散乱長・SLD 算出、深さ方向 SLD プロファイル、fit_reflectivity による多層膜フィッティング。
+description: ks250206/moonMatlib/xrr パッケージの完全 API リファレンス。Parratt (1954) 厳密再帰法と複素 Névot-Croce 界面粗さ、Cu/Mo Kα（H-Bi）異常分散テーブル、X線・NIST 中性子 SLD 算出、erf 深さプロファイル、fit_reflectivity 多層膜フィッティング。
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-`ks250206/moonMatlib/xrr` は、薄膜・多層膜の **X 線反射率法（XRR）** および **中性子反射率法（NRR）** を統一された散乱長密度（SLD）定式化でシミュレーション・フィッティングするパッケージです。
+**パッケージ:** `ks250206/moonMatlib/xrr`
+
+`ks250206/moonMatlib/xrr` は、薄膜・多層膜の **X 線反射率法（XRR）** および **中性子反射率法（NRR）** を統一された散乱長密度（SLD）定式化でシミュレーション・フィッティングするパッケージです。**Parratt (1954)** 厳密再帰法と複素 **Névot–Croce (1980)** 界面粗さ、Cu $K\alpha$ / Mo $K\alpha$ 異常分散テーブル（H–Bi）、NIST 干渉性中性子散乱長、`@crystal.CrystalStructure` からの SLD 自動算出（元素別 `(f', f'')` 上書き対応）、$\Delta q_z / q_z$ 分解能ぼかし、`erf` 深さプロファイル再構成、および境界付き Levenberg–Marquardt 多層膜フィッティングを備えています。
 
 ## 対応ターゲット・対応 OS
 
 | ターゲット | 対応 | 動作環境・備考 |
 | :--- | :---: | :--- |
-| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
+| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（純粋 MoonBit、外部 C FFI 不要） |
 | **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム |
 | **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
-| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
+| **`native`** | ✅ | **Linux** (x86_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86_64) |
 
-## 1. Parratt (1954) 厳密再帰法と Névot-Croce 界面粗さ
+## 物理モデル
 
-散乱ベクトル $q_z = \frac{4\pi}{\lambda}\sin\theta$ に対し、各層 $j$（散乱長密度 $\rho_j = \rho'_j - i\rho''_j$、膜厚 $d_j$、界面粗さ $\sigma_j$）内部での垂直波数成分 $k_{z,j}$ を用いて、基板から表面（環境媒質）へ向かって複素反射振幅 $R_j$ を厳密に再帰計算します。
-
-$$
-k_{z,j} = \sqrt{k_{z,0}^2 - 4\pi(\rho_j - \rho_0)}, \qquad r_{j,j+1} = \frac{k_{z,j} - k_{z,j+1}}{k_{z,j} + k_{z,j+1}} \exp\!\left(-2 k_{z,j} k_{z,j+1} \sigma_{j+1}^2\right)
-$$
+環境媒質 $j = 0$、薄膜層 $j = 1 \dots N$（膜厚 $d_j$）、半無限基板 $j = N+1$ からなる多層膜に対し、散乱ベクトル $q_z = \frac{4\pi}{\lambda}\sin\theta$ における層 $j$ 内の複素垂直波数成分 $k_{z,j}$ は次式で与えられます。
 
 $$
-R_j = \frac{r_{j,j+1} + R_{j+1} e^{2 i k_{z,j+1} d_{j+1}}}{1 + r_{j,j+1} R_{j+1} e^{2 i k_{z,j+1} d_{j+1}}}, \qquad \mathcal{R}(q_z) = S\,|R_0|^2 + B
+k_{z,j} = \sqrt{\left(\frac{q_z}{2}\right)^2 - 4\pi \left(\rho_j - \rho_0\right)}, \qquad \rho_j = \rho_j' - i \rho_j''
 $$
 
-ガウス型の波数分解能ぼかし（$\Delta q_z / q_z$：`dq_over_q`）にも対応しており、高 $q_z$ 域での Kiessig フリンジ減衰を忠実に再現できます。
+ここで $\rho_j$ は複素 SLD（標準単位 $10^{-6}\;\text{\AA}^{-2}$）です。界面 $(j, j+1)$ のガウス RMS 粗さ $\sigma_{j+1}$ を含む厳密な複素 Névot–Croce フレネル反射振幅は
 
-## 2. 層モデル（`Layer`）・光学定数・NIST 中性子散乱長
+$$
+r_{j,j+1} = \frac{k_{z,j} - k_{z,j+1}}{k_{z,j} + k_{z,j+1}} \exp\!\left(-2 k_{z,j} k_{z,j+1} \sigma_{j+1}^2\right)
+$$
 
-本パッケージでは、XRR・NRR 共通の SLD 単位 **$10^{-6}\ \text{\AA}^{-2}$** を採用しています。
+となり、基板（$X_{N+1} = 0$）から表面へ向かって Parratt 再帰式により反射率を求めます。
 
-| コンストラクタ / 関数 | 説明 |
-| :--- | :--- |
-| `Layer::vacuum(name?)` | 真空 / 空気の環境媒質（SLD = 0） |
-| `Layer::new(name, thickness_angstrom, sld_real, sld_imag?, roughness_angstrom?)` | SLD 指定による薄膜層の構築（膜厚・粗さは $\text{\AA}$） |
-| `Layer::substrate(name, sld_real, sld_imag?, roughness_angstrom?)` | 半無限基板層の構築 |
-| `Layer::from_optical_constants(name, thickness, delta, beta, wavelength, roughness_angstrom?)` | X 線複素屈折率 $n = 1 - \delta + i\beta$ から SLD（$\rho' = 2\pi\delta/\lambda^2$, $\rho'' = 2\pi\beta/\lambda^2$）へ自動変換 |
-| `Layer::from_structure(name, thickness, crystal_struct, probe, roughness_angstrom?)` | `@crystal.CrystalStructure` から XRR（`ReflectivityProbe::XRay(lambda)` / `cu_ka1()`）または NRR（`ReflectivityProbe::Neutron`）の SLD を自動計算 |
-| `xray_sld_from_structure(struct, wavelength)` | 結晶構造と波長から X 線 SLD $(\rho', \rho'')$ を算出 |
-| `neutron_sld_from_structure(struct)` / `lookup_neutron_scattering_length_fm(symbol)` | NIST 準拠の干渉性中性子散乱長 $b_c$ [$\text{fm}$] テーブルを用いた中性子 SLD の算出（同位体・重水素 `"D"` 等も参照可能） |
-| `critical_qz(sld_real, ambient_sld_real?)` / `critical_angle_deg(sld_real, wavelength, ambient_sld_real?)` | 全反射臨界波数 $q_c = \sqrt{16\pi\Delta\rho}$ と臨界角 $\theta_c$ の算出 |
-| `two_theta_to_qz(two_theta_deg, wavelength)` / `qz_to_two_theta(qz, wavelength)` / `qz_grid(q_min, q_max, n)` | $2\theta \Leftrightarrow q_z$ 変換とグリッド生成 |
+$$
+X_j = \frac{r_{j,j+1} + X_{j+1} e^{2 i k_{z,j+1} d_{j+1}}}{1 + r_{j,j+1} X_{j+1} e^{2 i k_{z,j+1} d_{j+1}}}, \qquad R(q_z) = S\,\lvert X_0(q_z) \rvert^2 + B
+$$
 
-## 3. シミュレーション・SLD 深さプロファイル・多層膜フィッティング
-
-- `reflectivity_point(qz, ambient, layers, substrate, scale?, background?, dq_over_q?)` — 単一 $q_z$ 点の反射率計算
-- `simulate_reflectivity(qz_array, ambient, layers, substrate, ...)` — 反射率曲線の計算
-- `compute_sld_profile(ambient, layers, substrate, z_step?, z_padding?)` — 界面粗さ $\sigma_j$ を誤差関数 $\operatorname{erf}$ で平滑化した深さ方向 SLD プロファイル（`SldProfile`）を生成
-- `fit_reflectivity(...)` — 膜厚・SLD・各界面粗さ・基板粗さ・スケール・バックグラウンドを選択的に精密化。反射率は数桁にわたり減衰するため、デフォルトでは対数残差 $\log_{10} R_{\text{obs}} - \log_{10} R_{\text{calc}}$（`log_fit=true`）でフィッティングし、各パラメータの ESD（`parameter_esds`）と RMS 対数残差（`rms_log_residual`）を返します。
-
-### 使用例：$\text{TiO}_2 / \text{Si}$ 薄膜 XRR フィッティングと SLD プロファイル
+## クイックスタート
 
 ```moonbit
+// 1. TiO2 / Si 薄膜の Cu Kα1 XRR シミュレーション
 let qz = @xrr.qz_grid(0.012, 0.36, 150)
-let amb = @xrr.Layer::vacuum()
+let ambient = @xrr.Layer::vacuum()
 let true_film = @xrr.Layer::new(
-  "TiO2", 120.0, 32.0, sld_imag=0.5, roughness_angstrom=4.0,
+  "TiO2",
+  120.0,
+  32.0,
+  sld_imag=0.5,
+  roughness_angstrom=4.0,
 )
-let sub = @xrr.Layer::substrate(
-  "Si", 20.1, sld_imag=0.45, roughness_angstrom=3.0,
+let substrate = @xrr.Layer::substrate(
+  "Si",
+  20.1,
+  sld_imag=0.45,
+  roughness_angstrom=3.0,
 )
 let r_obs = @xrr.simulate_reflectivity(
-  qz, amb, [true_film], sub, background=1.0e-7,
+  qz,
+  ambient,
+  [true_film],
+  substrate,
+  scale=1.0,
+  background=1.0e-7,
+  dq_over_q=0.01,
 )
 
-// 初期値から膜厚・SLD・粗さを精密化
+// 2. 対数空間 log10(R) で膜厚・SLD・界面粗さを精密化
 let init_film = @xrr.Layer::new(
-  "TiO2", 115.0, 30.5, sld_imag=0.5, roughness_angstrom=5.5,
+  "TiO2",
+  115.0,
+  30.5,
+  sld_imag=0.5,
+  roughness_angstrom=5.5,
 )
 let fit = @xrr.fit_reflectivity(
-  qz, r_obs, amb, [init_film], sub,
+  qz,
+  r_obs,
+  ambient,
+  [init_film],
+  substrate,
   background=1.0e-7,
+  dq_over_q=0.01,
   refine_thickness=true,
   refine_sld=true,
   refine_roughness=true,
+  refine_substrate_roughness=true,
   log_fit=true,
 )
-let sld = @xrr.compute_sld_profile(amb, fit.layers, fit.substrate)
-println("Refined thickness = \{fit.layers[0].thickness_angstrom} Å, RMS log residual = \{fit.rms_log_residual}")
+
+// 3. 連続 erf 深さ方向 SLD プロファイルの再構成
+let sld_profile = @xrr.compute_sld_profile(ambient, fit.layers, fit.substrate)
+println("精密化膜厚 = \{fit.layers[0].thickness_angstrom} Å, RMS 対数残差 = \{fit.rms_log_residual}")
+```
+
+---
+
+## 定数・エラー型
+
+### `CU_KA1_ANGSTROM`
+
+```moonbit
+pub const CU_KA1_ANGSTROM : Double = 1.540598
+```
+
+Cu $K\alpha_1$ X 線波長（$1.540598\;\text{\AA}$、$8.048\;\text{keV}$）。
+
+### `XrrError`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) suberror XrrError {
+  InvalidLayer(String)
+  InvalidRange(String)
+  FitFailed(String)
+}
+```
+
+| バリアント | 発生条件 |
+| :--- | :--- |
+| `InvalidLayer(String)` | 層のパラメータ不正（負の膜厚・粗さ・`sld_imag`、非正の単位胞体積・波長、中性子散乱長テーブル未登録元素など）。 |
+| `InvalidRange(String)` | 座標範囲・グリッド引数の不正（`qz_min >= qz_max`, `n_points < 2`, 負の `qz`, 非正の波長、`z_step <= 0` など）。 |
+| `FitFailed(String)` | 反射率フィッティングの設定不正（`qz` と `r_obs` の長さ不一致、自由パラメータ 0 個など）または最適化ソルバの失敗。 |
+
+---
+
+## 型リファレンス
+
+### `ReflectivityProbe`
+
+`@crystal.CrystalStructure` から SLD を算出する際のプローブ種別を指定します。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) enum ReflectivityProbe {
+  XRay(Double)
+  Neutron
+}
+```
+
+| バリアント | 説明 |
+| :--- | :--- |
+| `XRay(Double)` | 波長（$\text{\AA}$）指定の単色 X 線（例: Cu $K\alpha_1$ の `XRay(1.540598)` や Mo $K\alpha_1$ の `XRay(0.709319)`）。 |
+| `Neutron` | NIST 干渉性結合散乱長 $b_c$ を用いる熱中性子 / 冷中性子。 |
+
+### `Layer`
+
+積層モデル内の薄膜層、半無限環境媒質、または半無限基板を表します。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct Layer {
+  name : String
+  thickness_angstrom : Double
+  sld_real : Double
+  sld_imag : Double
+  roughness_angstrom : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `name` | `String` | — | 層ラベル（例: `"Air"`, `"TiO2"`, `"Si"`）。 |
+| `thickness_angstrom` | `Double` | $\text{\AA}$ | 膜厚 $d_j$（半無限環境媒質・基板では `0.0`）。 |
+| `sld_real` | `Double` | $10^{-6}\;\text{\AA}^{-2}$ | 散乱長密度の実部 $\rho_j'$（分散項）。中性子では $\text{H}$, $\text{Ti}$, $\text{Mn}$ 等で負の値を取り得ます。 |
+| `sld_imag` | `Double` | $10^{-6}\;\text{\AA}^{-2}$ | 散乱長密度の虚部 $\rho_j'' \ge 0$（X 線光電吸収または中性子吸収）。 |
+| `roughness_angstrom` | `Double` | $\text{\AA}$ | この層の**上面**界面（上層 $j-1$ と層 $j$ の界面）における Névot–Croce ガウス RMS 粗さ $\sigma_j \ge 0$。 |
+
+### `SldProfile`
+
+多層膜の深さ方向連続 SLD プロファイルです。
+
+```moonbit
+#derive(@debug.Debug)
+pub struct SldProfile {
+  z_angstrom : Array[Double]
+  sld_real : Array[Double]
+  sld_imag : Array[Double]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `z_angstrom` | `Array[Double]` | $\text{\AA}$ | 深さ座標 $z$（`z = 0` が環境媒質と最表層の界面、負が環境媒質側、正が薄膜・基板側）。 |
+| `sld_real` | `Array[Double]` | $10^{-6}\;\text{\AA}^{-2}$ | `erf` 遷移で平滑化された実部 SLD $\rho'(z)$。 |
+| `sld_imag` | `Array[Double]` | $10^{-6}\;\text{\AA}^{-2}$ | `erf` 遷移で平滑化された虚部 SLD $\rho''(z)$。 |
+
+### `ReflectivityFitResult`
+
+`fit_reflectivity` が返す精密化結果一式です。
+
+```moonbit
+#derive(@debug.Debug)
+pub struct ReflectivityFitResult {
+  layers : Array[Layer]
+  substrate : Layer
+  scale : Double
+  background : Double
+  qz : Array[Double]
+  r_obs : Array[Double]
+  r_calc : Array[Double]
+  residuals : Array[Double]
+  rms_log_residual : Double
+  cost : Double
+  parameter_names : Array[String]
+  parameter_values : Array[Double]
+  parameter_esds : Array[Double]?
+  iterations : Int32
+  converged : Bool
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `layers` | `Array[Layer]` | 精密化後の薄膜層配列。 |
+| `substrate` | `Layer` | 精密化後の基板層（`refine_substrate_roughness=true` で上面粗さが更新されます）。 |
+| `scale` | `Double` | 精密化後の強度スケール因子 $S$。 |
+| `background` | `Double` | 精密化後の一定バックグラウンド $B$。 |
+| `qz` | `Array[Double]` | 散乱ベクトル配列 $q_z$（$\text{\AA}^{-1}$）。 |
+| `r_obs` | `Array[Double]` | 観測反射率配列。 |
+| `r_calc` | `Array[Double]` | 最適計算反射率曲線 $R_{\text{calc}}(q_z)$。 |
+| `residuals` | `Array[Double]` | 残差列（`log_fit=true` では $\log_{10} R_{\text{obs}} - \log_{10} R_{\text{calc}}$、`false` では線形差）。 |
+| `rms_log_residual` | `Double` | $\log_{10}(R)$ 桁数単位での RMS 残差。 |
+| `cost` | `Double` | フィッティング空間における最終残差二乗和目的関数値。 |
+| `parameter_names` | `Array[String]` | 最適化器へ渡された全パラメータ名。 |
+| `parameter_values` | `Array[Double]` | 各パラメータの最適値。 |
+| `parameter_esds` | `Array[Double]?` | 各パラメータの推定標準偏差（1-$\sigma$ 不確かさ）。 |
+| `iterations` | `Int32` | Levenberg–Marquardt 反復回数。 |
+| `converged` | `Bool` | 収束条件を満たした場合 `true`。 |
+
+---
+
+## 関数・メソッド完全リファレンス
+
+### プローブ補助メソッド
+
+#### `ReflectivityProbe::cu_ka1`
+
+```moonbit
+pub fn ReflectivityProbe::cu_ka1() -> ReflectivityProbe
+```
+
+Cu $K\alpha_1$（$1.540598\;\text{\AA}$）用の `ReflectivityProbe::XRay(CU_KA1_ANGSTROM)` を返します。
+
+#### `ReflectivityProbe::wavelength_angstrom`
+
+```moonbit
+pub fn ReflectivityProbe::wavelength_angstrom(
+  self : ReflectivityProbe,
+) -> Double?
+```
+
+X 線プローブの場合は `Some(lambda)`（$\text{\AA}$）、中性子プローブの場合は `None` を返します。
+
+```moonbit
+let probe_x = @xrr.ReflectivityProbe::cu_ka1()
+let probe_n = @xrr.Neutron
+let wl_x = probe_x.wavelength_angstrom() // Some(1.540598)
+let wl_n = probe_n.wavelength_angstrom() // None
+```
+
+---
+
+### 層の構築（`Layer` メソッド）
+
+#### `Layer::new`
+
+```moonbit
+pub fn Layer::new(
+  name : String,
+  thickness_angstrom : Double,
+  sld_real : Double,
+  sld_imag~ : Double = 0.0,
+  roughness_angstrom~ : Double = 0.0,
+) -> Layer raise XrrError
+```
+
+SLD（$10^{-6}\;\text{\AA}^{-2}$）および膜厚・上面粗さ（$\text{\AA}$）を検証して薄膜層を生成します。負の膜厚・`sld_imag`・粗さや非有限値に対して `XrrError::InvalidLayer` を送出します。
+
+```moonbit
+let sio2 = @xrr.Layer::new("SiO2", 25.0, 18.9, sld_imag=0.24, roughness_angstrom=3.5)
+```
+
+#### `Layer::vacuum`
+
+```moonbit
+pub fn Layer::vacuum(name~ : String = "Air") -> Layer
+```
+
+$\rho = 0$ の半無限空気／真空環境媒質を生成します。
+
+```moonbit
+let air = @xrr.Layer::vacuum()
+let vac = @xrr.Layer::vacuum(name="Vacuum")
+```
+
+#### `Layer::substrate`
+
+```moonbit
+pub fn Layer::substrate(
+  name : String,
+  sld_real : Double,
+  sld_imag~ : Double = 0.0,
+  roughness_angstrom~ : Double = 0.0,
+) -> Layer raise XrrError
+```
+
+`thickness_angstrom = 0.0` の半無限基板層を生成します。不正値で `XrrError::InvalidLayer` を送出します。
+
+```moonbit
+let si_sub = @xrr.Layer::substrate("Si", 20.07, sld_imag=0.46, roughness_angstrom=2.5)
+```
+
+#### `Layer::from_optical_constants`
+
+```moonbit
+pub fn Layer::from_optical_constants(
+  name : String,
+  thickness_angstrom : Double,
+  delta : Double,
+  beta : Double,
+  wavelength_angstrom : Double,
+  roughness_angstrom~ : Double = 0.0,
+) -> Layer raise XrrError
+```
+
+X 線複素屈折率 $n = 1 - \delta + i\beta$ の光学定数 $(\delta, \beta)$ から次式により SLD（$10^{-6}\;\text{\AA}^{-2}$）へ変換して `Layer` を生成します。
+
+$$
+\rho' = \frac{2\pi \delta}{\lambda^2} \times 10^6, \qquad \rho'' = \frac{2\pi \beta}{\lambda^2} \times 10^6
+$$
+
+```moonbit
+// Cu Kα1 における Au: delta = 4.66e-5, beta = 4.52e-6
+let au = @xrr.Layer::from_optical_constants(
+  "Au",
+  150.0,
+  4.66e-5,
+  4.52e-6,
+  @xrr.CU_KA1_ANGSTROM,
+  roughness_angstrom=4.0,
+)
+```
+
+#### `Layer::from_structure`
+
+```moonbit
+pub fn Layer::from_structure(
+  name : String,
+  thickness_angstrom : Double,
+  structure : @crystal.CrystalStructure,
+  probe : ReflectivityProbe,
+  roughness_angstrom~ : Double = 0.0,
+  anomalous~ : Map[String, (Double, Double)] = Map([]),
+) -> Layer raise XrrError
+```
+
+`@crystal.CrystalStructure` から指定プローブに対する SLD を自動計算して `Layer` を構築します。X 線プローブでは内蔵の波長依存異常分散テーブルを用い、吸収端近傍の放射光などでは `anomalous` 引数で元素ごとの `(f', f'')` を任意に上書きできます。
+
+```moonbit
+let si_struct = @crystal.CrystalStructure::new(
+  "Si",
+  @crystal.Lattice::cubic(5.431),
+  @crystal.SpaceGroup::from_number(227),
+  [@crystal.Site::single("Si1", "Si", @crystal.Vec3::new(0.125, 0.125, 0.125))],
+)
+let si_xrr = @xrr.Layer::from_structure(
+  "Si", 0.0, si_struct, @xrr.ReflectivityProbe::cu_ka1(), roughness_angstrom=2.0,
+)
+let si_sync = @xrr.Layer::from_structure(
+  "Si", 500.0, si_struct, @xrr.XRay(1.0), anomalous=Map([("Si", (0.18, 0.12))]),
+)
+let si_nrr = @xrr.Layer::from_structure("Si", 0.0, si_struct, @xrr.Neutron)
+```
+
+---
+
+### 散乱長密度（SLD）・異常分散テーブル
+
+#### `lookup_xray_anomalous`
+
+```moonbit
+pub fn lookup_xray_anomalous(
+  symbol : String,
+  wavelength_angstrom : Double,
+) -> (Double, Double)
+```
+
+元素 **H–Bi** に対する波長依存 X 線異常分散補正 `(f', f'')` を参照します（Sasaki 1989 / Henke 1993 / International Tables Vol. C 準拠）。
+
+- **Cu $K\alpha$ 近傍**（$\lvert\lambda - 1.5406\rvert \le 0.05\;\text{\AA}$）: H–Bi の厳密な Cu $K\alpha$ テーブル値を返します。
+- **Mo $K\alpha$ 近傍**（$\lvert\lambda - 0.7093\rvert \le 0.03\;\text{\AA}$）: H–Bi の厳密な Mo $K\alpha$ テーブル値を返します。
+- **その他の波長**: 最寄りの基準線（$\lambda < 1.1\;\text{\AA}$ で Mo $K\alpha$、$\lambda \ge 1.1\;\text{\AA}$ で Cu $K\alpha$）に対し、非共鳴スケーリング $(\lambda / \lambda_{\text{ref}})^2$ を適用します。吸収端近傍の放射光では `anomalous` 引数で明示的な `(f', f'')` を上書き指定してください。
+
+```moonbit
+let (fp_fe_cu, fpp_fe_cu) = @xrr.lookup_xray_anomalous("Fe", @xrr.CU_KA1_ANGSTROM)
+let (fp_fe_mo, fpp_fe_mo) = @xrr.lookup_xray_anomalous("Fe", 0.709319)
+```
+
+#### `xray_sld_from_structure`
+
+```moonbit
+pub fn xray_sld_from_structure(
+  structure : @crystal.CrystalStructure,
+  wavelength_angstrom : Double,
+  anomalous~ : Map[String, (Double, Double)] = Map([]),
+) -> (Double, Double) raise XrrError
+```
+
+結晶構造と波長から X 線複素 SLD `(sld_real, sld_imag)`（$10^{-6}\;\text{\AA}^{-2}$）を算出します。
+
+$$
+\rho' = \frac{r_e}{V_{\text{cell}}} \sum_i n_i (Z_i + f'_i) \times 10^6, \qquad \rho'' = \frac{r_e}{V_{\text{cell}}} \sum_i n_i f''_i \times 10^6
+$$
+
+デフォルトでは `lookup_xray_anomalous` を参照し、`anomalous` に含まれる元素はその `(f', f'')` で上書きします。
+
+```moonbit
+let (rho_re, rho_im) = @xrr.xray_sld_from_structure(si_struct, @xrr.CU_KA1_ANGSTROM)
+let (rho_re_e, rho_im_e) = @xrr.xray_sld_from_structure(
+  si_struct,
+  1.2,
+  anomalous=Map([("Si", (0.20, 0.21))]),
+)
+```
+
+#### `lookup_neutron_scattering_length_fm`
+
+```moonbit
+pub fn lookup_neutron_scattering_length_fm(symbol : String) -> Double?
+```
+
+主要元素・同位体（`"H"`, `"D"` / `"2H"`, `"C"`, `"N"`, `"O"`, `"Si"`, `"Ti"`, `"Fe"`, `"Ni"`, `"Cu"`, `"Au"`, `"Bi"` 等）に対する NIST 干渉性結合中性子散乱長 $b_c$（$\text{fm} = 10^{-15}\;\text{m}$、Sears 1992）を返します。未登録元素では `None` を返します。
+
+```moonbit
+let bc_h = @xrr.lookup_neutron_scattering_length_fm("H")   // Some(-3.739)
+let bc_d = @xrr.lookup_neutron_scattering_length_fm("D")   // Some(6.671)
+let bc_si = @xrr.lookup_neutron_scattering_length_fm("Si") // Some(4.1491)
+```
+
+#### `neutron_sld_from_structure`
+
+```moonbit
+pub fn neutron_sld_from_structure(
+  structure : @crystal.CrystalStructure,
+) -> Double raise XrrError
+```
+
+結晶構造の干渉性中性子 SLD（$10^{-6}\;\text{\AA}^{-2}$）を次式で計算します。
+
+$$
+\rho_n = \frac{10}{V_{\text{cell}}} \sum_i n_i \, b_{c,i}\,[\text{fm}]
+$$
+
+```moonbit
+let sld_n = @xrr.neutron_sld_from_structure(si_struct) // ~2.07 x 10^-6 Å^-2
+```
+
+---
+
+### 座標変換・臨界角・グリッド生成
+
+#### `two_theta_to_qz`
+
+```moonbit
+pub fn two_theta_to_qz(
+  two_theta_deg : Double,
+  wavelength_angstrom : Double,
+) -> Double raise XrrError
+```
+
+散乱角 $2\theta$（度）を垂直散乱ベクトル $q_z = \frac{4\pi}{\lambda}\sin\theta$（$\text{\AA}^{-1}$）へ変換します。
+
+#### `qz_to_two_theta`
+
+```moonbit
+pub fn qz_to_two_theta(
+  qz : Double,
+  wavelength_angstrom : Double,
+) -> Double raise XrrError
+```
+
+`two_theta_to_qz` の逆変換として、$q_z$（$\text{\AA}^{-1}$）から散乱角 $2\theta$（度）を算出します。
+
+#### `critical_qz`
+
+```moonbit
+pub fn critical_qz(
+  sld_real : Double,
+  ambient_sld_real~ : Double = 0.0,
+) -> Double
+```
+
+全反射臨界波数 $q_c = \sqrt{16\pi \max(\rho' - \rho'_{\text{amb}},\, 0) \times 10^{-6}}$（$\text{\AA}^{-1}$）を返します。
+
+#### `critical_angle_deg`
+
+```moonbit
+pub fn critical_angle_deg(
+  sld_real : Double,
+  wavelength_angstrom : Double,
+  ambient_sld_real~ : Double = 0.0,
+) -> Double raise XrrError
+```
+
+指定した SLD（$10^{-6}\;\text{\AA}^{-2}$）と波長（$\text{\AA}$）に対する全反射臨界入射角 $\theta_c$（度）を返します。
+
+#### `qz_grid`
+
+```moonbit
+pub fn qz_grid(
+  qz_min : Double,
+  qz_max : Double,
+  n_points : Int32,
+) -> Array[Double] raise XrrError
+```
+
+`qz_min` から `qz_max`（両端含む）まで等間隔の `n_points` 点 $q_z$ グリッドを生成します。
+
+```moonbit
+let q = @xrr.two_theta_to_qz(1.0, @xrr.CU_KA1_ANGSTROM)
+let tt = @xrr.qz_to_two_theta(q, @xrr.CU_KA1_ANGSTROM)
+let qc_si = @xrr.critical_qz(20.07)
+let tc_si = @xrr.critical_angle_deg(20.07, @xrr.CU_KA1_ANGSTROM)
+let grid = @xrr.qz_grid(0.01, 0.35, 200)
+```
+
+---
+
+### 反射率シミュレーション・SLD 深さプロファイル
+
+#### `reflectivity_point`
+
+```moonbit
+pub fn reflectivity_point(
+  qz : Double,
+  ambient : Layer,
+  layers : Array[Layer],
+  substrate : Layer,
+  scale~ : Double = 1.0,
+  background~ : Double = 0.0,
+  dq_over_q~ : Double = 0.0,
+) -> Double raise XrrError
+```
+
+単一の $q_z$（$\text{\AA}^{-1}$）において、厳密 Parratt (1954) 再帰法と複素 Névot–Croce 界面粗さによる鏡面反射率 $R(q_z) = \text{scale} \cdot \lvert X_0(q_z) \rvert^2 + \text{background}$ を計算します。`dq_over_q > 0` の場合は相対分解能 $\Delta q_z / q_z$ のガウス畳み込みを適用します。
+
+#### `simulate_reflectivity`
+
+```moonbit
+pub fn simulate_reflectivity(
+  qz : Array[Double],
+  ambient : Layer,
+  layers : Array[Layer],
+  substrate : Layer,
+  scale~ : Double = 1.0,
+  background~ : Double = 0.0,
+  dq_over_q~ : Double = 0.0,
+) -> Array[Double] raise XrrError
+```
+
+配列 `qz` 全体にわたる XRR / NRR 反射率曲線を一括計算します。
+
+```moonbit
+let r_single = @xrr.reflectivity_point(
+  0.08,
+  @xrr.Layer::vacuum(),
+  [sio2],
+  si_sub,
+  scale=1.0,
+  background=1.0e-7,
+  dq_over_q=0.02,
+)
+let r_curve = @xrr.simulate_reflectivity(
+  grid,
+  @xrr.Layer::vacuum(),
+  [sio2],
+  si_sub,
+  scale=1.0,
+  background=1.0e-7,
+  dq_over_q=0.02,
+)
+```
+
+#### `compute_sld_profile`
+
+```moonbit
+pub fn compute_sld_profile(
+  ambient : Layer,
+  layers : Array[Layer],
+  substrate : Layer,
+  z_step~ : Double = 1.0,
+  z_padding~ : Double = 30.0,
+) -> SldProfile raise XrrError
+```
+
+各 Névot–Croce 粗さ界面を誤差関数 $\operatorname{erf}$ で平滑化した連続 SLD 深さプロファイル $\rho(z)$ を計算します。`-z_padding`（環境媒質側）から全膜厚 $+ \text{z\_padding}$（基板側）まで刻み幅 `z_step`（$\text{\AA}$）で評価します。
+
+```moonbit
+let profile = @xrr.compute_sld_profile(
+  @xrr.Layer::vacuum(),
+  [sio2],
+  si_sub,
+  z_step=0.5,
+  z_padding=25.0,
+)
+```
+
+---
+
+### 多層膜非線形フィッティング
+
+#### `fit_reflectivity`
+
+```moonbit
+pub fn fit_reflectivity(
+  qz : Array[Double],
+  r_obs : Array[Double],
+  ambient : Layer,
+  initial_layers : Array[Layer],
+  substrate : Layer,
+  scale~ : Double = 1.0,
+  background~ : Double = 0.0,
+  dq_over_q~ : Double = 0.0,
+  refine_thickness~ : Bool = true,
+  refine_sld~ : Bool = true,
+  refine_roughness~ : Bool = true,
+  refine_substrate_roughness~ : Bool = false,
+  refine_scale~ : Bool = false,
+  refine_background~ : Bool = false,
+  log_fit~ : Bool = true,
+  max_iterations~ : Int32 = 150,
+  max_evaluations~ : Int32 = 5000,
+) -> ReflectivityFitResult raise XrrError
+```
+
+境界付き Levenberg–Marquardt 非線形最小二乗法（`yyyt0807/curvefit`）を用いて、観測データ `(qz, r_obs)` に対して Parratt 多層膜モデルをフィッティングします。
+
+- `log_fit=true`（デフォルト）では $\log_{10}(R)$ 空間で残差を最小化するため、全反射臨界角付近（$R \sim 1$）から高 $q_z$ 域（$R \sim 10^{-7}$）の Kiessig フリンジまで均等にフィッティングできます。
+- `refine_thickness`, `refine_sld`, `refine_roughness`, `refine_substrate_roughness`, `refine_scale`, `refine_background` の各フラグで精密化対象を個別に選択できます。
+
+```moonbit
+let fit_res = @xrr.fit_reflectivity(
+  qz,
+  r_obs,
+  @xrr.Layer::vacuum(),
+  [init_film],
+  substrate,
+  scale=1.0,
+  background=1.0e-7,
+  dq_over_q=0.01,
+  refine_thickness=true,
+  refine_sld=true,
+  refine_roughness=true,
+  refine_substrate_roughness=true,
+  refine_scale=false,
+  refine_background=false,
+  log_fit=true,
+  max_iterations=120,
+  max_evaluations=4000,
+)
+println("収束 = \{fit_res.converged}, RMS 対数残差 = \{fit_res.rms_log_residual}")
 ```
 
 <Aside type="tip" title="Porod プロットと SLD 挿入図">
-  `@plot.render_xrr_svg(fit, config=@plot.XrrPlotConfig::default(porod_q4=false, sld_inset=Some(sld)))` を使うと、反射率曲線（通常対数表示または $R q_z^4$ Porod 表示）の右上に SLD 深さプロファイルを自動挿入した論文図を生成できます。
+  `@plot.render_xrr_svg(fit_res, config=@plot.XrrPlotConfig::default(porod_q4=false, sld_inset=Some(profile)))` を使うと、反射率曲線（通常対数表示または $R q_z^4$ Porod 表示）の右上に SLD 深さプロファイルを自動挿入した論文図を生成できます。
 </Aside>

@@ -1,87 +1,716 @@
 ---
 title: raman — ラマン分光・デコンボリューション
-description: ks250206/moonMatlib/raman パッケージの完全リファレンス。Whitaker-Hayes 宇宙線スパイク除去、AsLS/SNIP ベースライン補正、Savitzky-Golay 平滑化、Lorentzian/Gaussian/PseudoVoigt/BWF-Fano フィッティング、Stokes/anti-Stokes 温度計、グラフェン Cançado 欠陥評価、Si 応力評価。
+description: ks250206/moonMatlib/raman パッケージの完全 API リファレンス。スペクトル構築、Whitaker-Hayes 宇宙線除去、AsLS/SNIP ベースライン補正、Savitzky-Golay 平滑化、Lorentzian/Gaussian/PseudoVoigt/BWF-Fano フィッティング、Stokes/anti-Stokes 温度計、グラフェン Cançado 欠陥評価、Si 二軸・一軸応力評価。
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-`ks250206/moonMatlib/raman` は、ラマン分光・FTIR 振動分光スペクトルの前処理（宇宙線スパイク除去・蛍光バックグラウンド除去・平滑化）、対称・非対称マルチピーク波形分離、および材料物性評価（温度・グラフェン欠陥・シリコン応力）を提供するパッケージです。
+**パッケージ:** `ks250206/moonMatlib/raman`
+
+`ks250206/moonMatlib/raman` は、ラマン分光・FTIR 振動分光スペクトルの前処理（宇宙線スパイク除去・蛍光バックグラウンド補正・平滑化）、対称・非対称マルチピーク波形分離（Breit–Wigner–Fano を含む）、および定量的な材料物性評価（**Stokes / anti-Stokes 局所温度計**、**グラフェン Cançado 欠陥評価**、**シリコン二軸・一軸応力評価**）を Pure MoonBit で提供するパッケージです。
 
 ## 対応ターゲット・対応 OS
 
 | ターゲット | 対応 | 動作環境・備考 |
 | :--- | :---: | :--- |
 | **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
-| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム |
+| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム（Pure MoonBit） |
 | **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
 | **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
 
-## 1. スペクトル前処理パイプライン
+## クイックスタート
 
-`RamanSpectrum` はラマンシフト $\Delta\tilde{\nu}$ [$\text{cm}^{-1}$]、強度、励起レーザー波長 $\lambda_{\text{laser}}$ [$\text{nm}$] を保持します。波長軸（nm）の分光器生データからは `RamanSpectrum::from_wavelength_nm(wavelength_nm, intensity, laser_nm)` でラマンシフトへ直接変換できます。
+```moonbit
+fn main {
+  // 1. 波数グリッドを生成し、グラフェン D / G / D' スペクトルを合成
+  let grid = @raman.shift_grid(1200.0, 1750.0, 2.0) catch { _ => return }
+  let true_peaks = [
+    @raman.RamanPeakSpec::lorentzian("D", 1348.0, 820.0, 44.0),
+    @raman.RamanPeakSpec::lorentzian("G", 1584.0, 1500.0, 26.0),
+    @raman.RamanPeakSpec::lorentzian("D'", 1620.0, 210.0, 18.0),
+  ]
+  let raw_spec = @raman.simulate_raman(grid, true_peaks, laser_nm=532.0) catch {
+    _ => return
+  }
 
-| API | 機能 |
+  // 2. 宇宙線除去・蛍光ベースライン減算・Savitzky-Golay 平滑化
+  let clean = raw_spec
+    |> @raman.despike_whitaker_hayes(z_threshold=6.0, half_window=3)
+    |> @raman.subtract_baseline_asls(lam=1.0e5, p=0.01)
+    |> @raman.smooth_savgol(window_length=7, poly_order=3) catch {
+    _ => return
+  }
+
+  // 3. マルチピーク非線形最小二乗デコンボリューション
+  let init_peaks = [
+    @raman.RamanPeakSpec::lorentzian("D", 1350.0, 750.0, 40.0),
+    @raman.RamanPeakSpec::lorentzian("G", 1582.0, 1400.0, 28.0),
+    @raman.RamanPeakSpec::lorentzian("D'", 1618.0, 180.0, 20.0),
+  ]
+  let fit = @raman.fit_raman(clean, init_peaks, subtract_baseline=false) catch {
+    _ => return
+  }
+
+  // 4. フィット面積からグラフェン欠陥指標を算出
+  let defects = @raman.graphene_defect_analysis(
+    fit.peak_areas[0],
+    fit.peak_areas[1],
+    laser_nm=532.0,
+  ) catch {
+    _ => return
+  }
+  println("R^2 = \{fit.r_squared}, L_a = \{defects.crystallite_size_la_nm} nm")
+}
+```
+
+---
+
+## エラー型
+
+### `RamanError`
+
+```moonbit
+pub(all) suberror RamanError {
+  InvalidSpectrum(String)
+  InvalidRange(String)
+  FitFailed(String)
+}
+```
+
+| バリアント | 送出条件 |
 | :--- | :--- |
-| `despike_whitaker_hayes(spec, z_threshold?, half_window?)` | Whitaker & Hayes (2018) の修正 Z スコア法により、鋭い宇宙線スパイクのみを近傍補間で自動除去 |
-| `estimate_baseline_asls` / `subtract_baseline_asls(spec, lam?, p?)` | 非対称最小二乗平滑化（AsLS）による広帯域蛍光バックグラウンドの推定・減算 |
-| `estimate_baseline_snip` / `subtract_baseline_snip(spec, half_window?)` | SNIP アルゴリズムによるベースライン推定・減算 |
-| `smooth_savgol(spec, window_length?, poly_order?)` | Savitzky-Golay 多項式平滑化 |
-| `RamanSpectrum::crop(min_cm1, max_cm1)` / `shift_grid(min, max, step)` | 波数範囲の切り出しと等間隔グリッド生成 |
+| `InvalidSpectrum(String)` | 配列長不一致、データ点数 2 未満、非有限値、非単調なラマンシフト軸、または 0 以下の波長指定。 |
+| `InvalidRange(String)` | 不正な切り出し範囲、ステップ幅、平滑化・ベースラインパラメータ、0 以下の FWHM や強度、物理範囲外入力。 |
+| `FitFailed(String)` | `@curvefit.solve` による非線形最小二乗波形分離（`fit_raman`）の初期化または求解失敗。 |
 
-## 2. ピーク形状とマルチピーク波形分離（`fit_raman`）
+---
 
-`RamanPeakShape` は 4 種類のプロファイルをサポートしています。
+## 型リファレンス
 
-- `Lorentzian` — 均一広がり（結晶性フォノンモード）: `RamanPeakSpec::lorentzian(name, center, amplitude, fwhm)`
-- `Gaussian` — 不均一広がり・装置分解能支配: `RamanPeakSpec::gaussian(name, center, amplitude, fwhm)`
-- `PseudoVoigt` — ガウス・ローレンツ混合比 $\eta$（`refine_eta` 可）: `RamanPeakSpec::pseudo_voigt(name, center, amplitude, fwhm, eta?, refine_eta?)`
-- `BwfFano` — **Breit-Wigner-Fano（BWF）非対称共鳴線**: 金属的カーボンナノチューブ・高ドープ Si・グラフェンにおける離散フォノンと電子連続準位の干渉を非対称性パラメータ $1/q$（`inv_q`）で記述します。
+### `RamanSpectrum`
+
+狭義単調増加のラマンシフト（$\text{cm}^{-1}$）軸で格納されるラマン／FTIR 振動スペクトル。
+
+```moonbit
+pub(all) struct RamanSpectrum {
+  shift_cm1 : Array[Double]
+  intensity : Array[Double]
+  laser_nm : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `shift_cm1` | `Array[Double]` | $\text{cm}^{-1}$ | 狭義単調増加のラマンシフト軸。 |
+| `intensity` | `Array[Double]` | counts / a.u. | 各チャネルにおける測定または計算強度。 |
+| `laser_nm` | `Double` | $\text{nm}$ | 励起レーザー波長（例: `532.0`, `632.8`, `785.0`）。 |
+
+### `RamanPeakShape`
+
+振動分光ピークのラインシェイプモデル。
+
+```moonbit
+pub(all) enum RamanPeakShape {
+  Lorentzian
+  Gaussian
+  PseudoVoigt
+  BwfFano
+}
+```
+
+| バリアント | プロファイル式（$\gamma = \Gamma / 2$, $u = (\omega - \omega_0)/\gamma$） | 物理的意味 |
+| :--- | :--- | :--- |
+| `Lorentzian` | $I(\omega) = \dfrac{A}{1 + u^2}$ | 均一寿命広がり（結晶性フォノンモード）。 |
+| `Gaussian` | $I(\omega) = A \exp\!\left(-(\ln 2)\, u^2\right)$ | 不均一広がり・装置スリット分解能支配。 |
+| `PseudoVoigt` | $I(\omega) = \eta\, I_L(\omega) + (1 - \eta)\, I_G(\omega)$ | ローレンツ混合比 $\eta \in [0, 1]$ の擬フォークト近似。 |
+| `BwfFano` | $I(\omega) = A \dfrac{\left(1 + \frac{u}{q}\right)^2}{1 + u^2}$ | 離散フォノンと電子連続準位の干渉を表す Breit–Wigner–Fano 非対称プロファイル（金属型 SWCNT・高ドープ Si・プラズモン–フォノン結合）。`inv_q` $= 1/q$ でパラメータ化。 |
+
+### `RamanPeakSpec`
+
+振幅パラメータ化された単一ラマンピークの仕様。
+
+```moonbit
+pub(all) struct RamanPeakSpec {
+  name : String
+  shape : RamanPeakShape
+  center : Double
+  amplitude : Double
+  fwhm : Double
+  eta : Double
+  inv_q : Double
+  refine_shape : Bool
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `name` | `String` | — | バンド名ラベル（例: `"D"`, `"G"`, `"2D"`, `"Si"`）。 |
+| `shape` | `RamanPeakShape` | — | ピーク形状（`Lorentzian`, `Gaussian`, `PseudoVoigt`, `BwfFano`）。 |
+| `center` | `Double` | $\text{cm}^{-1}$ | ピーク中心位置 $\omega_0$。 |
+| `amplitude` | `Double` | a.u. | $\omega = \omega_0$ におけるピーク振幅 $A$。 |
+| `fwhm` | `Double` | $\text{cm}^{-1}$ | 半値全幅 $\Gamma = 2\gamma > 0$。 |
+| `eta` | `Double` | 無次元 | ローレンツ混合比 $\eta \in [0, 1]$（`PseudoVoigt` で使用）。 |
+| `inv_q` | `Double` | 無次元 | Fano 非対称性パラメータ $1/q$（`BwfFano` で使用。`0.0` で対称ローレンツに一致）。 |
+| `refine_shape` | `Bool` | — | `true` のとき `fit_raman` 中に `eta`（`PseudoVoigt`）または `inv_q`（`BwfFano`）も精密化。 |
+
+### `RamanPeakEsd`
+
+`fit_raman` により推定された各ピークパラメータの標準不確かさ（1-$\sigma$ ESD）。
+
+```moonbit
+pub(all) struct RamanPeakEsd {
+  center : Double
+  amplitude : Double
+  fwhm : Double
+  eta : Double
+  inv_q : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `center` | `Double` | $\text{cm}^{-1}$ | ピーク中心 $\omega_0$ の 1-$\sigma$ 不確かさ。 |
+| `amplitude` | `Double` | a.u. | 振幅 $A$ の 1-$\sigma$ 不確かさ。 |
+| `fwhm` | `Double` | $\text{cm}^{-1}$ | 半値全幅 $\Gamma$ の 1-$\sigma$ 不確かさ。 |
+| `eta` | `Double` | 無次元 | `eta` の 1-$\sigma$ 不確かさ（固定または他形状では `0.0`）。 |
+| `inv_q` | `Double` | 無次元 | `inv_q` の 1-$\sigma$ 不確かさ（固定または他形状では `0.0`）。 |
+
+### `RamanFitResult`
+
+マルチピーク非線形最小二乗波形分離の完全な結果。
+
+```moonbit
+pub(all) struct RamanFitResult {
+  converged : Bool
+  peaks : Array[RamanPeakSpec]
+  peak_esds : Array[RamanPeakEsd]
+  peak_areas : Array[Double]
+  y_calc : Array[Double]
+  components : Array[Array[Double]]
+  residuals : Array[Double]
+  r_squared : Double
+  reduced_chi_sq : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `converged` | `Bool` | — | `@curvefit.solve` が収束条件を満たしたか。 |
+| `peaks` | `Array[RamanPeakSpec]` | — | 精密化後の各ピーク仕様（`initial_peaks` と同順）。 |
+| `peak_esds` | `Array[RamanPeakEsd]` | — | 各ピークの 1-$\sigma$ パラメータ不確かさ。 |
+| `peak_areas` | `Array[Double]` | $\text{a.u.}\cdot\text{cm}^{-1}$ | 各ピークの積分面積（対称形状は解析面積、`BwfFano` はフィット区間上の数値台形積分）。 |
+| `y_calc` | `Array[Double]` | a.u. | 合成計算スペクトル強度。 |
+| `components` | `Array[Array[Double]]` | a.u. | 個別ピーク成分の評価曲線。 |
+| `residuals` | `Array[Double]` | a.u. | 各点残差 $y_{\text{obs}} - y_{\text{calc}}$。 |
+| `r_squared` | `Double` | 無次元 | 決定係数 $R^2$。 |
+| `reduced_chi_sq` | `Double` | $\text{a.u.}^2$ | 還元カイ二乗 $\chi_\nu^2 = \sum r_i^2 / \text{dof}$。 |
+
+### `GrapheneDefectMetrics`
+
+ラマン $D$ バンドおよび $G$ バンドから算出されるグラフェン／$sp^2$ 炭素の欠陥評価指標。
+
+```moonbit
+pub(all) struct GrapheneDefectMetrics {
+  id_ig_ratio : Double
+  crystallite_size_la_nm : Double
+  l_d_nm : Double
+  defect_density_cm2 : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `id_ig_ratio` | `Double` | 無次元 | $I_D / I_G$ 積分面積（または強度）比。 |
+| `crystallite_size_la_nm` | `Double` | $\text{nm}$ | Cançado et al. (2006) による面内結晶子サイズ $L_a$。 |
+| `l_d_nm` | `Double` | $\text{nm}$ | Cançado et al. (2011) による低欠陥領域の欠陥間平均距離 $L_D$。 |
+| `defect_density_cm2` | `Double` | $\text{cm}^{-2}$ | 点欠陥面密度 $n_D = 10^{14} / (\pi L_D^2)$。 |
+
+---
+
+## 関数・メソッドリファレンス
+
+### スペクトル構築・軸ユーティリティ
+
+#### `RamanSpectrum::new`
+
+```moonbit
+pub fn RamanSpectrum::new(
+  shift_cm1 : Array[Double],
+  intensity : Array[Double],
+  laser_nm~ : Double = 532.0,
+) -> RamanSpectrum raise RamanError
+```
+
+ラマンシフト配列と強度配列から検証済み `RamanSpectrum` を構築します。昇順・降順のどちらの軸も受け付け、内部で狭義昇順に正規化します。配列長不一致・2 点未満・非有限値・非単調軸・`laser_nm <= 0.0` で `InvalidSpectrum` を送出します。
+
+```moonbit
+let spec = @raman.RamanSpectrum::new(
+  [510.0, 515.0, 520.7, 525.0, 530.0],
+  [12.0, 85.0, 1200.0, 90.0, 14.0],
+  laser_nm=532.0,
+)
+```
+
+#### `RamanSpectrum::from_wavelength_nm`
+
+```moonbit
+pub fn RamanSpectrum::from_wavelength_nm(
+  wavelength_nm : Array[Double],
+  intensity : Array[Double],
+  laser_nm : Double,
+) -> RamanSpectrum raise RamanError
+```
+
+散乱波長 $\lambda$（$\text{nm}$）と励起レーザー波長 $\lambda_0 = \text{laser\_nm}$ から次式でラマンシフト $\Delta\tilde{\nu}$（$\text{cm}^{-1}$）へ変換して `RamanSpectrum` を構築します。
 
 $$
-I_{\text{BWF}}(\omega) = I_0 \frac{\left(1 + \frac{2(\omega - \omega_0)}{q \Gamma}\right)^2}{1 + \left(\frac{2(\omega - \omega_0)}{\Gamma}\right)^2}
+\Delta\tilde{\nu}\;(\text{cm}^{-1}) = 10^7 \left(\frac{1}{\lambda_0} - \frac{1}{\lambda}\right)
+$$
+
+Stokes 線（$\lambda > \lambda_0$）は正、anti-Stokes 線（$\lambda < \lambda_0$）は負のラマンシフトになります。
+
+```moonbit
+let spec = @raman.RamanSpectrum::from_wavelength_nm(
+  [546.5, 547.0, 547.16, 547.5, 548.0],
+  [20.0, 210.0, 1450.0, 190.0, 18.0],
+  532.0,
+)
+```
+
+#### `RamanSpectrum::length`
+
+```moonbit
+pub fn RamanSpectrum::length(self : RamanSpectrum) -> Int32
+```
+
+スペクトルチャネル数を返します。
+
+```moonbit
+let n_channels = spec.length()
+```
+
+#### `RamanSpectrum::crop`
+
+```moonbit
+pub fn RamanSpectrum::crop(
+  self : RamanSpectrum,
+  min_shift : Double,
+  max_shift : Double,
+) -> RamanSpectrum raise RamanError
+```
+
+閉区間 $[\text{min\_shift}, \text{max\_shift}]$ 内の部分スペクトルを切り出します。`min_shift >= max_shift` または範囲内が 2 点未満のとき `InvalidRange` を送出します。
+
+```moonbit
+let si_roi = spec.crop(480.0, 560.0)
+```
+
+#### `shift_grid`
+
+```moonbit
+pub fn shift_grid(
+  start : Double,
+  stop : Double,
+  step : Double,
+) -> Array[Double] raise RamanError
+```
+
+`start` から `stop` まで刻み幅 `step`（$\text{cm}^{-1}$）の等間隔昇順ラマンシフト配列を生成します。`step <= 0.0` または `stop <= start` で `InvalidRange` を送出します。
+
+```moonbit
+let grid = @raman.shift_grid(100.0, 3200.0, 1.0)
+```
+
+---
+
+### 前処理：スパイク除去・ベースライン補正・平滑化
+
+#### `despike_whitaker_hayes`
+
+```moonbit
+pub fn despike_whitaker_hayes(
+  spec : RamanSpectrum,
+  z_threshold~ : Double = 6.0,
+  half_window~ : Int32 = 3,
+) -> RamanSpectrum raise RamanError
+```
+
+**Whitaker & Hayes (2018)** の修正 Z スコア法により、1 階差分系列 $\nabla y_i = y_{i+1} - y_i$ から鋭い宇宙線スパイクを検出して除去します。
+
+$$
+z_i = \frac{0.6745\,\left(\nabla y_i - \operatorname{median}(\nabla y)\right)}{\operatorname{MAD}(\nabla y)}
+$$
+
+`z_threshold` を超える狭帯域スパイクチャネルを、近傍 $[i - \text{half\_window}, i + \text{half\_window}]$ の正常チャネル平均で補間置換します。`z_threshold <= 0.0` または `half_window < 1` で `InvalidRange` を送出します。
+
+```moonbit
+let despiked = @raman.despike_whitaker_hayes(raw_spec, z_threshold=6.0, half_window=3)
+```
+
+#### `estimate_baseline_asls`
+
+```moonbit
+pub fn estimate_baseline_asls(
+  spec : RamanSpectrum,
+  lam~ : Double = 1.0e5,
+  p~ : Double = 0.01,
+  max_iterations~ : Int32 = 50,
+  tolerance~ : Double = 1.0e-6,
+) -> Array[Double] raise RamanError
+```
+
+**非対称最小二乗法（AsLS: Asymmetric Least Squares）**（`Qjoy127/moonspectralprep` 経由）により滑らかな蛍光バックグラウンドを推定します。`lam` が大きいほど滑らかに、`p` が小さいほどピーク下端に沿うベースラインになります。
+
+```moonbit
+let bg = @raman.estimate_baseline_asls(
+  despiked,
+  lam=1.0e5,
+  p=0.01,
+  max_iterations=50,
+  tolerance=1.0e-6,
+)
+```
+
+#### `subtract_baseline_asls`
+
+```moonbit
+pub fn subtract_baseline_asls(
+  spec : RamanSpectrum,
+  lam~ : Double = 1.0e5,
+  p~ : Double = 0.01,
+) -> RamanSpectrum raise RamanError
+```
+
+AsLS ベースラインを推定し、`spec.intensity` から減算した新しい `RamanSpectrum` を返します。
+
+```moonbit
+let corrected = @raman.subtract_baseline_asls(despiked, lam=2.0e5, p=0.005)
+```
+
+#### `estimate_baseline_snip`
+
+```moonbit
+pub fn estimate_baseline_snip(
+  spec : RamanSpectrum,
+  half_window~ : Int32 = 30,
+  decreasing~ : Bool = true,
+  count_transform~ : Bool = false,
+) -> Array[Double] raise RamanError
+```
+
+**SNIP（Statistics-sensitive Non-linear Iterative Peak-clipping）** によりノンパラメトリックにベースラインを推定します。鋭いラマンピークには `decreasing=true` が推奨され、ダイナミックレンジの大きいフォトン計数データには `count_transform=true` で LLS 変換を適用できます。
+
+```moonbit
+let snip_bg = @raman.estimate_baseline_snip(
+  despiked,
+  half_window=30,
+  decreasing=true,
+  count_transform=false,
+)
+```
+
+#### `subtract_baseline_snip`
+
+```moonbit
+pub fn subtract_baseline_snip(
+  spec : RamanSpectrum,
+  half_window~ : Int32 = 30,
+) -> RamanSpectrum raise RamanError
+```
+
+`half_window` を用いた SNIP ベースラインを減算し、新しい `RamanSpectrum` を返します。
+
+```moonbit
+let corrected = @raman.subtract_baseline_snip(despiked, half_window=25)
+```
+
+#### `smooth_savgol`
+
+```moonbit
+pub fn smooth_savgol(
+  spec : RamanSpectrum,
+  window_length~ : Int32 = 9,
+  poly_order~ : Int32 = 3,
+) -> RamanSpectrum raise RamanError
+```
+
+**Savitzky–Golay** 局所多項式平滑化を適用します（`window_length` は奇数かつ `> poly_order`、`poly_order >= 0`）。ピーク位置や幅を保ちながら高周波ノイズを抑制できます。
+
+```moonbit
+let smooth = @raman.smooth_savgol(corrected, window_length=9, poly_order=3)
+```
+
+---
+
+### ピーク形状・シミュレーション・波形分離
+
+#### `RamanPeakSpec::lorentzian`
+
+```moonbit
+pub fn RamanPeakSpec::lorentzian(
+  name : String,
+  center : Double,
+  amplitude : Double,
+  fwhm : Double,
+) -> RamanPeakSpec
+```
+
+対称ローレンツ型ピーク仕様を作成します（`shape = Lorentzian`, `eta = 1.0`, `inv_q = 0.0`, `refine_shape = false`）。
+
+```moonbit
+let g_band = @raman.RamanPeakSpec::lorentzian("G", 1582.0, 1200.0, 22.0)
+```
+
+#### `RamanPeakSpec::gaussian`
+
+```moonbit
+pub fn RamanPeakSpec::gaussian(
+  name : String,
+  center : Double,
+  amplitude : Double,
+  fwhm : Double,
+) -> RamanPeakSpec
+```
+
+対称ガウス型ピーク仕様を作成します（`shape = Gaussian`, `eta = 0.0`, `inv_q = 0.0`, `refine_shape = false`）。
+
+```moonbit
+let inst_peak = @raman.RamanPeakSpec::gaussian("D3", 1500.0, 180.0, 95.0)
+```
+
+#### `RamanPeakSpec::pseudo_voigt`
+
+```moonbit
+pub fn RamanPeakSpec::pseudo_voigt(
+  name : String,
+  center : Double,
+  amplitude : Double,
+  fwhm : Double,
+  eta~ : Double = 0.5,
+  refine_eta~ : Bool = true,
+) -> RamanPeakSpec
+```
+
+ローレンツ混合比 $\eta$ をもつ擬フォークト（Pseudo-Voigt）ピーク仕様を作成します。`refine_eta = true` の場合、`fit_raman` 実行時に $\eta \in [0, 1]$ が同時に精密化されます。
+
+```moonbit
+let si_peak = @raman.RamanPeakSpec::pseudo_voigt(
+  "Si",
+  520.7,
+  3000.0,
+  3.5,
+  eta=0.7,
+  refine_eta=true,
+)
+```
+
+#### `RamanPeakSpec::bwf_fano`
+
+```moonbit
+pub fn RamanPeakSpec::bwf_fano(
+  name : String,
+  center : Double,
+  amplitude : Double,
+  fwhm : Double,
+  inv_q~ : Double = -0.1,
+  refine_inv_q~ : Bool = true,
+) -> RamanPeakSpec
+```
+
+**Breit–Wigner–Fano（BWF）** 非対称ピーク仕様を作成します。非対称性パラメータを `inv_q` $= 1/q$ で表現しているため、対称ローレンツ極限（$1/q \to 0$）でも数値的に滑らかかつ安定です。`refine_inv_q = true` の場合、`fit_raman` 実行時に `inv_q` も精密化されます。
+
+```moonbit
+let g_minus = @raman.RamanPeakSpec::bwf_fano(
+  "G-",
+  1550.0,
+  950.0,
+  45.0,
+  inv_q=-0.18,
+  refine_inv_q=true,
+)
+```
+
+#### `eval_raman_peak`
+
+```moonbit
+pub fn eval_raman_peak(peak : RamanPeakSpec, w : Double) -> Double
+```
+
+単一の `RamanPeakSpec` のラマンシフト `w`（$\text{cm}^{-1}$）における強度を評価します。
+
+```moonbit
+let y_at_1582 = @raman.eval_raman_peak(g_band, 1582.0)
+```
+
+#### `RamanPeakSpec::analytic_area`
+
+```moonbit
+pub fn RamanPeakSpec::analytic_area(self : RamanPeakSpec) -> Double
+```
+
+対称プロファイルの全空間 $(-\infty, +\infty)$ に対する解析的積分面積を返します。
+- `Lorentzian`: $\dfrac{\pi}{2} A\,\Gamma$
+- `Gaussian`: $A\,\Gamma\sqrt{\dfrac{\pi}{4\ln 2}}$
+- `PseudoVoigt`: $\eta\,\text{Area}_L + (1 - \eta)\,\text{Area}_G$
+- `BwfFano`: ローレンツ核面積 $\dfrac{\pi}{2} A\,\Gamma$ を返します（生の BWF 裾野は $\lvert\omega\rvert \to \infty$ で $A/q^2$ に漸近するため、`fit_raman` ではフィット窓上の台形数値積分で総面積を算出します）。
+
+```moonbit
+let area = g_band.analytic_area()
+```
+
+#### `simulate_raman`
+
+```moonbit
+pub fn simulate_raman(
+  shift_cm1 : Array[Double],
+  peaks : Array[RamanPeakSpec],
+  laser_nm~ : Double = 532.0,
+) -> RamanSpectrum raise RamanError
+```
+
+`shift_cm1` 上で `peaks` を重ね合わせた合成 `RamanSpectrum` を生成します。不正なグリッドまたは 0 以下の FWHM に対してエラーを送出します。
+
+```moonbit
+let grid = @raman.shift_grid(1200.0, 1750.0, 2.0)
+let sim = @raman.simulate_raman(grid, [g_band, g_minus], laser_nm=532.0)
+```
+
+#### `fit_raman`
+
+```moonbit
+pub fn fit_raman(
+  spec : RamanSpectrum,
+  initial_peaks : Array[RamanPeakSpec],
+  subtract_baseline~ : Bool = false,
+) -> RamanFitResult raise RamanError
+```
+
+`@curvefit.solve` を用いた制約付きマルチピーク非線形最小二乗波形分離を実行します。`subtract_baseline = true` を指定すると、フィッティング前にデフォルト設定の AsLS ベースライン除去（`subtract_baseline_asls`）を自動適用します。
+
+```moonbit
+let fit = @raman.fit_raman(
+  clean_spec,
+  [
+    @raman.RamanPeakSpec::lorentzian("D", 1350.0, 700.0, 40.0),
+    @raman.RamanPeakSpec::bwf_fano("G", 1582.0, 1400.0, 28.0, inv_q=-0.05),
+  ],
+  subtract_baseline=false,
+)
+println("Converged: \{fit.converged}, R^2: \{fit.r_squared}")
+```
+
+---
+
+### 材料物性評価関数
+
+#### `stokes_antistokes_temperature_k`
+
+```moonbit
+pub fn stokes_antistokes_temperature_k(
+  shift_cm1 : Double,
+  i_stokes : Double,
+  i_antistokes : Double,
+  laser_nm~ : Double = 532.0,
+  photon_counting~ : Bool = true,
+) -> Double raise RamanError
+```
+
+フォノンシフト `shift_cm1`（$\Delta\tilde{\nu} > 0$, $\text{cm}^{-1}$）における Stokes / anti-Stokes 強度比から試料局所温度 $T$（$\text{K}$）を算出します。
+
+$$
+\frac{I_{\text{S}}}{I_{\text{AS}}} = \left(\frac{\tilde{\nu}_0 - \Delta\tilde{\nu}}{\tilde{\nu}_0 + \Delta\tilde{\nu}}\right)^p \exp\!\left(\frac{h c \Delta\tilde{\nu}}{k_B T}\right)
+$$
+
+ここで $\tilde{\nu}_0 = 10^7 / \lambda_{\text{laser}}$（$\text{cm}^{-1}$）であり、検出器方式に応じて指数 $p$ を選択できます。
+- **`photon_counting = true`（デフォルト）**: $p = 3$（$\omega^3$ 因子）。標準的なフォトン計数 CCD・APD 検出器向け（放射パワーは $\omega^4$ に比例し、光子エネルギー $\hbar\omega$ で除した光子計数率は $\omega^3$ に比例）。
+- **`photon_counting = false`**: $p = 4$（$\omega^4$ 因子）。放射エネルギー／パワー検出器向け。
+
+```moonbit
+// CCD フォトン計数検出器（omega^3）による Si 520.7 cm^-1 局所温度評価
+let temp_ccd_k = @raman.stokes_antistokes_temperature_k(
+  520.7,
+  12500.0,
+  1120.0,
+  laser_nm=532.0,
+  photon_counting=true,
+)
+
+// 放射パワー検出器（omega^4）の場合
+let temp_rad_k = @raman.stokes_antistokes_temperature_k(
+  520.7,
+  12500.0,
+  1120.0,
+  laser_nm=532.0,
+  photon_counting=false,
+)
+```
+
+#### `graphene_defect_analysis`
+
+```moonbit
+pub fn graphene_defect_analysis(
+  id_area : Double,
+  ig_area : Double,
+  laser_nm~ : Double = 532.0,
+) -> GrapheneDefectMetrics raise RamanError
+```
+
+励起波長 $\lambda_L = \text{laser\_nm}$（$\text{nm}$）における $D$ バンドおよび $G$ バンドの積分面積（または強度）から、Cançado ら（*Appl. Phys. Lett.* **88**, 163106 (2006) および *Nano Lett.* **11**, 3190 (2011)）の経験則に基づきグラフェン欠陥指標を算出します。
+
+$$
+L_a\;(\text{nm}) = 2.4 \times 10^{-10}\,\lambda_L^4 \left(\frac{I_D}{I_G}\right)^{-1}, \qquad L_D\;(\text{nm}) = \sqrt{1.8 \times 10^{-9}\,\lambda_L^4 \left(\frac{I_D}{I_G}\right)^{-1}}, \qquad n_D\;(\text{cm}^{-2}) = \frac{10^{14}}{\pi L_D^2}
 $$
 
 ```moonbit
-// 宇宙線除去 → AsLS ベースライン補正 → グラフェン D / G / D' ピーク分離
-let clean = raw_spec
-  |> @raman.despike_whitaker_hayes(z_threshold=6.0)
-  |> @raman.subtract_baseline_asls(lam=1.0e5, p=0.01)
-
-let fit = @raman.fit_raman(
-  clean,
-  [
-    @raman.RamanPeakSpec::lorentzian("D", 1350.0, 800.0, 45.0),
-    @raman.RamanPeakSpec::lorentzian("G", 1582.0, 1500.0, 26.0),
-    @raman.RamanPeakSpec::lorentzian("D'", 1620.0, 250.0, 20.0),
-  ],
-)
-println("R^2 = \{fit.r_squared}, G center = \{fit.peaks[1].center} ± \{fit.peak_esds[1].center} cm^-1")
+let metrics = @raman.graphene_defect_analysis(4200.0, 12600.0, laser_nm=532.0)
+println("I_D/I_G = \{metrics.id_ig_ratio}, L_a = \{metrics.crystallite_size_la_nm} nm")
+println("L_D = \{metrics.l_d_nm} nm, n_D = \{metrics.defect_density_cm2} cm^-2")
 ```
 
-`RamanFitResult` は精密化された各ピーク（`peaks`）、パラメータ ESD（`peak_esds`）、解析的積分面積（`peak_areas`, `RamanPeakSpec::analytic_area`）、各成分曲線（`components`）、決定係数 $R^2$、還元 $\chi^2$ を返します。
+#### `silicon_biaxial_stress_mpa`
 
-## 3. 材料物性評価関数
+```moonbit
+pub fn silicon_biaxial_stress_mpa(
+  measured_shift_cm1 : Double,
+  ref_shift_cm1~ : Double = 520.7,
+) -> Double
+```
 
-### Stokes / anti-Stokes 局所温度計
-
-`stokes_antistokes_temperature_k(i_stokes, i_antistokes, shift_cm1, laser_nm?)` は、散乱断面積の $\nu^4$ 因子を含むボーズ・アインシュタイン統計比から試料局所温度 $T$ [$\text{K}$] を算出します。
-
-$$
-\frac{I_{\text{AS}}}{I_{\text{S}}} = \left(\frac{\tilde{\nu}_0 + \Delta\tilde{\nu}}{\tilde{\nu}_0 - \Delta\tilde{\nu}}\right)^4 \exp\!\left(-\frac{h c \Delta\tilde{\nu}}{k_B T}\right)
-$$
-
-### グラフェン欠陥・結晶子サイズ評価（Cançado 式）
-
-`graphene_defect_analysis(i_d, i_g, laser_nm?)` は、$I_D / I_G$ 強度比とレーザー波長 $\lambda_L$ [$\text{nm}$] から Tuinstra-Koenig / Cançado (2006, 2011) の経験則に基づき、面内結晶子サイズ $L_a$ [$\text{nm}$]、欠陥間平均距離 $L_D$ [$\text{nm}$]、面欠陥密度 $n_D$ [$\text{cm}^{-2}$]（`GrapheneDefectMetrics`）を算出します。
+単結晶 Si(001) の光学フォノンピークシフトから面内二軸応力（$\sigma_{xx} = \sigma_{yy}$）を $\text{MPa}$ 単位で算出します（De Wolf, *Semicond. Sci. Technol.* **11**, 139 (1996)、無応力基準 `ref_shift_cm1 = 520.7` $\text{cm}^{-1}$）。
 
 $$
-L_a\ [\text{nm}] = (2.4 \times 10^{-10})\,\lambda_L^4 \left(\frac{I_D}{I_G}\right)^{-1}
+\sigma_{\text{biaxial}}\;(\text{MPa}) = -250.0\,\left(\omega_{\text{meas}} - \omega_{\text{ref}}\right)
 $$
 
-### シリコン二軸応力評価
+正値は**引張応力**（低波数シフト）、負値は**圧縮応力**（高波数シフト）を表します。
 
-`silicon_biaxial_stress_mpa(measured_shift_cm1, ref_shift_cm1?)` は単結晶 Si の光学フォノンピークシフト $\Delta\omega = \omega - \omega_0$（標準 $\omega_0 = 520.7\ \text{cm}^{-1}$、De Wolf 1996 係数 $-250\ \text{MPa/cm}^{-1}$）から面内二軸応力 $\sigma$ [$\text{MPa}$] を算出し、`silicon_uniaxial_stress_mpa` は一軸応力（$-434\ \text{MPa/cm}^{-1}$）を算出します（負が圧縮、正が引張）。
+```moonbit
+// 高波数シフト (+1.2 cm^-1 -> -300 MPa 圧縮)
+let sigma_bi = @raman.silicon_biaxial_stress_mpa(521.9, ref_shift_cm1=520.7)
+```
+
+#### `silicon_uniaxial_stress_mpa`
+
+```moonbit
+pub fn silicon_uniaxial_stress_mpa(
+  measured_shift_cm1 : Double,
+  ref_shift_cm1~ : Double = 520.7,
+) -> Double
+```
+
+Si$[100]$ 方向の一軸応力を $\text{MPa}$ 単位で算出します（De Wolf 1996 係数 $-434.0\;\text{MPa/cm}^{-1}$、無応力基準 `520.7` $\text{cm}^{-1}$）。
+
+$$
+\sigma_{\text{uniaxial}}\;(\text{MPa}) = -434.0\,\left(\omega_{\text{meas}} - \omega_{\text{ref}}\right)
+$$
+
+正値は**引張応力**、負値は**圧縮応力**を表します。
+
+```moonbit
+// 低波数シフト (-0.5 cm^-1 -> +217 MPa 引張)
+let sigma_uni = @raman.silicon_uniaxial_stress_mpa(520.2, ref_shift_cm1=520.7)
+```
 
 <Aside type="tip" title="ラマン波形分離プロット">
-  `@plot.render_raman_svg(spec, fit, config=@plot.RamanPlotConfig::default(title="Graphene Raman", show_peak_labels=true, show_components=true))` により、成分ピークと残差を論文品質で可視化できます。
+  `@plot.render_raman_svg(spec, fit, config=@plot.RamanPlotConfig::default(title="Graphene Raman", show_peak_labels=true, show_components=true))` により、観測スペクトル・各成分ピーク・残差を論文品質で可視化できます。
 </Aside>

@@ -1,0 +1,685 @@
+---
+title: Practical Workflows & Recipes
+description: Eight end-to-end, copy-pasteable MoonBit workflows covering DFT crystallography, multi-phase Rietveld, XPS VAMAS deconvolution, FEFF EXAFS, XRR + 2D RSM, AFM + SEM microscopy, EIS + Raman, and Nature/ACS multi-panel figure export.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+This guide is organized around real experimental and computational tasks ("I have a data file — how do I analyze and plot it?"). Every snippet below uses exact `moonMatlib` APIs and runs identically on **Native**, **Wasm-GC**, and **JavaScript**.
+
+<Aside type="tip" title="Reading files into String / Bytes">
+  Each recipe accepts in-memory `String` or `Bytes` data so the same function works in browser Wasm apps and Native CLIs. On Native, read inputs with `@fs.read_file_to_string(path)` or `@fs.read_file_to_bytes(path)` from `moonbitlang/x/fs`.
+</Aside>
+
+---
+
+## 1. Crystallography & DFT Structure Validation
+
+**Goal**: Load a relaxed DFT structure (VASP `POSCAR`, Quantum ESPRESSO output, or CIF 1.1), detect its space group and Wyckoff positions, compute octahedral distortion & Bond Valence Sums (BVS), render a VESTA-style $2 \times 2 \times 2$ polyhedral SVG, and export standardized CIF/POSCAR files.
+
+```moonbit
+fn analyze_dft_structure(poscar_text : String) -> (String, String, String) raise {
+  // 1. Parse VASP POSCAR (also available: from_cif, from_qe_input, from_qe_output, from_extxyz)
+  let raw = @crystal.CrystalStructure::from_poscar(poscar_text)
+
+  // 2. Detect space group & standardize the conventional cell + asymmetric unit
+  let ds = @crystal.detect_space_group(raw, symprec=1.0e-3)
+  let std_struct = raw.symmetrize(symprec=1.0e-3)
+  println("Detected SG #\{ds.number} (\{ds.hm_symbol}), Wyckoff: \{ds.wyckoff_labels}")
+
+  // 3. Coordination polyhedron distortion (Hoppe ECoN, Baur D, Robinson angle variance)
+  let poly = std_struct.coordination_polyhedron(0, cutoff=2.3, ligand_element="O")
+  println(
+    "CN=\{poly.coordination_number}, ECoN=\{poly.effective_cn}, <d>=\{poly.mean_bond_length} A, D=\{poly.distortion_index}",
+  )
+
+  // 4. Bond Valence Sum (BVS) valence check across asymmetric sites
+  let report = std_struct.bvs_report(cutoff=3.2)
+  for r in report {
+    println("\{r.label} (\{r.species}): BVS=\{r.bvs} (dev=\{r.deviation})")
+  }
+
+  // 5. Render VESTA-style 2x2x2 polyhedral 3D SVG with single unit-cell wireframe
+  let svg = @plot.render_crystal_structure_svg(
+    std_struct,
+    config=@plot.CrystalPlotConfig::default(
+      preset=@plot.NatureSingle,
+      title="Anatase TiO_{2} (2\u00d72\u00d72)",
+      repeat=(2, 2, 2),
+      unit_cell_box=@plot.SingleUnitCell,
+      azimuth_deg=24.0,
+      elevation_deg=14.0,
+      polyhedra=[@plot.PolyhedronSpec::new("Ti", "O", 2.2)],
+    ),
+  )
+
+  // 6. Export standardized CIF 1.1 and VASP 5 POSCAR
+  (svg, std_struct.to_cif(), std_struct.to_poscar(cartesian=false))
+}
+```
+
+See [crystal API Reference](/moonMatlib/reference/crystal/) for anisotropic ADPs (`AnisoU`), Niggli reduction (`niggli_reduce`), and `to_qe_input`.
+
+---
+
+## 2. Experimental XRD → Multi-Phase Rietveld → Nature Figure
+
+**Goal**: Parse a Malvern PANalytical `.xrdml` scan (or 2/3-column `.xy`/`.xye`), run simultaneous two-phase Anatase + Rutile Rietveld refinement with Hill–Howard quantitative phase analysis and parameter ESDs, and export both **PDF 1.4** and **300 DPI PNG**.
+
+```moonbit
+fn analyze_p25_xrd(
+  xrdml_text : String,
+  anatase : @crystal.CrystalStructure,
+  rutile : @crystal.CrystalStructure,
+) -> (String, Bytes, Bytes) raise {
+  // 1. Parse experimental XRDML (use @xrd.parse_xrd_xy(xy_text) for XY/XYE/CSV)
+  let obs = @xrd.parse_xrdml(xrdml_text)
+  let rad = match obs.radiation {
+    Some(r) => r
+    None => @xrd.CuKa
+  }
+  let cfg = @xrd.DiffractionConfig::default(
+    radiation=rad,
+    two_theta_min=18.0,
+    two_theta_max=80.0,
+  )
+
+  // 2. Estimate initial phase scales and run multi-phase Rietveld refinement
+  let init_scales = @xrd.scales_from_weight_fractions(
+    [anatase, rutile],
+    [70.0, 30.0],
+    total_intensity_scale=0.12,
+  )
+  let prof_an = @xrd.ProfileParams::pseudo_voigt(u=0.01, v=0.0, w=0.055, eta0=0.45)
+  let prof_ru = @xrd.ProfileParams::pseudo_voigt(u=0.01, v=0.0, w=0.045, eta0=0.50)
+
+  let res = @xrd.refine_multiphase_rietveld(
+    [
+      @xrd.PhaseSpec::new(
+        "Anatase",
+        anatase,
+        prof_an,
+        initial_scale=init_scales[0],
+        refine_lattice=true,
+        refine_profile_w=true,
+      ),
+      @xrd.PhaseSpec::new(
+        "Rutile",
+        rutile,
+        prof_ru,
+        initial_scale=init_scales[1],
+        refine_lattice=true,
+        refine_profile_w=true,
+      ),
+    ],
+    obs.two_theta,
+    obs.intensity,
+    cfg,
+    @xrd.BackgroundParams::chebyshev([280.0, 0.0, 0.0]),
+    initial_zero_shift=0.0,
+    refine_zero_shift=true,
+    refine_background=true,
+  )
+
+  // 3. Inspect Hill-Howard phase fractions, R-factors, and parameter ESDs
+  for p in res.phases {
+    println("\{p.name}: \{p.weight_percent} wt.% (\{p.volume_percent} vol.%)")
+  }
+  println("Rwp = \{res.metrics.r_wp}%, GOF = \{res.metrics.gof}")
+  match res.parameter_esds {
+    Some(esds) =>
+      for i = 0; i < res.parameter_names.length(); i = i + 1 {
+        println("  \{res.parameter_names[i]} = \{res.parameter_values[i]} +/- \{esds[i]}")
+      }
+    None => ()
+  }
+
+  // 4. Plot Nature single-column figure and export vector PDF + 300 DPI PNG
+  let svg = @plot.plot_multiphase_rietveld_svg(
+    obs.two_theta,
+    obs.intensity,
+    res,
+    config=@plot.XrdPlotConfig::default(
+      preset=@plot.NatureSingle,
+      title="P25 TiO_{2} (Cu K\u03b1)",
+      show_hkl_labels=true,
+      show_phase_shading=true,
+    ),
+  )
+  (svg, @plot.export_pdf(svg), @plot.export_png(svg, dpi=300))
+}
+```
+
+See [xrd API Reference](/moonMatlib/reference/xrd/) for Le Bail decomposition (`refine_lebail`), Williamson–Hall analysis, and X-ray PDF $G(r)$.
+
+---
+
+## 3. XPS VAMAS / XY → Doublet Deconvolution → Atomic %
+
+**Goal**: Parse an ISO 14976 VAMAS (`.vms`) file (automatically applying work-function conversion $E_B = h\nu - E_K - \phi$ for kinetic-energy scans), charge-reference to $\text{C } 1s$, evaluate Shirley or Tougaard backgrounds, fit spin-orbit-constrained $\text{Ti}^{4+}$ / $\text{Ti}^{3+}$ $2p$ doublets (`DoubletLink`), quantify surface atomic %, and render an inverted-BE XPS figure.
+
+```moonbit
+fn analyze_ti2p_xps(
+  vamas_text : String,
+  o1s_total_area : Double,
+) -> (String, Array[@xps.QuantificationResult]) raise {
+  // 1. Parse VAMAS ISO 14976 blocks (use @xps.parse_xps_xy for 2-column ASCII)
+  let blocks = @xps.parse_vamas(vamas_text)
+  let blk = blocks[0]
+
+  // Charge-reference using adventitious C 1s and crop to Ti 2p region
+  let spec = blk.spectrum
+    .calibrate_c1s(285.2, reference_be=284.8)
+    .slice(453.0, 469.0)
+
+  // Optional standalone background inspection (Shirley or Tougaard)
+  let _bg_shirley = @xps.shirley_background(spec, endpoint_avg=3)
+  let _bg_tougaard = @xps.tougaard_background(
+    spec,
+    params=@xps.TougaardParams::universal(),
+  )
+
+  // 2. Define spin-orbit-constrained Ti4+ and Ti3+ 2p doublets (creates DoubletLink constraints)
+  let peaks : Array[@xps.PeakSpec] = []
+  @xps.add_spin_orbit_doublet(
+    peaks,
+    "Ti^{4+} 2p_{3/2}",
+    "Ti^{4+} 2p_{1/2}",
+    458.6,
+    12000.0,
+    1.10,
+    5.72,
+    @xps.DOUBLET_RATIO_P,
+    shape=@xps.Voigt,
+    mixing=0.35,
+    fwhm_ratio=1.35,
+  )
+  @xps.add_spin_orbit_doublet(
+    peaks,
+    "Ti^{3+} 2p_{3/2}",
+    "Ti^{3+} 2p_{1/2}",
+    456.8,
+    2400.0,
+    1.25,
+    5.60,
+    @xps.DOUBLET_RATIO_P,
+    shape=@xps.Voigt,
+    mixing=0.35,
+    fwhm_ratio=1.30,
+  )
+
+  // 3. Run Shirley + constrained nonlinear least-squares Voigt deconvolution
+  let fit = @xps.fit_xps(
+    spec,
+    peaks,
+    options=@xps.XpsFitOptions::default(
+      background=@xps.Shirley,
+      endpoint_avg=3,
+    ),
+  )
+
+  // 4. Sum fitted Ti 2p areas and quantify surface atomic % (Scofield RSF + IMFP E_K^0.7)
+  let mut ti_total_area = 0.0
+  for pk in fit.peaks {
+    ti_total_area = ti_total_area + pk.integrated_area
+  }
+  let quant = @xps.quantify_atomic_percent(
+    [
+      @xps.QuantificationInput::new(
+        "Ti 2p",
+        "Ti 2p",
+        ti_total_area,
+        binding_energy_ev=Some(458.6),
+      ),
+      @xps.QuantificationInput::new(
+        "O 1s",
+        "O 1s",
+        o1s_total_area,
+        binding_energy_ev=Some(530.1),
+      ),
+    ],
+    source=spec.source,
+    work_function=blk.work_function,
+    imfp_exponent=0.7,
+  )
+
+  // 5. Render publication XPS plot (high BE on left by default)
+  let svg = @plot.plot_xps_svg(
+    spec,
+    fit,
+    config=@plot.XpsPlotConfig::default(
+      preset=@plot.NatureSingle,
+      title="Ti 2p",
+      show_peak_labels=true,
+      show_area_percent=true,
+    ),
+  )
+  (svg, quant)
+}
+```
+
+See [xps API Reference](/moonMatlib/reference/xps/) for metallic `DoniachSunjic` profiles and `TougaardParams::polymer`.
+
+---
+
+## 4. XAFS → Athena Normalization → AUTOBK EXAFS → FEFF $R$-Space Fit
+
+**Goal**: Build a transmission absorption spectrum $\mu(E) = \ln(I_0 / I_t)$, perform Athena-style pre-/post-edge normalization, extract $\chi(k)$ via Newville's AUTOBK spline algorithm, load an *ab initio* `feffNNNN.dat` path table, fit shells in complex $R$-space, and render normalized XANES, $k^2\chi(k)$, and $\lvert\tilde{\chi}(R)\rvert$ SVGs.
+
+```moonbit
+fn analyze_fe_xafs(
+  energy : Array[Double],
+  i0 : Array[Double],
+  it : Array[Double],
+  feff0001_text : String,
+) -> (String, String, String) raise {
+  // 1. Construct transmission spectrum and run Athena normalization
+  let spec = @xafs.XafsSpectrum::from_transmission(energy, i0, it)
+  let norm = @xafs.normalize_xafs(
+    spec,
+    pre_range=(-150.0, -30.0),
+    norm_range=(50.0, 350.0),
+    norm_order=2,
+  )
+  println("Detected E0 = \{norm.e0} eV, edge step = \{norm.edge_step}")
+
+  // 2. Extract EXAFS chi(k) using AUTOBK low-R spline minimization
+  let exafs = @xafs.extract_exafs(norm, rbkg=1.0, k_step=0.05, k_weight_bkg=1.0)
+
+  // 3. Parse ab-initio FEFF scattering table and build shell model
+  let path_fe_o = @xafs.parse_feff_dat(feff0001_text)
+  let shell_fe_o = @xafs.ExafsShell::from_feff_table(
+    "Fe-O",
+    "O",
+    path_fe_o,
+    coord_number=Some(6.0),
+    distance_r=Some(1.98),
+    sigma2=0.006,
+    s02=0.85,
+    absorber="Fe",
+  )
+
+  // 4. Artemis-style complex R-space fit (matches Re and Im parts of chi(R))
+  let fit = @xafs.fit_exafs_rspace(
+    exafs.k,
+    exafs.chi,
+    [shell_fe_o],
+    k_min=2.5,
+    k_max=12.0,
+    r_min=1.0,
+    r_max=3.0,
+    k_weight=2.0,
+    window=@xafs.Hanning,
+    flags=@xafs.ExafsFitFlags::default(),
+    share_delta_e0=true,
+  )
+  println("EXAFS R-factor = \{fit.r_factor}, fitted R = \{fit.shells[0].distance_r} A")
+
+  // 5. Render normalized XANES, k-space, and R-space publication SVGs
+  let svg_norm = @plot.render_xafs_norm_svg(
+    norm,
+    config=@plot.XafsPlotConfig::default(title="Fe K-edge XANES"),
+  )
+  let svg_k = @plot.render_exafs_k_svg(
+    fit,
+    config=@plot.XafsPlotConfig::default(title="Fe K-edge EXAFS", k_weight=2.0),
+  )
+  let svg_r = @plot.render_exafs_r_svg(
+    fit,
+    config=@plot.XafsPlotConfig::default(
+      title="Fe K-edge |\u03c7(R)|",
+      k_weight=2.0,
+      show_real_part=true,
+    ),
+  )
+  (svg_norm, svg_k, svg_r)
+}
+```
+
+See [xafs API Reference](/moonMatlib/reference/xafs/) for fluorescence mode (`from_fluorescence`) and XANES Linear Combination Fitting (`fit_xanes_lcf`).
+
+---
+
+## 5. Thin-Film XRR (Parratt) + Epitaxial 2D XRD RSM
+
+**Goal**: (A) Compute an X-ray SLD layer directly from a `@crystal.CrystalStructure`, fit Parratt XRR reflectivity + SLD depth profile; and (B) regrid experimental $(\omega, 2\theta, I)$ scans into a 2D Reciprocal Space Map (RSM), extract epitaxial strain/relaxation, and plot both figures.
+
+```moonbit
+fn analyze_thin_film(
+  anatase : @crystal.CrystalStructure,
+  qz : Array[Double],
+  r_obs : Array[Double],
+  omega_deg : Array[Double],
+  two_theta_deg : Array[Double],
+  counts : Array[Double],
+) -> (String, String) raise {
+  // === Part A: Parratt XRR + SLD Depth Profile ===
+  let amb = @xrr.Layer::vacuum()
+  let init_film = @xrr.Layer::from_structure(
+    "TiO2",
+    118.0,
+    anatase,
+    @xrr.ReflectivityProbe::cu_ka1(),
+    roughness_angstrom=4.5,
+  )
+  let sub = @xrr.Layer::substrate("Si", 20.1, sld_imag=0.45, roughness_angstrom=3.0)
+
+  let xrr_fit = @xrr.fit_reflectivity(
+    qz,
+    r_obs,
+    amb,
+    [init_film],
+    sub,
+    background=1.0e-7,
+    refine_thickness=true,
+    refine_sld=true,
+    refine_roughness=true,
+    log_fit=true,
+  )
+  let sld = @xrr.compute_sld_profile(amb, xrr_fit.layers, xrr_fit.substrate)
+  let xrr_svg = @plot.render_xrr_svg(
+    xrr_fit,
+    config=@plot.XrrPlotConfig::default(
+      preset=@plot.NatureSingle,
+      title="TiO_{2}/Si XRR",
+      sld_inset=Some(sld),
+    ),
+  )
+
+  // === Part B: 2D Epitaxial XRD RSM + Strain Relaxation ===
+  let rsm = @xrd.rsm_from_scans(
+    omega_deg,
+    two_theta_deg,
+    counts,
+    1.540598,
+    1.52,
+    1.65,
+    64,
+    4.55,
+    4.92,
+    64,
+  )
+  let sub_pk = @xrd.analyze_rsm_peak(rsm, 1.58, 1.64, 4.78, 4.88, 1, 0, 3)
+  let film_pk = @xrd.analyze_rsm_peak(rsm, 1.56, 1.62, 4.60, 4.72, 1, 0, 3)
+  let strain = @xrd.epitaxial_relaxation(film_pk, sub_pk, 3.992, 4.036)
+  println(
+    "BTO/STO: eps_xx=\{strain.eps_xx}, eps_zz=\{strain.eps_zz}, R=\{strain.relaxation_pct}%",
+  )
+
+  let rsm_svg = @plot.render_rsm_svg(
+    rsm,
+    config=@plot.RsmPlotConfig::default(
+      preset=@plot.NatureSingle,
+      title="BTO/STO (103) RSM",
+      colormap=@plot.Inferno,
+      log_scale=true,
+      strain_overlay=Some(strain),
+    ),
+  )
+  (xrr_svg, rsm_svg)
+}
+```
+
+See [xrr API Reference](/moonMatlib/reference/xrr/) and [xrd API Reference](/moonMatlib/reference/xrd/).
+
+---
+
+## 6. AFM (GSF 1.0 Binary) & SEM (12/16-bit TIFF) Microscopy
+
+**Goal**: (A) Decode a Gwyddion Simple Field (GSF 1.0) binary AFM file, level the plane, align scanlines, remove tip scars, compute ISO 25178 roughness, atomic step height, and grain stats; and (B) decode a 12-bit-in-16-bit SEM TIFF, crop the instrument data bar, segment particles with Otsu thresholding, compute D10/D50/D90 & ASTM E112 Heyn grain size, and plot micrographs + histogram.
+
+```moonbit
+fn analyze_microscopy(
+  gsf_bytes : Bytes,
+  sem_tiff_bytes : Bytes,
+) -> (String, String, String) raise {
+  // === Part A: AFM GSF 1.0 Binary Metrology ===
+  let afm_raw = @afm.parse_gsf_bytes(gsf_bytes)
+  let afm_clean = @afm.remove_scars(
+    @afm.align_rows_median(@afm.level_plane(afm_raw)),
+    threshold_sigma=3.5,
+  )
+  let rough = @afm.surface_roughness(afm_clean)
+  let profile = @afm.extract_line_profile(
+    afm_clean,
+    50.0,
+    300.0,
+    550.0,
+    300.0,
+    samples=200,
+    strip_width_px=5,
+  )
+  let step = @afm.measure_step_height(profile, split_fraction=0.5)
+  let grains = @afm.detect_grains(afm_clean, min_pixels=6)
+  println(
+    "AFM Sa=\{rough.sa_nm} nm, Sq=\{rough.sq_nm} nm, step=\{step.step_height_nm} nm, grains=\{grains.count}",
+  )
+  let afm_svg = @plot.render_afm_svg(
+    afm_clean,
+    config=@plot.AfmPlotConfig::default(
+      preset=@plot.NatureSingle,
+      title="SrTiO_{3} Terraces",
+      colormap=@plot.GwyddionGold,
+      show_scale_bar=true,
+      show_roughness_badge=true,
+    ),
+  )
+
+  // === Part B: SEM 12-bit TIFF Particle & ASTM E112 Grain Size ===
+  let sem_raw = @sem.SemImage::from_image_bytes(
+    sem_tiff_bytes,
+    pixel_size_nm=4.5,
+    sample_bit_depth=12,
+  )
+  let roi = sem_raw.exclude_bottom_bar(0.08)
+  let smooth = @sem.gaussian_blur(roi, sigma_px=1.0)
+  let t = @sem.otsu_threshold(smooth)
+  let mask = @sem.fill_holes(
+    @sem.morph_open(@sem.threshold_binary(smooth, t), radius=1),
+  )
+  let stats = @sem.analyze_particles(
+    mask,
+    roi.pixel_size_nm,
+    min_pixels=8,
+    exclude_border=true,
+    num_bins=12,
+  )
+
+  // Grain boundary mask via Sobel gradient + ASTM E112 4-direction Heyn intercept
+  let edges = @sem.sobel_edges(smooth)
+  let gb_mask = @sem.threshold_binary(edges, @sem.otsu_threshold(edges))
+  let heyn = @sem.heyn_grain_size(
+    gb_mask,
+    roi.pixel_size_nm,
+    num_lines=12,
+    include_diagonals=true,
+  )
+  println(
+    "SEM n=\{stats.count}, D50=\{stats.d50_nm} nm, ASTM G=\{heyn.astm_g} (L_bar=\{heyn.mean_intercept_um} um)",
+  )
+
+  let sem_svg = @plot.render_sem_svg(
+    roi,
+    config=@plot.SemPlotConfig::default(
+      preset=@plot.NatureSingle,
+      title="Cathode Microstructure",
+      particles_overlay=Some(stats),
+    ),
+  )
+  let hist_svg = @plot.render_sem_histogram_svg(
+    stats,
+    preset=@plot.NatureSingle,
+    title="Particle Size Distribution",
+  )
+  (afm_svg, sem_svg, hist_svg)
+}
+```
+
+See [afm API Reference](/moonMatlib/reference/afm/) and [sem API Reference](/moonMatlib/reference/sem/).
+
+---
+
+## 7. Battery EIS & Graphene / Silicon Raman
+
+**Goal**: (A) Validate a Li-ion battery EIS scan with Boukamp/Schönleber Lin-KK ($\mu$-criterion), invert its non-negative Distribution of Relaxation Times (DRT), and fit a Dual-RC equivalent circuit; and (B) despike a Raman spectrum (Whitaker–Hayes), subtract fluorescence with AsLS, fit graphene $D$/$G$/$D'$ bands for Cançado $L_a/L_D$, and evaluate Si biaxial/uniaxial stress.
+
+```moonbit
+fn analyze_eis_and_raman(
+  freq_hz : Array[Double],
+  z_re : Array[Double],
+  z_im : Array[Double],
+  shift_cm1 : Array[Double],
+  raman_counts : Array[Double],
+) -> (String, String, String) raise {
+  // === Part A: Battery EIS (Lin-KK + NNLS DRT + Dual-RC CNLS) ===
+  let eis = @eis.EisSpectrum::new(freq_hz, z_re, z_im)
+  let kk = @eis.kramers_kronig_check(
+    eis,
+    validity_threshold_pct=1.5,
+    mu_threshold=0.85,
+  )
+  println("Lin-KK valid=\{kk.is_valid}, mu=\{kk.mu}, mean_err=\{kk.mean_abs_residual_pct}%")
+
+  let drt = @eis.compute_drt(eis, lambda_reg=1.0e-2, num_tau=60)
+  let init_rc : @eis.DualRcParams = {
+    r_s: 2.0,
+    r1: 12.0,
+    q1: 1.5e-5,
+    a1: 0.85,
+    r2: 45.0,
+    q2: 4.0e-4,
+    a2: 0.82,
+    sigma_w: 8.0,
+  }
+  let eis_fit = @eis.fit_dual_rc(
+    eis,
+    init_rc,
+    refine_warburg=true,
+    modulus_weight=true,
+  )
+  let nyquist_svg = @plot.render_eis_nyquist_svg(
+    eis,
+    calc=Some(eis_fit.z_calc),
+    config=@plot.EisPlotConfig::default(
+      preset=@plot.NatureSingle,
+      title="Li-ion Dual-RC Nyquist",
+    ),
+  )
+  let drt_svg = @plot.render_eis_drt_svg(
+    drt,
+    config=@plot.EisPlotConfig::default(
+      preset=@plot.NatureSingle,
+      title="DRT Spectrum",
+    ),
+  )
+
+  // === Part B: Graphene Defect & Silicon Stress Raman ===
+  let raw_raman = @raman.RamanSpectrum::new(shift_cm1, raman_counts, laser_nm=532.0)
+  let despiked = @raman.despike_whitaker_hayes(raw_raman, z_threshold=6.0, half_window=3)
+  let clean = @raman.subtract_baseline_asls(despiked, lam=1.0e5, p=0.01)
+
+  let r_fit = @raman.fit_raman(clean, [
+    @raman.RamanPeakSpec::lorentzian("D", 1350.0, 800.0, 45.0),
+    @raman.RamanPeakSpec::lorentzian("G", 1582.0, 1500.0, 26.0),
+    @raman.RamanPeakSpec::lorentzian("D'", 1620.0, 220.0, 20.0),
+  ])
+  let defect = @raman.graphene_defect_analysis(
+    r_fit.peak_areas[0],
+    r_fit.peak_areas[1],
+    laser_nm=532.0,
+  )
+  println(
+    "Graphene I_D/I_G=\{defect.id_ig_ratio}, L_a=\{defect.crystallite_size_la_nm} nm, L_D=\{defect.l_d_nm} nm",
+  )
+
+  // De Wolf (1996) silicon optical phonon stress calibration (reference 520.7 cm^-1)
+  let sigma_biax = @raman.silicon_biaxial_stress_mpa(521.4, ref_shift_cm1=520.7)
+  let sigma_uniax = @raman.silicon_uniaxial_stress_mpa(521.4, ref_shift_cm1=520.7)
+  println("Si stress (521.4 cm^-1): biaxial=\{sigma_biax} MPa, uniaxial=\{sigma_uniax} MPa")
+
+  let raman_svg = @plot.render_raman_svg(
+    clean,
+    r_fit,
+    config=@plot.RamanPlotConfig::default(
+      preset=@plot.NatureSingle,
+      title="Graphene Raman (532 nm)",
+    ),
+  )
+  (nyquist_svg, drt_svg, raman_svg)
+}
+```
+
+See [eis API Reference](/moonMatlib/reference/eis/) and [raman API Reference](/moonMatlib/reference/raman/).
+
+---
+
+## 8. Multi-Panel Nature / ACS Publication Figure
+
+**Goal**: Combine heterogeneous analysis results (`MultiPhaseRietveld`, `XpsFit`, `CrystalPanel`, `ExafsRPanel`, `XrrPanel`, `RamanPanel`) into a single journal-width multi-panel SVG with automatic bold panel lettering (`a`, `b`, `c`, … for Nature or `(a)`, `(b)`, `(c)`, … for ACS), then export to **PDF 1.4**, **EPS 3.0**, **300 DPI PNG**, and **300 DPI TIFF** in pure MoonBit.
+
+```moonbit
+fn export_publication_figure(
+  two_theta : Array[Double],
+  obs_xrd : Array[Double],
+  mp_res : @xrd.MultiPhaseRietveldResult,
+  xps_spec : @xps.XpsSpectrum,
+  xps_fit : @xps.XpsFitResult,
+  anatase : @crystal.CrystalStructure,
+  exafs_fit : @xafs.ExafsFitResult,
+  xrr_fit : @xrr.ReflectivityFitResult,
+  sld : @xrr.SldProfile,
+  raman_spec : @raman.RamanSpectrum,
+  raman_fit : @raman.RamanFitResult,
+) -> (String, Bytes, String, Bytes, Bytes) raise {
+  // Compose a 3x2 Nature double-column (183 mm) figure
+  // (For ACS style with Okabe-Ito colors and "(a)" labels, use preset=@plot.AcsDouble, palette=Some(@plot.Palette::acs()))
+  let fig_svg = @plot.compose_figure_svg(
+    [
+      @plot.MultiPhaseRietveld(
+        two_theta,
+        obs_xrd,
+        mp_res,
+        @plot.XrdPlotConfig::default(title="P25 TiO_{2} XRD", show_hkl_labels=true),
+      ),
+      @plot.XpsFit(
+        xps_spec,
+        xps_fit,
+        @plot.XpsPlotConfig::default(title="Ti 2p XPS", show_area_percent=true),
+      ),
+      @plot.CrystalPanel(
+        anatase,
+        @plot.CrystalPlotConfig::default(
+          title="Anatase (*{I}4_{1}/*{amd})",
+          polyhedra=[@plot.PolyhedronSpec::new("Ti", "O", 2.2)],
+        ),
+      ),
+      @plot.ExafsRPanel(
+        exafs_fit,
+        @plot.XafsPlotConfig::default(title="Fe K-edge EXAFS"),
+      ),
+      @plot.XrrPanel(
+        xrr_fit,
+        @plot.XrrPlotConfig::default(title="TiO_{2}/Si XRR", sld_inset=Some(sld)),
+      ),
+      @plot.RamanPanel(
+        raman_spec,
+        raman_fit,
+        @plot.RamanPlotConfig::default(title="Graphene Raman"),
+      ),
+    ],
+    cols=3,
+    preset=@plot.Custom(183.0, 122.0),
+    palette=Some(@plot.Palette::nature()),
+    gap_mm=3.5,
+  )
+
+  // Export vector and 300 DPI raster deliverables directly in memory
+  let pdf_bytes = @plot.export_pdf(fig_svg)
+  let eps_text = @plot.export_eps(fig_svg)
+  let png_bytes = @plot.export_png(fig_svg, dpi=300)
+  let tiff_bytes = @plot.export_tiff(fig_svg, dpi=300)
+  (fig_svg, pdf_bytes, eps_text, png_bytes, tiff_bytes)
+}
+```
+
+See [plot API Reference](/moonMatlib/reference/plot/) for all 19 `FigurePanel` variants, scientific text markup (`_{sub}`, `^{sup}`, `*{ital}`), and custom palettes.

@@ -1,155 +1,1511 @@
 ---
 title: crystal — Space Groups, Wyckoff, ADP & DFT I/O
-description: Complete API reference for ks250206/moonMatlib/crystal covering lattices, exact rational SymOp, all 230 space groups (530 ITC settings), 3,467 Wyckoff positions, anisotropic ADPs, Niggli reduction, P1 symmetry detection, crystal chemistry, and CIF/POSCAR/QE/EXTXYZ I/O.
+description: Exhaustive language-reference API documentation for ks250206/moonMatlib/crystal covering all 23 structs/enums, CrystalError, 130 functions and methods, 230 space groups (530 ITC settings), 3,467 Wyckoff positions, anisotropic ADPs, Niggli reduction, P1 symmetry detection, crystal chemistry, and CIF/POSCAR/QE/EXTXYZ I/O.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-**Package:** `ks250206/moonMatlib/crystal`
+## At-a-Glance
+
+- **Package:** `ks250206/moonMatlib/crystal`
+- **Conventional alias:** `@crystal`
+- **Core dependencies:** `CXREN/CBAKD` (`@linalg`), `moonbitlang/x/rational`, `Quietcatalpa/kdtree`
+- **Public surface:** 23 structs/enums, 1 error type (`CrystalError`), 1 package constant (`spacegroup_table`), 130 functions and methods (plus `Add`, `Sub`, `Neg` trait implementations on `Vec3`)
 
 ### Target & OS Support
 
 | Target | Status | Notes |
-| --- | --- | --- |
-| `wasm-gc` | ✅ Supported | Browser / Node / Wasmtime |
-| `wasm` (linear) | ✅ Supported | Pure MoonBit |
-| `js` | ✅ Supported | Browser / Node.js / Deno / Bun |
-| `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — pure MoonBit, zero external C FFI |
+| :--- | :---: | :--- |
+| **`wasm-gc`** | ✅ Supported | Browser / Node.js / Wasmtime (pure MoonBit) |
+| **`wasm`** (linear) | ✅ Supported | All WebAssembly runtimes |
+| **`js`** | ✅ Supported | Browser / Node.js / Deno / Bun |
+| **`native`** | ✅ Supported | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) — zero external C FFI |
 
-The `crystal` package provides the exact crystallographic kernel for `moonMatlib`: triclinic and periodic lattice geometry, exact rational space-group algebra across all **230 space groups (530 ITC settings)**, **3,467 Wyckoff positions**, metric-consistent **anisotropic displacement parameters (`AnisoU`)**, **Niggli reduction & P1 space-group auto-detection**, coordination &amp; Bond Valence Sum (BVS) crystal chemistry, and multi-format I/O for **CIF 1.1**, **VASP POSCAR/CONTCAR**, **Quantum ESPRESSO `pw.x`**, and **Extended XYZ (`EXTXYZ`)**.
+`ks250206/moonMatlib/crystal` is the exact crystallographic kernel of `moonMatlib`. It provides:
 
-## Lattices & Reciprocal Space
+- **General triclinic lattice & reciprocal-space geometry** (`Vec3`, `Lattice`) with exact Cholesky sphere-decoding minimum-image periodic distances.
+- **Exact rational space-group algebra** (`SymOp`, `SpaceGroup`) covering all **230 space groups (530 ITC settings)** via a full S. R. Hall (1981) / ITC Vol. B Hall symbol parser and `spacegroup_table` — exhaustively verified across all 530 settings via full group-closure over all **398,298 operation pairs**, centering cosets, Laue orders, and Wyckoff multiplicity divisibility.
+- **Complete Wyckoff database** covering all **3,467 Wyckoff positions** across all 530 ITC settings, exact linear site-position refinement constraints (`SitePositionConstraint`), and exact rational systematic-absence tests.
+- **Metric-consistent anisotropic displacement parameters** (`AnisoU`, `SiteAdpConstraint`) with exact tensor transformation, principal thermal ellipsoid axes, positive-definiteness diagnostics, nullspace symmetry constraints, and Reynolds-averaged projection.
+- **Disorder-aware crystal structure expansion** (`CrystalStructure`) featuring 3-digit CIF special-position snapping to exact site-symmetry fixed points, orbit-level disorder merging with occupancy-weighted `b_iso`/`aniso_u`, and occupancy validation (`validate_occupancies`).
+- **Niggli reduction & P1 space-group auto-detection** (`niggli_reduce`, `find_primitive_cell`, `find_lattice_point_group`, `find_symmetry_operations`, `detect_space_group`, `CrystalStructure::symmetrize`).
+- **Crystal chemistry & periodic neighbor analysis** (`BondInfo`, `NeighborSite`, `PolyhedronMetrics`, `BvsResult`, `lookup_bvs_params`).
+- **Multi-format crystallographic & DFT I/O**: CIF 1.1 (with rhombohedral `H`/`R` and monoclinic axis metric inference, plus round-trip preservation of `hall_number` and Wyckoff labels), VASP 4/5 `POSCAR`/`CONTCAR`, Quantum ESPRESSO `pw.x` inputs (covering `ibrav = 0` and `ibrav = 1..14` including `-3, -5, -9, -12, -13` per QE `Modules/latgen.f90`) and `vc-relax` outputs, and Extended XYZ (`EXTXYZ`).
 
-A `Lattice` stores $(a, b, c, \alpha, \beta, \gamma)$, unit-cell volume $V$, the $3\times 3$ basis matrix $M$, its inverse $M^{-1}$, the real-space metric tensor $G = M^T M$, and the reciprocal metric tensor $G^* = G^{-1}$:
+---
+
+## Quick Start Example
+
+The following end-to-end example builds rutile $\text{TiO}_2$ ($P4_2/mnm$, No. 136), inspects Wyckoff positions, coordination polyhedron geometry, Bond Valence Sums, anisotropic thermal factors, CIF round-trip serialization, and P1 space-group auto-detection from a VASP `POSCAR`:
+
+```moonbit
+fn main {
+  // 1. Construct lattice, space group, and asymmetric unit
+  let lat = @crystal.Lattice::tetragonal(4.5937, 2.9587)
+  let sg = @crystal.SpaceGroup::from_hm("P 4_2/m n m")
+  let ti = @crystal.Site::single(
+    "Ti1",
+    "Ti4+",
+    @crystal.Vec3::new(0.0, 0.0, 0.0),
+    b_iso=0.52,
+  )
+  let o = @crystal.Site::single(
+    "O1",
+    "O2-",
+    @crystal.Vec3::new(0.3053, 0.3053, 0.0),
+    b_iso=0.68,
+  )
+  let rutile = @crystal.CrystalStructure::new("rutile_TiO2", lat, sg, [ti, o])
+
+  // 2. Validate occupancies, expand unit cell, and inspect bulk properties
+  rutile.validate_occupancies()
+  let wyck = rutile.wyckoff_labels()      // ["2a", "4f"]
+  let rho = rutile.density_g_cm3()        // ~4.25 g/cm^3
+  let d110 = lat.d_spacing(1, 1, 0)       // ~3.248 A
+
+  // 3. Crystal chemistry: TiO6 octahedron distortion & Bond Valence Sum
+  let poly = rutile.coordination_polyhedron(0, cutoff=2.3, ligand_element="O")
+  let bvs_all = rutile.bvs_report(cutoff=2.6)
+
+  // 4. CIF 1.1 round-trip preserving hall_number & Wyckoff metadata
+  let cif_text = rutile.to_cif()
+  let parsed = @crystal.CrystalStructure::from_cif(cif_text)
+  println(
+    "Wyckoff=\{wyck}, rho=\{rho}, d110=\{d110}, CN=\{poly.coordination_number}, hall=\{parsed.space_group.hall_number}, bvs_count=\{bvs_all.length()}",
+  )
+
+  // 5. Export P1 POSCAR and recover space group automatically
+  let poscar = rutile.to_poscar()
+  let p1 = @crystal.CrystalStructure::from_poscar(poscar)
+  let ds = @crystal.detect_space_group(p1, symprec=1.0e-3)
+  let std_cell = p1.symmetrize(symprec=1.0e-3)
+  println("Recovered SG #\{ds.number} (\{ds.hm_symbol}), sites=\{std_cell.num_sites()}")
+}
+```
+
+---
+
+## Constants & Errors
+
+### `spacegroup_table`
+
+```moonbit
+pub let spacegroup_table : FixedArray[SpaceGroupEntry]
+```
+
+Complete 530-entry table of ITC Vol. A/B space-group settings covering all 230 crystallographic space groups, indexed directly by `hall_number - 1` (`0..529` corresponding to ITC Hall numbers `1..530`). Includes origin choices 1 & 2, monoclinic unique axes $a, b, c$ with cell choices 1–3, and trigonal/rhombohedral hexagonal (`H`) and rhombohedral (`R`) axes.
+
+### `CrystalError`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) suberror CrystalError {
+  InvalidLattice(String)
+  InvalidSymOp(String)
+  InvalidHallSymbol(String)
+  UnknownSpaceGroup(String)
+  InvalidElement(String)
+  InvalidStructure(String)
+  InvalidCif(String)
+}
+```
+
+All fallible crystallographic, symmetry, structure, chemistry, and file-I/O functions raise `CrystalError`.
+
+| Variant | Payload | When Raised |
+| :--- | :--- | :--- |
+| `InvalidLattice(String)` | Diagnostic message | Non-positive cell lengths, invalid angles, degenerate/singular basis vectors (volume $\le 0$), `(0, 0, 0)` passed to `d_spacing`, or invalid QE `ibrav` cosine/cell parameters. |
+| `InvalidSymOp(String)` | Diagnostic message | Rotation matrix length $\ne 9$, non-unimodular rotation ($\det W \notin \{-1, +1\}$), zero translation denominator, malformed Jones faithful `xyz` string, or group closure exceeding `max_order`. |
+| `InvalidHallSymbol(String)` | Diagnostic message | Unparseable or malformed S. R. Hall symbol in `parse_hall_symbol` or `SpaceGroup::from_hall`. |
+| `UnknownSpaceGroup(String)` | Diagnostic message | Space-group number outside `1..230`, Hall number outside `1..530`, unrecognized Hermann–Mauguin symbol or setting `choice`, or incompatible `from_xyz_ops` input. |
+| `InvalidElement(String)` | Diagnostic message | Atomic number outside `1..118`, unknown element symbol, or unparseable chemical species / formal charge string. |
+| `InvalidStructure(String)` | Diagnostic message | Negative/NaN/Inf occupancy, empty site occupancy list, out-of-range `site_index`, invalid distance cutoff, total merged site occupancy exceeding `1.0 + 1e-3` in `validate_occupancies`, non-convergent eigensolver/SVD, or malformed POSCAR/QE/EXTXYZ input. |
+| `InvalidCif(String)` | Diagnostic message | Malformed CIF 1.1 syntax, mismatched `loop_` columns/values, missing required cell or fractional coordinate tags, unparseable CIF numeric string, or empty CIF input. |
+
+---
+
+## Types Reference
+
+### Vectors & Lattices
+
+#### `Vec3`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) struct Vec3 {
+  x : Double
+  y : Double
+  z : Double
+}
+```
+
+3D vector used for fractional coordinates, Cartesian coordinates ($\text{\AA}$), and displacement vectors. Implements `Add`, `Sub`, and `Neg`.
+
+| Field | Type | Unit / Meaning |
+| :--- | :--- | :--- |
+| `x` | `Double` | First component ($x$ or fractional $u$). |
+| `y` | `Double` | Second component ($y$ or fractional $v$). |
+| `z` | `Double` | Third component ($z$ or fractional $w$). |
+
+#### `Lattice`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct Lattice {
+  a : Double
+  b : Double
+  c : Double
+  alpha : Double
+  beta : Double
+  gamma : Double
+  volume : Double
+  matrix : FixedArray[Double]
+  inv_matrix : FixedArray[Double]
+  metric : FixedArray[Double]
+  reciprocal_metric : FixedArray[Double]
+}
+```
+
+3D crystallographic lattice using the **row-vector convention**: rows of `matrix` are the basis vectors $(\mathbf{a}, \mathbf{b}, \mathbf{c})$ in $\text{\AA}$, so $\mathbf{r}_{\text{cart}} = f_x \mathbf{a} + f_y \mathbf{b} + f_z \mathbf{c}$.
+
+| Field | Type | Unit / Meaning |
+| :--- | :--- | :--- |
+| `a`, `b`, `c` | `Double` | Unit-cell edge lengths in $\text{\AA}$. |
+| `alpha`, `beta`, `gamma` | `Double` | Interaxial angles $(\alpha, \beta, \gamma)$ in degrees. |
+| `volume` | `Double` | Unit-cell volume $V = \lvert \mathbf{a} \cdot (\mathbf{b} \times \mathbf{c}) \rvert$ in $\text{\AA}^3$. |
+| `matrix` | `FixedArray[Double]` | Length-9 row-major $3\times 3$ basis matrix $M$: row 0 = $\mathbf{a}$, row 1 = $\mathbf{b}$, row 2 = $\mathbf{c}$ ($\text{\AA}$). |
+| `inv_matrix` | `FixedArray[Double]` | Length-9 row-major inverse $M^{-1}$ ($\text{\AA}^{-1}$) used for Cartesian-to-fractional conversion. |
+| `metric` | `FixedArray[Double]` | Length-9 row-major real-space metric tensor $G = M M^T$ ($\text{\AA}^2$). |
+| `reciprocal_metric` | `FixedArray[Double]` | Length-9 row-major reciprocal-space metric tensor $G^* = G^{-1}$ ($\text{\AA}^{-2}$). |
+
+#### `CrystalSystem`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) enum CrystalSystem {
+  Triclinic
+  Monoclinic
+  Orthorhombic
+  Tetragonal
+  Trigonal
+  Hexagonal
+  Cubic
+}
+```
+
+The seven 3D crystallographic systems (IT numbers: Triclinic `1..2`, Monoclinic `3..15`, Orthorhombic `16..74`, Tetragonal `75..142`, Trigonal `143..167`, Hexagonal `168..194`, Cubic `195..230`).
+
+#### `Centering`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) enum Centering {
+  Primitive
+  AFace
+  BFace
+  CFace
+  Body
+  Face
+  Rhombohedral
+}
+```
+
+Bravais lattice centering types:
+
+| Variant | Symbol | Centering Translations (mod 1) |
+| :--- | :---: | :--- |
+| `Primitive` | `P` | $(0,0,0)$ |
+| `AFace` | `A` | $(0,0,0),\ (0,\tfrac{1}{2},\tfrac{1}{2})$ |
+| `BFace` | `B` | $(0,0,0),\ (\tfrac{1}{2},0,\tfrac{1}{2})$ |
+| `CFace` | `C` | $(0,0,0),\ (\tfrac{1}{2},\tfrac{1}{2},0)$ |
+| `Body` | `I` | $(0,0,0),\ (\tfrac{1}{2},\tfrac{1}{2},\tfrac{1}{2})$ |
+| `Face` | `F` | $(0,0,0),\ (0,\tfrac{1}{2},\tfrac{1}{2}),\ (\tfrac{1}{2},0,\tfrac{1}{2}),\ (\tfrac{1}{2},\tfrac{1}{2},0)$ |
+| `Rhombohedral` | `R` | Obverse hexagonal setting: $(0,0,0),\ (\tfrac{2}{3},\tfrac{1}{3},\tfrac{1}{3}),\ (\tfrac{1}{3},\tfrac{2}{3},\tfrac{2}{3})$ |
+
+---
+
+### Elements & Crystal Chemistry
+
+#### `Element`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct Element {
+  z : Int32
+  symbol : String
+  atomic_weight : Double
+}
+```
+
+Chemical element metadata covering the entire periodic table ($Z = 1\dots 118$).
+
+| Field | Type | Unit / Meaning |
+| :--- | :--- | :--- |
+| `z` | `Int32` | Atomic number ($1\dots 118$). |
+| `symbol` | `String` | IUPAC element symbol (e.g. `"H"`, `"Ti"`, `"Og"`). |
+| `atomic_weight` | `Double` | Standard atomic weight in $\text{g/mol}$ (u). |
+
+#### `Species`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct Species {
+  element : Element
+  charge : Int32
+}
+```
+
+Chemical species combining an `Element` with an integer oxidation state / formal charge (e.g. `Ti4+`, `O2-`, `Si`).
+
+| Field | Type | Unit / Meaning |
+| :--- | :--- | :--- |
+| `element` | `Element` | Underlying chemical element. |
+| `charge` | `Int32` | Formal charge in elementary charge units ($e$); `0` for neutral atoms. |
+
+#### `BondInfo`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct BondInfo {
+  site_i : Int32
+  site_j : Int32
+  label_i : String
+  label_j : String
+  species_i : String
+  species_j : String
+  length : Double
+  image_shift : (Int32, Int32, Int32)
+}
+```
+
+A unique periodic chemical bond between expanded site `site_i` in the home unit cell and the periodic image `image_shift` of expanded site `site_j`.
+
+| Field | Type | Unit / Meaning |
+| :--- | :--- | :--- |
+| `site_i`, `site_j` | `Int32` | Zero-based indices in `expanded_sites()`. |
+| `label_i`, `label_j` | `String` | Site labels of the bonded atoms. |
+| `species_i`, `species_j` | `String` | Primary species labels (e.g. `"Ti4+"`, `"O2-"`). |
+| `length` | `Double` | Interatomic bond length in $\text{\AA}$. |
+| `image_shift` | `(Int32, Int32, Int32)` | Integer lattice translation $(n_a, n_b, n_c)$ applied to `site_j`. |
+
+#### `PolyhedronMetrics`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct PolyhedronMetrics {
+  center_index : Int32
+  center_label : String
+  center_species : String
+  coordination_number : Int32
+  effective_cn : Double
+  mean_bond_length : Double
+  min_bond_length : Double
+  max_bond_length : Double
+  distortion_index : Double
+  angle_variance : Double
+  bond_lengths : Array[Double]
+  angles_deg : Array[Double]
+}
+```
+
+Quantitative geometric descriptors of a coordination polyhedron around a central site.
+
+| Field | Type | Unit / Meaning |
+| :--- | :--- | :--- |
+| `center_index` | `Int32` | Expanded-site index of the central atom. |
+| `center_label` | `String` | Label of the central site. |
+| `center_species` | `String` | Primary species label of the central site. |
+| `coordination_number` | `Int32` | Integer coordination number $N$ within the cutoff. |
+| `effective_cn` | `Double` | Hoppe (1979) effective coordination number ($\text{ECoN}$), dimensionless. |
+| `mean_bond_length` | `Double` | Arithmetic mean bond length $\bar{l}$ in $\text{\AA}$. |
+| `min_bond_length` | `Double` | Shortest bond length in $\text{\AA}$. |
+| `max_bond_length` | `Double` | Longest bond length in $\text{\AA}$. |
+| `distortion_index` | `Double` | Baur (1974) bond-length distortion index $D = \frac{1}{n}\sum_i \lvert l_i - \bar{l} \rvert / \bar{l}$ (dimensionless). |
+| `angle_variance` | `Double` | Robinson (1971) bond-angle variance $\sigma^2$ in $\text{deg}^2$ relative to ideal tetrahedral ($109.4712^\circ$, CN=4) or octahedral ($90^\circ$, CN=6) geometry. |
+| `bond_lengths` | `Array[Double]` | All coordinating bond lengths in $\text{\AA}$. |
+| `angles_deg` | `Array[Double]` | All unique ligand–center–ligand bond angles in degrees. |
+
+#### `BvsResult`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct BvsResult {
+  site_index : Int32
+  label : String
+  species : String
+  formal_charge : Int32
+  bvs : Double
+  deviation : Double
+  num_bonds : Int32
+}
+```
+
+Bond Valence Sum (BVS) calculation result for a crystallographic site.
+
+| Field | Type | Unit / Meaning |
+| :--- | :--- | :--- |
+| `site_index` | `Int32` | Site index in `expanded_sites()` (or asymmetric site index in `bvs_report`). |
+| `label` | `String` | Site label. |
+| `species` | `String` | Primary species label. |
+| `formal_charge` | `Int32` | Formal oxidation state of the primary species. |
+| `bvs` | `Double` | Computed bond valence sum $V = \sum_j \exp((R_0 - R_{ij}) / B)$ in valence units (v.u.). |
+| `deviation` | `Double` | Signed discrepancy `bvs - abs(formal_charge)` in v.u. (close to `0` for well-refined inorganic crystals). |
+| `num_bonds` | `Int32` | Number of tabulated counter-ion bonds contributing to `bvs`. |
+
+---
+
+### Symmetry, Space Groups, Wyckoff & ADPs
+
+#### `SymOp`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct SymOp {
+  rot : FixedArray[Int32]
+  trans : FixedArray[@rational.Rational[Int64]]
+}
+```
+
+Exact crystallographic affine symmetry operation $\{W \mid \mathbf{w}\}$ acting on fractional coordinates as $\mathbf{x}' = W\mathbf{x} + \mathbf{w} \pmod 1$.
+
+| Field | Type | Unit / Meaning |
+| :--- | :--- | :--- |
+| `rot` | `FixedArray[Int32]` | Length-9 row-major $3\times 3$ integer unimodular rotation matrix $W$ ($\det W = \pm 1$). |
+| `trans` | `FixedArray[@rational.Rational[Int64]]` | Length-3 exact rational translation vector $\mathbf{w}$ normalized modulo 1 into $[0, 1)$. |
+
+#### `SpaceGroupEntry`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct SpaceGroupEntry {
+  hall_number : Int32
+  number : Int32
+  schoenflies : String
+  hall : String
+  hm_short : String
+  hm_full : String
+  hm_ita : String
+  choice : String
+  expected_order : Int32
+}
+```
+
+Metadata record for one of the 530 ITC Vol. A/B space-group settings stored in `spacegroup_table`.
+
+| Field | Type | Unit / Meaning |
+| :--- | :--- | :--- |
+| `hall_number` | `Int32` | Canonical ITC Hall setting number (`1..530`). |
+| `number` | `Int32` | International Tables space-group number (`1..230`). |
+| `schoenflies` | `String` | Schoenflies notation (e.g. `"Oh^7"`). |
+| `hall` | `String` | S. R. Hall symbol (e.g. `"-F 4vw 2vw 3"`). |
+| `hm_short` | `String` | Short Hermann–Mauguin symbol (e.g. `"Fd-3m"`). |
+| `hm_full` | `String` | Full Hermann–Mauguin symbol (e.g. `"F 4_1/d -3 2/m"`). |
+| `hm_ita` | `String` | ITC Vol. A symbol string. |
+| `choice` | `String` | Setting choice identifier (`""`, `"1"`, `"2"`, `"H"`, `"R"`, `"b1"`, `"c2"`, etc.). |
+| `expected_order` | `Int32` | Exact number of symmetry operations in the conventional unit cell. |
+
+#### `SpaceGroup`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct SpaceGroup {
+  number : Int32
+  hall_number : Int32
+  hall : String
+  hm_symbol : String
+  choice : String
+  crystal_system : CrystalSystem
+  centering : Centering
+  centrosymmetric : Bool
+  operations : Array[SymOp]
+  centering_translations : Array[SymOp]
+}
+```
+
+Full crystallographic space group with metadata and exact closed symmetry operations.
+
+| Field | Type | Unit / Meaning |
+| :--- | :--- | :--- |
+| `number` | `Int32` | IT number (`1..230`, or `0` for custom non-standard groups). |
+| `hall_number` | `Int32` | ITC Hall setting number (`1..530`, or `0` if unmatched). |
+| `hall` | `String` | Hall symbol string. |
+| `hm_symbol` | `String` | Hermann–Mauguin symbol string. |
+| `choice` | `String` | Setting choice identifier. |
+| `crystal_system` | `CrystalSystem` | Crystal system of this space group. |
+| `centering` | `Centering` | Bravais lattice centering type. |
+| `centrosymmetric` | `Bool` | `true` if the group contains a center of inversion ($W = -I$). |
+| `operations` | `Array[SymOp]` | Complete closed set of symmetry operations in the conventional unit cell. |
+| `centering_translations` | `Array[SymOp]` | Pure lattice-centering translations (subset of `operations` with $W = I$). |
+
+#### `WyckoffInfo`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct WyckoffInfo {
+  multiplicity : Int32
+  letter : String
+  label : String
+  site_symmetry_symbol : String
+  representative_xyz : String
+}
+```
+
+Wyckoff position metadata for a site in a standard ITC space-group setting (`hall_number` in `1..530`).
+
+| Field | Type | Unit / Meaning |
+| :--- | :--- | :--- |
+| `multiplicity` | `Int32` | Number of symmetry-equivalent positions in the conventional unit cell. |
+| `letter` | `String` | ITC Wyckoff letter (`"a"`, `"b"`, ..., `"z"`, `"alpha"`). |
+| `label` | `String` | Combined multiplicity + letter label (e.g. `"4a"`, `"8e"`, `"12c"`). |
+| `site_symmetry_symbol` | `String` | Oriented site-symmetry Hermann–Mauguin symbol (e.g. `"-43m"`, `"m.2m"`). |
+| `representative_xyz` | `String` | Representative ITC coordinate triplet (e.g. `"x,x,0"`, `"1/8,1/8,1/8"`). |
+
+#### `SitePositionConstraint`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct SitePositionConstraint {
+  multiplicity : Int32
+  site_symmetry_order : Int32
+  free_directions : Array[Vec3]
+}
+```
+
+Linear subspace of symmetry-preserving fractional coordinate displacements $\Delta\mathbf{f} = \sum_i c_i\,\mathbf{d}_i$ for refining a Wyckoff site without breaking space-group symmetry.
+
+| Field | Type | Unit / Meaning |
+| :--- | :--- | :--- |
+| `multiplicity` | `Int32` | Wyckoff multiplicity $\lvert G \rvert / \lvert G_x \rvert$. |
+| `site_symmetry_order` | `Int32` | Order $\lvert G_x \rvert$ of the site stabilizer subgroup. |
+| `free_directions` | `Array[Vec3]` | `0..3` orthonormal basis vectors in fractional-coordinate space spanning symmetry-allowed shifts. |
+
+#### `AnisoU`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct AnisoU {
+  u11 : Double
+  u22 : Double
+  u33 : Double
+  u12 : Double
+  u13 : Double
+  u23 : Double
+}
+```
+
+Symmetric $3\times 3$ anisotropic displacement parameter (ADP) tensor $U_{ij}$ in $\text{\AA}^2$ (CIF convention), related to the dimensionless crystallographic tensor $\beta_{ij}$ by $\beta_{ij} = 2\pi^2 a_i^* a_j^* U_{ij}$ where $a_i^* = \sqrt{G^*_{ii}}$.
+
+| Field | Type | Unit / Meaning |
+| :--- | :--- | :--- |
+| `u11`, `u22`, `u33` | `Double` | Diagonal CIF components $U_{11}, U_{22}, U_{33}$ in $\text{\AA}^2$. |
+| `u12`, `u13`, `u23` | `Double` | Off-diagonal symmetric CIF components $U_{12}, U_{13}, U_{23}$ in $\text{\AA}^2$. |
+
+#### `SiteAdpConstraint`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct SiteAdpConstraint {
+  multiplicity : Int32
+  site_symmetry_order : Int32
+  num_free_params : Int32
+  beta_basis : Array[FixedArray[Double]]
+}
+```
+
+Linear site-symmetry constraints on the 6 independent anisotropic displacement components $(\beta_{11}, \beta_{22}, \beta_{33}, \beta_{12}, \beta_{13}, \beta_{23})$ at a Wyckoff site.
+
+| Field | Type | Unit / Meaning |
+| :--- | :--- | :--- |
+| `multiplicity` | `Int32` | Wyckoff multiplicity of the site. |
+| `site_symmetry_order` | `Int32` | Order $\lvert G_x \rvert$ of the site stabilizer subgroup. |
+| `num_free_params` | `Int32` | Number of independent anisotropic displacement parameters (`1..6`). |
+| `beta_basis` | `Array[FixedArray[Double]]` | Orthonormal length-6 vectors spanning the site-symmetry-invariant $\boldsymbol{\beta}$ subspace. |
+
+#### `SymmetryDataset`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct SymmetryDataset {
+  space_group : SpaceGroup
+  number : Int32
+  hall_number : Int32
+  hm_symbol : String
+  hall : String
+  point_group : String
+  operations : Array[SymOp]
+  basis_transform : FixedArray[Double]
+  origin_shift : Vec3
+  standard_lattice : Lattice
+  equivalent_atoms : Array[Int32]
+  asymmetric_sites : Array[Site]
+  wyckoff_labels : Array[String]
+}
+```
+
+Complete symmetry analysis result returned by `detect_space_group`.
+
+| Field | Type | Unit / Meaning |
+| :--- | :--- | :--- |
+| `space_group` | `SpaceGroup` | Detected standardized ITC space group. |
+| `number` | `Int32` | Detected IT space-group number (`1..230`). |
+| `hall_number` | `Int32` | Detected ITC Hall setting number (`1..530`). |
+| `hm_symbol` | `String` | Hermann–Mauguin symbol of `space_group`. |
+| `hall` | `String` | Hall symbol of `space_group`. |
+| `point_group` | `String` | Crystallographic point-group symbol (one of the 32 point groups). |
+| `operations` | `Array[SymOp]` | Full symmetry operations detected in the input structure's cell basis. |
+| `basis_transform` | `FixedArray[Double]` | Length-9 row-major column-convention transformation $P$: $M_{\text{std}} = P^T M_{\text{in}}$, $\mathbf{x}_{\text{std}} = P^{-1}\mathbf{x}_{\text{in}} + \mathbf{s}$. |
+| `origin_shift` | `Vec3` | Origin shift $\mathbf{s}$ in standardized fractional coordinates. |
+| `standard_lattice` | `Lattice` | Standardized conventional lattice matching `space_group`. |
+| `equivalent_atoms` | `Array[Int32]` | Maps each expanded input site index to its asymmetric-unit orbit index (`0..k-1`). |
+| `asymmetric_sites` | `Array[Site]` | Symmetry-averaged asymmetric-unit sites in `standard_lattice`. |
+| `wyckoff_labels` | `Array[String]` | Wyckoff labels (e.g. `"8a"`, `"12c"`) for each site in `asymmetric_sites`. |
+
+---
+
+### Structures, Neighbors & CIF AST
+
+#### `SiteOccupancy`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct SiteOccupancy {
+  species : Species
+  occupancy : Double
+}
+```
+
+Partial or full fractional occupancy of a `Species` on a crystallographic site.
+
+| Field | Type | Unit / Meaning |
+| :--- | :--- | :--- |
+| `species` | `Species` | Chemical species (element + formal charge). |
+| `occupancy` | `Double` | Non-negative fractional occupancy (typically in $(0, 1]$). |
+
+#### `Site`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct Site {
+  label : String
+  occupancies : Array[SiteOccupancy]
+  frac : Vec3
+  b_iso : Double
+  aniso_u : AnisoU?
+}
+```
+
+Crystallographic atomic site in fractional coordinates supporting full, partial, or disordered mixed occupancies and isotropic/anisotropic displacement parameters.
+
+| Field | Type | Unit / Meaning |
+| :--- | :--- | :--- |
+| `label` | `String` | Site identifier (e.g. `"Ti1"`, `"O2"`). |
+| `occupancies` | `Array[SiteOccupancy]` | One or more species occupancies sharing this site. |
+| `frac` | `Vec3` | Fractional coordinates wrapped into $[0, 1)^3$. |
+| `b_iso` | `Double` | Isotropic Debye–Waller factor $B_{\text{iso}}$ in $\text{\AA}^2$ (default `0.5`). |
+| `aniso_u` | `AnisoU?` | Optional CIF anisotropic displacement tensor $U_{ij}$ in $\text{\AA}^2$. |
+
+#### `NeighborSite`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct NeighborSite {
+  site_index : Int32
+  label : String
+  image_shift : (Int32, Int32, Int32)
+  displacement_cart : Vec3
+  distance : Double
+}
+```
+
+Periodic neighbor search hit returned by `CrystalStructure::neighbors`.
+
+| Field | Type | Unit / Meaning |
+| :--- | :--- | :--- |
+| `site_index` | `Int32` | Zero-based index of the neighbor site in `expanded_sites()`. |
+| `label` | `String` | Label of the neighbor site. |
+| `image_shift` | `(Int32, Int32, Int32)` | Integer unit-cell translation $(n_a, n_b, n_c)$ of the neighbor image. |
+| `displacement_cart` | `Vec3` | Cartesian vector from central site to neighbor image in $\text{\AA}$. |
+| `distance` | `Double` | Euclidean distance $\lvert \text{displacement\_cart} \rvert$ in $\text{\AA}$. |
+
+#### `CrystalStructure`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct CrystalStructure {
+  name : String
+  lattice : Lattice
+  space_group : SpaceGroup
+  asymmetric_sites : Array[Site]
+}
+```
+
+Space-group-aware crystal structure storing the conventional lattice, space group, and asymmetric unit.
+
+| Field | Type | Unit / Meaning |
+| :--- | :--- | :--- |
+| `name` | `String` | Structure name / CIF data block title. |
+| `lattice` | `Lattice` | Conventional unit-cell lattice. |
+| `space_group` | `SpaceGroup` | Space group applied to expand `asymmetric_sites`. |
+| `asymmetric_sites` | `Array[Site]` | Sites in the asymmetric unit (expanded on demand via `expanded_sites`). |
+
+#### `CifLoop`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct CifLoop {
+  columns : Array[String]
+  rows : Array[Array[String]]
+}
+```
+
+Parsed CIF 1.1 `loop_` table.
+
+| Field | Type | Unit / Meaning |
+| :--- | :--- | :--- |
+| `columns` | `Array[String]` | Lowercased CIF column tag names (e.g. `"_atom_site_label"`). |
+| `rows` | `Array[Array[String]]` | Data rows, each matching `columns.length()`. |
+
+#### `CifBlock`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct CifBlock {
+  name : String
+  tags : Map[String, String]
+  loops : Array[CifLoop]
+}
+```
+
+Parsed CIF 1.1 `data_<name>` block containing scalar key–value tags and `loop_` tables.
+
+| Field | Type | Unit / Meaning |
+| :--- | :--- | :--- |
+| `name` | `String` | Data block identifier (text after `data_`). |
+| `tags` | `Map[String, String]` | Lowercased scalar CIF tag-to-value map. |
+| `loops` | `Array[CifLoop]` | All `loop_` tables present in the block. |
+
+---
+
+## Complete Functions & Methods Reference
+
+### 1. 3D Vectors (`Vec3`)
+
+```moonbit
+pub fn Vec3::new(x : Double, y : Double, z : Double) -> Vec3
+pub fn Vec3::zero() -> Vec3
+pub fn Vec3::scale(self : Vec3, s : Double) -> Vec3
+pub fn Vec3::dot(self : Vec3, other : Vec3) -> Double
+pub fn Vec3::cross(self : Vec3, other : Vec3) -> Vec3
+pub fn Vec3::norm_sq(self : Vec3) -> Double
+pub fn Vec3::norm(self : Vec3) -> Double
+pub fn Vec3::wrap_unit(self : Vec3) -> Vec3
+// Trait implementations:
+pub impl Add for Vec3 // u + v
+pub impl Sub for Vec3 // u - v
+pub impl Neg for Vec3 // -u
+```
+
+- `Vec3::new(x, y, z)` / `Vec3::zero()` — Constructs a vector or `(0.0, 0.0, 0.0)`.
+- `scale(s)` — Scalar multiplication $(s x, s y, s z)$.
+- `dot(other)` / `cross(other)` — Euclidean inner product and right-handed 3D cross product.
+- `norm_sq()` / `norm()` — Squared Euclidean norm $x^2+y^2+z^2$ and length $\sqrt{x^2+y^2+z^2}$.
+- `wrap_unit()` — Wraps each coordinate modulo 1 into the canonical unit interval $[0, 1)$, clamping tiny negative wrap-around residuals to `0.0`.
+- `Add`, `Sub`, `Neg` — Component-wise vector addition (`+`), subtraction (`-`), and negation (`-v`).
+
+```moonbit
+let u = @crystal.Vec3::new(1.0, 2.0, -0.25)
+let v = @crystal.Vec3::new(0.0, 1.0, 1.0)
+let z = @crystal.Vec3::zero()
+let sum = u + v + z
+let diff = u - v
+let neg_u = -u
+let scaled = u.scale(2.0)
+let d = u.dot(v)
+let c = u.cross(v)
+let len_sq = c.norm_sq()
+let len = c.norm()
+let wrapped = u.wrap_unit() // Vec3(0.0, 0.0, 0.75)
+```
+
+---
+
+### 2. Lattices & Reciprocal Space (`Lattice`)
+
+A `Lattice` precomputes the basis matrix $M$, inverse $M^{-1}$, metric tensor $G = M M^T$, and reciprocal metric tensor $G^* = G^{-1}$, giving exact interplanar spacings in any crystal system:
 
 $$
 d_{hkl}^{-2} = \mathbf{h}^T G^* \mathbf{h}, \qquad s = \frac{\sin\theta}{\lambda} = \frac{1}{2 d_{hkl}}
 $$
 
-### Constructors & Core Methods
-
-- `Lattice::from_parameters(a, b, c, alpha, beta, gamma) -> Lattice raise CrystalError`
-- `Lattice::from_vectors(a_vec, b_vec, c_vec) -> Lattice raise CrystalError`
-- Convenience constructors: `Lattice::cubic(a)`, `Lattice::tetragonal(a, c)`, `Lattice::orthorhombic(a, b, c)`, `Lattice::hexagonal(a, c)`, `Lattice::monoclinic(a, b, c, beta)`, `Lattice::rhombohedral(a, alpha)`
-- Basis &amp; transforms: `a_vec()`, `b_vec()`, `c_vec()`, `frac_to_cart(v)`, `cart_to_frac(v)`, `reciprocal()`, `to_linalg_matrix()`
-- Interplanar spacing &amp; periodic distances: `d_spacing(h, k, l)`, `reciprocal_length_sq(h, k, l)`, `sin_theta_over_lambda(h, k, l)`, `frac_norm_sq(v)`, `minimum_image(u, v)`, `periodic_distance(u, v)`
-- Crystal-system check: `matches_crystal_system(sys, length_tol?, angle_tol?) -> Bool`
+#### Lattice Constructors
 
 ```moonbit
-let lat = @crystal.Lattice::tetragonal(3.7845, 9.5143)
+pub fn Lattice::from_parameters(
+  a : Double,
+  b : Double,
+  c : Double,
+  alpha : Double,
+  beta : Double,
+  gamma : Double,
+) -> Lattice raise CrystalError
+
+pub fn Lattice::from_vectors(
+  a_vec : Vec3,
+  b_vec : Vec3,
+  c_vec : Vec3,
+) -> Lattice raise CrystalError
+
+pub fn Lattice::cubic(a : Double) -> Lattice raise CrystalError
+pub fn Lattice::tetragonal(a : Double, c : Double) -> Lattice raise CrystalError
+pub fn Lattice::orthorhombic(a : Double, b : Double, c : Double) -> Lattice raise CrystalError
+pub fn Lattice::hexagonal(a : Double, c : Double) -> Lattice raise CrystalError
+pub fn Lattice::rhombohedral(a : Double, alpha : Double) -> Lattice raise CrystalError
+pub fn Lattice::monoclinic(a : Double, b : Double, c : Double, beta : Double) -> Lattice raise CrystalError
+```
+
+- `Lattice::from_parameters(a, b, c, alpha, beta, gamma)` — Builds a general triclinic lattice from lengths ($\text{\AA}$) and angles (degrees) in standard crystallographic orientation: $\mathbf{a}$ along $+x$, $\mathbf{b}$ in the $xy$-plane ($y > 0$), and $\mathbf{c}$ completing a right-handed basis. Raises `InvalidLattice` if lengths or angles yield a non-positive volume.
+- `Lattice::from_vectors(a_vec, b_vec, c_vec)` — Builds a lattice from three Cartesian basis vectors ($\text{\AA}$). Raises `InvalidLattice` if linearly dependent.
+- System convenience constructors: `cubic` ($\alpha=\beta=\gamma=90^\circ$), `tetragonal` ($a=b$), `orthorhombic` ($\alpha=\beta=\gamma=90^\circ$), `hexagonal` ($a=b, \gamma=120^\circ$), `rhombohedral` ($a=b=c, \alpha=\beta=\gamma$), `monoclinic` ($\alpha=\gamma=90^\circ$, unique axis $b$).
+
+```moonbit
+let tric = @crystal.Lattice::from_parameters(5.1, 6.2, 7.3, 82.0, 95.0, 108.0)
+let from_v = @crystal.Lattice::from_vectors(
+  @crystal.Vec3::new(5.43, 0.0, 0.0),
+  @crystal.Vec3::new(0.0, 5.43, 0.0),
+  @crystal.Vec3::new(0.0, 0.0, 5.43),
+)
+let cub = @crystal.Lattice::cubic(5.4309)
+let tet = @crystal.Lattice::tetragonal(3.7845, 9.5143)
+let ort = @crystal.Lattice::orthorhombic(4.75, 10.20, 5.98)
+let hex = @crystal.Lattice::hexagonal(4.9137, 5.4047)
+let rho = @crystal.Lattice::rhombohedral(5.128, 55.28)
+let mon = @crystal.Lattice::monoclinic(5.15, 5.21, 5.31, 99.2)
+```
+
+#### Basis Vectors, Coordinate Transforms & Matrix Export
+
+```moonbit
+pub fn Lattice::a_vec(self : Lattice) -> Vec3
+pub fn Lattice::b_vec(self : Lattice) -> Vec3
+pub fn Lattice::c_vec(self : Lattice) -> Vec3
+pub fn Lattice::frac_to_cart(self : Lattice, frac : Vec3) -> Vec3
+pub fn Lattice::cart_to_frac(self : Lattice, cart : Vec3) -> Vec3
+pub fn Lattice::to_linalg_matrix(self : Lattice) -> @CBAKD.Matrix
+```
+
+- `a_vec()`, `b_vec()`, `c_vec()` — Extract rows 0, 1, 2 of `self.matrix` as `Vec3` ($\text{\AA}$).
+- `frac_to_cart(frac)` / `cart_to_frac(cart)` — Exact conversion between fractional coordinates and Cartesian coordinates ($\text{\AA}$).
+- `to_linalg_matrix()` — Exports the $3\times 3$ row-vector basis matrix as a `@CBAKD.Matrix` (aliased `@linalg.Matrix`).
+
+#### Reciprocal Space & Interplanar Spacings
+
+```moonbit
+pub fn Lattice::reciprocal(self : Lattice) -> Lattice raise CrystalError
+pub fn Lattice::reciprocal_length_sq(self : Lattice, h : Int32, k : Int32, l : Int32) -> Double
+pub fn Lattice::d_spacing(self : Lattice, h : Int32, k : Int32, l : Int32) -> Double raise CrystalError
+pub fn Lattice::sin_theta_over_lambda(self : Lattice, h : Int32, k : Int32, l : Int32) -> Double
+```
+
+- `reciprocal()` — Returns the crystallographic reciprocal lattice satisfying $\mathbf{a}_i \cdot \mathbf{b}_j = \delta_{ij}$ (without a $2\pi$ factor).
+- `reciprocal_length_sq(h, k, l)` — Returns $\lvert \mathbf{g}_{hkl} \rvert^2 = d_{hkl}^{-2}$ in $\text{\AA}^{-2}$.
+- `d_spacing(h, k, l)` — Returns interplanar spacing $d_{hkl}$ in $\text{\AA}$. Raises `InvalidLattice` for `(0, 0, 0)`.
+- `sin_theta_over_lambda(h, k, l)` — Returns $s = \sin\theta / \lambda = 1 / (2 d_{hkl})$ in $\text{\AA}^{-1}$ (`0.0` for `(0, 0, 0)`).
+
+#### Periodic Geometry & Crystal-System Validation
+
+```moonbit
+pub fn Lattice::frac_norm_sq(self : Lattice, df : Vec3) -> Double
+pub fn Lattice::minimum_image(self : Lattice, f1 : Vec3, f2 : Vec3) -> (Vec3, Double)
+pub fn Lattice::periodic_distance(self : Lattice, f1 : Vec3, f2 : Vec3) -> Double
+pub fn Lattice::matches_crystal_system(
+  self : Lattice,
+  system : CrystalSystem,
+  length_tol~ : Double = 1.0e-4,
+  angle_tol~ : Double = 1.0e-3,
+) -> Bool
+```
+
+- `frac_norm_sq(df)` — Evaluates $\Delta\mathbf{f}^T G\,\Delta\mathbf{f}$ in $\text{\AA}^2$.
+- `minimum_image(f1, f2)` — Computes the exact shortest periodic displacement `(df_min, distance_ang)` from `f1` to `f2` even for arbitrarily skewed/unreduced triclinic cells using unimodular metric reduction and exact 3D Cholesky sphere decoding.
+- `periodic_distance(f1, f2)` — Convenience wrapper returning only the minimum periodic distance in $\text{\AA}$.
+- `matches_crystal_system(system, length_tol~, angle_tol~)` — Tests whether cell lengths (within `length_tol` $\text{\AA}$) and angles (within `angle_tol` degrees) satisfy the metric constraints of `system`.
+
+```moonbit
+let lat = @crystal.Lattice::hexagonal(4.9137, 5.4047)
+let a = lat.a_vec()
+let b = lat.b_vec()
+let c = lat.c_vec()
+let m = lat.to_linalg_matrix()
+let r_cart = lat.frac_to_cart(@crystal.Vec3::new(0.4697, 0.0, 0.0))
+let f_back = lat.cart_to_frac(r_cart)
+
+let recip = lat.reciprocal()
+let g2 = lat.reciprocal_length_sq(1, 0, 1)
 let d101 = lat.d_spacing(1, 0, 1)
-let cart = lat.frac_to_cart(@crystal.Vec3::new(0.0, 0.75, 0.125))
-let (delta_frac, dist_ang) = lat.minimum_image(
-  @crystal.Vec3::new(0.0, 0.75, 0.125),
-  @crystal.Vec3::new(0.0, 0.75, 0.3331),
+let s101 = lat.sin_theta_over_lambda(1, 0, 1)
+
+let df_sq = lat.frac_norm_sq(@crystal.Vec3::new(0.1, -0.1, 0.0))
+let (df_min, dist) = lat.minimum_image(
+  @crystal.Vec3::new(0.95, 0.05, 0.0),
+  @crystal.Vec3::new(0.05, 0.95, 0.0),
+)
+let dist_only = lat.periodic_distance(
+  @crystal.Vec3::new(0.95, 0.05, 0.0),
+  @crystal.Vec3::new(0.05, 0.95, 0.0),
+)
+let is_hex = lat.matches_crystal_system(@crystal.Hexagonal) // true
+```
+
+---
+
+### 3. Elements & Chemical Species (`Element`, `Species`)
+
+```moonbit
+pub fn Element::from_z(z : Int32) -> Element raise CrystalError
+pub fn Element::from_symbol(symbol : String) -> Element raise CrystalError
+
+pub fn Species::new(element : Element, charge~ : Int32 = 0) -> Species
+pub fn Species::parse(s : String) -> Species raise CrystalError
+pub fn Species::label(self : Species) -> String
+```
+
+- `Element::from_z(z)` — Looks up an element by atomic number (`1..118`). Raises `InvalidElement` if out of range.
+- `Element::from_symbol(symbol)` — Case-tolerant IUPAC symbol lookup (`"Fe"`, `"fe"`, `"Si"`). Raises `InvalidElement` if unknown.
+- `Species::new(element, charge~)` — Creates a species with optional integer formal charge (default `0`).
+- `Species::parse(s)` — Parses neutral elements, ionic notations (`"Fe3+"`, `"Fe+3"`, `"Fe2.5+"` rounded to nearest integer, `"O2-"`, `"O-2"`, `"Na+"`, `"Cl-"`), and CIF atom-site labels (`"Al1"`, `"Oa1"`, `"OH1"`, `"C_a1"`). Raises `InvalidElement` on unrecognized input.
+- `Species::label()` — Formats canonical string labels (`"Si"`, `"Na+"`, `"Fe3+"`, `"O2-"`).
+
+```moonbit
+let fe = @crystal.Element::from_z(26)
+let o_el = @crystal.Element::from_symbol("O")
+let fe3 = @crystal.Species::new(fe, charge=3)
+let o2m = @crystal.Species::parse("O2-")
+let from_cif_lbl = @crystal.Species::parse("Al1")
+println("\{fe3.label()} / \{o2m.label()} / \{from_cif_lbl.label()} (mw=\{o_el.atomic_weight})")
+```
+
+---
+
+### 4. Exact Symmetry Operations & Hall Symbols (`SymOp`, `generate_group`, `parse_hall_symbol`)
+
+Every symmetry operation is stored exactly as $(W, \mathbf{w})$ with integer $W$ ($\det W = \pm 1$) and exact rational $\mathbf{w} \in \mathbb{Q}^3 \pmod 1$:
+
+$$
+\mathbf{x}' = W\mathbf{x} + \mathbf{w} \pmod 1, \qquad \mathbf{h}' = \mathbf{h}W, \qquad \phi(\mathbf{h}) = 2\pi (\mathbf{h}\cdot\mathbf{w})
+$$
+
+#### Constructors & Serialization
+
+```moonbit
+pub fn SymOp::from_rot_trans(
+  rot : FixedArray[Int32],
+  trans : FixedArray[@rational.Rational[Int64]],
+) -> SymOp raise CrystalError
+
+pub fn SymOp::from_ints(
+  rot : FixedArray[Int32],
+  tn : FixedArray[Int64],
+  td : FixedArray[Int64],
+) -> SymOp raise CrystalError
+
+pub fn SymOp::identity() -> SymOp
+pub fn SymOp::inversion() -> SymOp
+pub fn SymOp::translation(
+  tx : @rational.Rational[Int64],
+  ty : @rational.Rational[Int64],
+  tz : @rational.Rational[Int64],
+) -> SymOp
+
+pub fn SymOp::parse_xyz(s : String) -> SymOp raise CrystalError
+pub fn SymOp::to_xyz(self : SymOp) -> String
+pub fn SymOp::canonical_key(self : SymOp) -> String
+```
+
+- `SymOp::from_rot_trans(rot, trans)` — Builds from a length-9 row-major unimodular rotation matrix and length-3 rational translation (normalized mod 1). Raises `InvalidSymOp` if dimensions or determinant are invalid.
+- `SymOp::from_ints(rot, tn, td)` — Convenience constructor building translation fractions `tn[i] / td[i]`. Raises `InvalidSymOp` if any denominator is `0` or $\det W \ne \pm 1$.
+- `SymOp::identity()` / `SymOp::inversion()` / `SymOp::translation(tx, ty, tz)` — Standard identity $(I, \mathbf{0})$, inversion $(-I, \mathbf{0})$, and pure translation $(I, (t_x, t_y, t_z))$ operations.
+- `SymOp::parse_xyz(s)` / `to_xyz()` — Parses and formats Jones faithful notation (e.g. `"-x+1/2, y+1/2, -z+1/4"`). Raises `InvalidSymOp` on malformed expressions.
+- `canonical_key()` — Exact unique string key for hashing/deduplication during group closure.
+
+#### Algebraic Classification, Group Closure & Hall Symbol Engine
+
+```moonbit
+pub fn SymOp::det(self : SymOp) -> Int32
+pub fn SymOp::trace(self : SymOp) -> Int32
+pub fn SymOp::is_identity(self : SymOp) -> Bool
+pub fn SymOp::is_pure_translation(self : SymOp) -> Bool
+pub fn SymOp::is_inversion_rotation(self : SymOp) -> Bool
+pub fn SymOp::compose(self : SymOp, other : SymOp) -> SymOp
+pub fn SymOp::inverse(self : SymOp) -> SymOp
+
+pub fn generate_group(
+  generators : Array[SymOp],
+  max_order~ : Int32 = 192,
+) -> Array[SymOp] raise CrystalError
+
+pub fn parse_hall_symbol(
+  hall : String,
+) -> (Centering, Array[SymOp]) raise CrystalError
+```
+
+- `det()`, `trace()` — Determinant ($\pm 1$) and trace of rotation matrix $W$.
+- `is_identity()` — `true` iff $W = I$ and $\mathbf{w} = \mathbf{0}$.
+- `is_pure_translation()` — `true` iff $W = I$.
+- `is_inversion_rotation()` — `true` iff $W = -I$.
+- `compose(other)` — Exact group product $(W_1, \mathbf{w}_1) \circ (W_2, \mathbf{w}_2) = (W_1 W_2, (W_1\mathbf{w}_2 + \mathbf{w}_1) \bmod 1)$.
+- `inverse()` — Exact group inverse $(W^{-1}, (-W^{-1}\mathbf{w}) \bmod 1)$.
+- `generate_group(generators, max_order~)` — Closes a finite space group modulo lattice translations via exact rational arithmetic. Raises `InvalidSymOp` if closure exceeds `max_order` (default `192`, the maximum crystallographic order of $Fm\bar{3}m$/$Fd\bar{3}m$/etc.).
+- `parse_hall_symbol(hall)` — Complete S. R. Hall (1981) / ITC Vol. B parser returning `(centering, all_operations)`. Raises `InvalidHallSymbol` if invalid.
+
+#### Real-Space & Reciprocal-Space Application
+
+```moonbit
+pub fn SymOp::apply_frac(self : SymOp, f : Vec3) -> Vec3
+pub fn SymOp::apply_frac_wrapped(self : SymOp, f : Vec3) -> Vec3
+pub fn SymOp::apply_hkl(self : SymOp, h : Int32, k : Int32, l : Int32) -> (Int32, Int32, Int32)
+pub fn SymOp::phase_cycles(self : SymOp, h : Int32, k : Int32, l : Int32) -> @rational.Rational[Int64]
+pub fn SymOp::phase_radians(self : SymOp, h : Int32, k : Int32, l : Int32) -> Double
+```
+
+- `apply_frac(f)` / `apply_frac_wrapped(f)` — Applies $W\mathbf{f} + \mathbf{w}$, raw or wrapped into $[0, 1)^3$.
+- `apply_hkl(h, k, l)` — Transforms Miller indices via $\mathbf{h}' = \mathbf{h}W$.
+- `phase_cycles(h, k, l)` — Exact rational fractional phase shift $\mathbf{h}\cdot\mathbf{w}$ in cycles ($\mathbb{Q}$).
+- `phase_radians(h, k, l)` — Phase shift $2\pi(\mathbf{h}\cdot\mathbf{w})$ in radians for structure factor evaluation.
+
+```moonbit
+let op1 = @crystal.SymOp::parse_xyz("-x+1/2, y+1/2, -z")
+let op2 = @crystal.SymOp::from_ints(
+  [-1, 0, 0, 0, -1, 0, 0, 0, -1],
+  [0L, 0L, 0L],
+  [1L, 1L, 1L],
+)
+let half = @rational.new(1L, 2L)
+let zero = @rational.new(0L, 1L)
+let t_c = @crystal.SymOp::translation(half, half, zero)
+let op_rt = @crystal.SymOp::from_rot_trans([1, 0, 0, 0, 1, 0, 0, 0, 1], [half, half, zero])
+let id = @crystal.SymOp::identity()
+let inv = @crystal.SymOp::inversion()
+
+let prod = op1.compose(op2)
+let prod_inv = prod.inverse()
+let _ = (prod.det(), prod.trace(), id.is_identity(), t_c.is_pure_translation(), inv.is_inversion_rotation())
+let _ = (op1.to_xyz(), op1.canonical_key(), op_rt == t_c)
+
+let raw = op1.apply_frac(@crystal.Vec3::new(0.2, 0.3, 0.4))
+let wrapped = op1.apply_frac_wrapped(@crystal.Vec3::new(0.2, 0.3, 0.4))
+let hkl_p = op1.apply_hkl(1, 2, 3)
+let cyc = op1.phase_cycles(1, 2, 3)
+let rad = op1.phase_radians(1, 2, 3)
+
+let grp = @crystal.generate_group([op1, inv], max_order=192)
+let (cent, hall_ops) = @crystal.parse_hall_symbol("-I 4 2d")
+```
+
+---
+
+### 5. Space-Group Lookup & Crystallographic Queries (`SpaceGroup`)
+
+```moonbit
+pub fn crystal_system_from_number(number : Int32) -> CrystalSystem raise CrystalError
+
+pub fn SpaceGroup::from_hall_number(hall_number : Int32) -> SpaceGroup raise CrystalError
+pub fn SpaceGroup::from_hall(hall : String) -> SpaceGroup raise CrystalError
+pub fn SpaceGroup::from_number(number : Int32, choice~ : String = "") -> SpaceGroup raise CrystalError
+pub fn SpaceGroup::from_hm(hm : String, choice~ : String = "") -> SpaceGroup raise CrystalError
+pub fn SpaceGroup::from_xyz_ops(
+  xyz_ops : Array[String],
+  number~ : Int32 = 0,
+  hm_symbol~ : String = "",
+) -> SpaceGroup raise CrystalError
+
+pub fn SpaceGroup::order(self : SpaceGroup) -> Int32
+pub fn SpaceGroup::point_group_rotations(self : SpaceGroup) -> Array[FixedArray[Int32]]
+pub fn SpaceGroup::laue_rotations(self : SpaceGroup) -> Array[FixedArray[Int32]]
+pub fn SpaceGroup::is_systematically_absent(self : SpaceGroup, h : Int32, k : Int32, l : Int32) -> Bool
+pub fn SpaceGroup::equivalent_hkls(self : SpaceGroup, h : Int32, k : Int32, l : Int32) -> Array[(Int32, Int32, Int32)]
+pub fn SpaceGroup::multiplicity_hkl(self : SpaceGroup, h : Int32, k : Int32, l : Int32) -> Int32
+```
+
+- `crystal_system_from_number(number)` — Maps IT number `1..230` to its `CrystalSystem`. Raises `UnknownSpaceGroup` if out of range.
+- `SpaceGroup::from_hall_number(hall_number)` — Builds the exact ITC setting for Hall number `1..530`.
+- `SpaceGroup::from_hall(hall)` — Builds directly from any valid S. R. Hall symbol (matching `spacegroup_table` when standard).
+- `SpaceGroup::from_number(number, choice~)` — Builds from IT number `1..230`. When `choice` is `""`, selects the modern ITC/CIF default: origin choice `"2"` (centrosymmetric origin) where applicable, hexagonal axes `"H"` for rhombohedral groups, and unique axis `b` / cell choice `1` for monoclinic groups.
+- `SpaceGroup::from_hm(hm, choice~)` — Parses short, full, or spaced Hermann–Mauguin symbols, optionally with inline suffixes (`"Fd-3m:2"`, `"Fd-3m:1"`, `"R-3c:H"`, `"R-3c:R"`, `"P 2_1/c"`).
+- `SpaceGroup::from_xyz_ops(xyz_ops, number~, hm_symbol~)` — Closes an explicit list of Jones faithful `xyz` strings (e.g. from CIF `_space_group_symop_operation_xyz`) and automatically identifies the canonical ITC Hall setting when applicable.
+- `order()` — Total number of symmetry operations in the conventional cell (`self.operations.length()`).
+- `point_group_rotations()` — Distinct $3\times 3$ rotation matrices $W$ of the crystallographic point group.
+- `laue_rotations()` — Distinct rotation matrices of the Laue group ($\text{PG} \cup (-I)\cdot\text{PG}$), governing Friedel-equivalent diffraction intensities.
+- `is_systematically_absent(h, k, l)` — Exact rational extinction test: returns `true` iff some $(W, \mathbf{w}) \in G$ satisfies $\mathbf{h}W = \mathbf{h}$ and $\mathbf{h}\cdot\mathbf{w} \notin \mathbb{Z}$ (covers all centering, screw-axis, and glide-plane absences with zero floating-point error).
+- `equivalent_hkls(h, k, l)` / `multiplicity_hkl(h, k, l)` — Distinct Laue-equivalent Miller indices and powder reflection multiplicity $m_{hkl}$.
+
+```moonbit
+let sys = @crystal.crystal_system_from_number(227) // Cubic
+let sg_num = @crystal.SpaceGroup::from_number(227, choice="2")
+let sg_hm = @crystal.SpaceGroup::from_hm("R-3c:H")
+let sg_hall = @crystal.SpaceGroup::from_hall("-F 4vw 2vw 3")
+let sg_hn = @crystal.SpaceGroup::from_hall_number(527)
+let sg_xyz = @crystal.SpaceGroup::from_xyz_ops(["x,y,z", "-x,-y,-z"], number=2, hm_symbol="P-1")
+
+let ord = sg_num.order()                         // 192
+let pg = sg_num.point_group_rotations()          // 48 matrices
+let laue = sg_num.laue_rotations()               // 48 matrices
+let abs200 = sg_num.is_systematically_absent(2, 0, 0) // true (d-glide)
+let equiv111 = sg_num.equivalent_hkls(1, 1, 1)
+let mult111 = sg_num.multiplicity_hkl(1, 1, 1)   // 8
+```
+
+---
+
+### 6. Site Symmetry, Wyckoff Positions & Position Constraints
+
+All **3,467 Wyckoff positions** across all 530 ITC settings are built in.
+
+```moonbit
+pub fn SpaceGroup::site_symmetry(
+  self : SpaceGroup,
+  frac : Vec3,
+  tol~ : Double = 1.0e-4,
+) -> Array[SymOp]
+
+pub fn SpaceGroup::expand_position(
+  self : SpaceGroup,
+  frac : Vec3,
+  tol~ : Double = 1.0e-4,
+) -> Array[Vec3]
+
+pub fn SpaceGroup::site_multiplicity(
+  self : SpaceGroup,
+  frac : Vec3,
+  tol~ : Double = 1.0e-4,
+) -> Int32
+
+pub fn SpaceGroup::site_position_constraint(
+  self : SpaceGroup,
+  frac : Vec3,
+  tol~ : Double = 1.0e-4,
+) -> SitePositionConstraint raise CrystalError
+
+pub fn SpaceGroup::wyckoff_positions(self : SpaceGroup) -> Array[WyckoffInfo]
+
+pub fn SpaceGroup::identify_wyckoff(
+  self : SpaceGroup,
+  frac : Vec3,
+  tol~ : Double = 1.0e-3,
+) -> WyckoffInfo?
+
+pub fn CrystalStructure::wyckoff_infos(
+  self : CrystalStructure,
+  tol~ : Double = 1.0e-3,
+) -> Array[WyckoffInfo?]
+
+pub fn CrystalStructure::wyckoff_labels(
+  self : CrystalStructure,
+  tol~ : Double = 1.0e-3,
+) -> Array[String]
+```
+
+- `site_symmetry(frac, tol~)` — Returns the stabilizer subgroup $G_x = \{ g \in G \mid g(\mathbf{x}) \equiv \mathbf{x} \pmod 1 \}$.
+- `expand_position(frac, tol~)` — Generates all distinct symmetry-equivalent fractional coordinates in $[0, 1)^3$ deduplicated within `tol`.
+- `site_multiplicity(frac, tol~)` — Returns the Wyckoff multiplicity (`expand_position(frac, tol~).length()`).
+- `site_position_constraint(frac, tol~)` — Solves the nullspace of stacked $(W - I)$ over $W \in G_x$ via SVD (`@linalg.svd`) to return exact orthonormal free refinement directions `free_directions`.
+- `wyckoff_positions()` — Lists all ITC Wyckoff positions of this setting in ascending letter order (`a`, `b`, ..., general position). Returns `[]` if `hall_number` is not in `1..530`.
+- `identify_wyckoff(frac, tol~)` — Identifies the exact `WyckoffInfo` for any symmetry-equivalent image of a site by matching the full orbit against the ITC affine manifolds of matching multiplicity.
+- `CrystalStructure::wyckoff_infos(tol~)` / `wyckoff_labels(tol~)` — Returns Wyckoff metadata or string labels (falling back to `"{multiplicity}?"` for non-standard space groups) for each site in `asymmetric_sites`.
+
+```moonbit
+let sg = @crystal.SpaceGroup::from_number(136) // P 4_2/m n m
+let all_wyck = sg.wyckoff_positions()
+let o_frac = @crystal.Vec3::new(0.3053, 0.3053, 0.0)
+let stab = sg.site_symmetry(o_frac)            // order 4 (m.2m)
+let orbit = sg.expand_position(o_frac)         // 4 positions
+let mult = sg.site_multiplicity(o_frac)        // 4
+let pos_c = sg.site_position_constraint(o_frac) // 1 free direction along (1, 1, 0)
+let wyck = sg.identify_wyckoff(o_frac)         // Some(4f)
+```
+
+---
+
+### 7. Anisotropic Displacement Parameters (`AnisoU`, ADP Symmetry & Scalar Conversions)
+
+`AnisoU` implements the full CIF/ITC tensor conventions:
+
+$$
+\beta_{ij} = 2\pi^2 a_i^* a_j^* U_{ij}, \qquad T(\mathbf{h}) = \exp\!\left(-\mathbf{h}^T \boldsymbol{\beta} \mathbf{h}\right), \qquad \boldsymbol{\beta}' = W\boldsymbol{\beta}W^T
+$$
+
+$$
+U_{\text{eq}} = \frac{1}{3} \sum_{i,j=1}^3 U_{ij} a_i^* a_j^* G_{ij} = \frac{1}{6\pi^2}\operatorname{tr}(\boldsymbol{\beta} G), \qquad B_{\text{eq}} = 8\pi^2 U_{\text{eq}}
+$$
+
+```moonbit
+pub fn u_iso_to_b_iso(u_iso : Double) -> Double
+pub fn b_iso_to_u_iso(b_iso : Double) -> Double
+
+pub fn AnisoU::new(
+  u11 : Double, u22 : Double, u33 : Double,
+  u12 : Double, u13 : Double, u23 : Double,
+) -> AnisoU
+
+pub fn AnisoU::from_iso(u_iso : Double, lattice : Lattice) -> AnisoU
+pub fn AnisoU::from_b_iso(b_iso : Double, lattice : Lattice) -> AnisoU
+pub fn AnisoU::to_beta(self : AnisoU, lattice : Lattice) -> FixedArray[Double]
+pub fn AnisoU::from_beta(beta : FixedArray[Double], lattice : Lattice) -> AnisoU
+pub fn AnisoU::u_eq(self : AnisoU, lattice : Lattice) -> Double
+pub fn AnisoU::b_eq(self : AnisoU, lattice : Lattice) -> Double
+pub fn AnisoU::debye_waller(
+  self : AnisoU,
+  lattice : Lattice,
+  h : Int32,
+  k : Int32,
+  l : Int32,
+) -> Double
+pub fn AnisoU::transform(self : AnisoU, op : SymOp, lattice : Lattice) -> AnisoU
+pub fn AnisoU::principal_u(self : AnisoU, lattice : Lattice) -> (Double, Double, Double) raise CrystalError
+pub fn AnisoU::is_positive_definite(self : AnisoU, lattice : Lattice) -> Bool raise CrystalError
+
+pub fn SpaceGroup::site_adp_constraint(
+  self : SpaceGroup,
+  frac : Vec3,
+  tol~ : Double = 1.0e-4,
+) -> SiteAdpConstraint raise CrystalError
+
+pub fn SpaceGroup::symmetrize_adp(
+  self : SpaceGroup,
+  frac : Vec3,
+  u : AnisoU,
+  lattice : Lattice,
+  tol~ : Double = 1.0e-4,
+) -> AnisoU
+```
+
+- `u_iso_to_b_iso(u_iso)` / `b_iso_to_u_iso(b_iso)` — Exact scalar conversions $B = 8\pi^2 U$ and $U = B / (8\pi^2)$.
+- `AnisoU::new(...)` — Direct component constructor in $\text{\AA}^2$.
+- `AnisoU::from_iso(u_iso, lattice)` / `AnisoU::from_b_iso(b_iso, lattice)` — Exact metric-consistent isotropic tensor $U_{ij} = U_{\text{iso}} G^*_{ij} / (a_i^* a_j^*)$ (automatically sets off-diagonal terms in non-orthogonal cells so $\exp(-\mathbf{h}^T\boldsymbol{\beta}\mathbf{h}) = \exp(-8\pi^2 U_{\text{iso}} s^2)$ identically).
+- `to_beta(lattice)` / `AnisoU::from_beta(beta, lattice)` — Converts between CIF $U_{ij}$ ($\text{\AA}^2$) and dimensionless 6-element `FixedArray[Double]` `[b11, b22, b33, b12, b13, b23]`.
+- `u_eq(lattice)` / `b_eq(lattice)` — Hamilton (1959) / Fischer & Tillmanns (1988) equivalent isotropic $U_{\text{eq}}$ and $B_{\text{eq}}$ ($\text{\AA}^2$).
+- `debye_waller(lattice, h, k, l)` — Evaluates $T(h,k,l) = \exp(-\mathbf{h}^T\boldsymbol{\beta}\mathbf{h})$.
+- `transform(op, lattice)` — Rotates the ADP tensor under space-group operation `op` via $\boldsymbol{\beta}' = W\boldsymbol{\beta}W^T$ (applied automatically during `CrystalStructure::expanded_sites`).
+- `principal_u(lattice)` — Ascending eigenvalues $(U_1, U_2, U_3)$ ($\text{\AA}^2$) of the Cartesian tensor $U_{\text{cart}} = (2\pi^2)^{-1} M^T \boldsymbol{\beta} M$.
+- `is_positive_definite(lattice)` — Returns `true` iff all three principal mean-square displacements are strictly positive (physically valid thermal ellipsoid).
+- `SpaceGroup::site_adp_constraint(frac, tol~)` — Computes the exact nullspace basis `beta_basis` (`1..6` free parameters) via $6\times 6$ symmetric eigendecomposition of $\sum_{W \in G_x} (M(W)-I_6)^T(M(W)-I_6)$.
+- `SpaceGroup::symmetrize_adp(frac, u, lattice, tol~)` — Projects `u` onto the site-symmetry-invariant subspace by Reynolds averaging $\boldsymbol{\beta}_{\text{sym}} = \lvert G_x \rvert^{-1} \sum_{W \in G_x} W\boldsymbol{\beta}W^T$.
+
+```moonbit
+let lat = @crystal.Lattice::hexagonal(4.9137, 5.4047)
+let sg = @crystal.SpaceGroup::from_number(152) // P 3_1 2 1 (alpha-quartz)
+let b_val = @crystal.u_iso_to_b_iso(0.01)
+let u_back = @crystal.b_iso_to_u_iso(b_val)
+
+let u_iso = @crystal.AnisoU::from_iso(0.01, lat)
+let u_from_b = @crystal.AnisoU::from_b_iso(b_val, lat)
+let u_raw = @crystal.AnisoU::new(0.012, 0.009, 0.008, 0.004, 0.001, -0.001)
+let beta = u_raw.to_beta(lat)
+let u_rt = @crystal.AnisoU::from_beta(beta, lat)
+let (u1, u2, u3) = u_raw.principal_u(lat)
+let ok = u_raw.is_positive_definite(lat)
+let dw = u_raw.debye_waller(lat, 1, 0, 1)
+
+let si_pos = @crystal.Vec3::new(0.4697, 0.0, 0.0)
+let adp_c = sg.site_adp_constraint(si_pos) // 4 free parameters on 3a
+let u_sym = sg.symmetrize_adp(si_pos, u_raw, lat)
+let u_rot = u_sym.transform(sg.operations[1], lat)
+println("U_eq=\{u_sym.u_eq(lat)}, B_eq=\{u_sym.b_eq(lat)}, pd=\{ok}, free=\{adp_c.num_free_params}")
+```
+
+---
+
+### 8. Sites, Crystal Structures & Periodic Neighbors (`SiteOccupancy`, `Site`, `CrystalStructure`)
+
+```moonbit
+pub fn SiteOccupancy::new(
+  species : Species,
+  occupancy~ : Double = 1.0,
+) -> SiteOccupancy raise CrystalError
+
+pub fn Site::single(
+  label : String,
+  species_str : String,
+  frac : Vec3,
+  occupancy~ : Double = 1.0,
+  b_iso~ : Double = 0.5,
+  aniso_u~ : AnisoU? = None,
+) -> Site raise CrystalError
+
+pub fn Site::mixed(
+  label : String,
+  occupancies : Array[SiteOccupancy],
+  frac : Vec3,
+  b_iso~ : Double = 0.5,
+  aniso_u~ : AnisoU? = None,
+) -> Site raise CrystalError
+
+pub fn Site::with_aniso_u(self : Site, u : AnisoU, lattice : Lattice) -> Site
+pub fn Site::total_occupancy(self : Site) -> Double
+
+pub fn CrystalStructure::new(
+  name : String,
+  lattice : Lattice,
+  space_group : SpaceGroup,
+  asymmetric_sites : Array[Site],
+) -> CrystalStructure
+
+pub fn CrystalStructure::expanded_sites(self : CrystalStructure, tol~ : Double = 1.0e-4) -> Array[Site]
+pub fn CrystalStructure::validate_occupancies(self : CrystalStructure, tol~ : Double = 1.0e-4) -> Unit raise CrystalError
+pub fn CrystalStructure::num_sites(self : CrystalStructure, tol~ : Double = 1.0e-4) -> Int32
+pub fn CrystalStructure::unit_cell_composition(self : CrystalStructure, tol~ : Double = 1.0e-4) -> Map[String, Double]
+pub fn CrystalStructure::unit_cell_molar_mass(self : CrystalStructure, tol~ : Double = 1.0e-4) -> Double
+pub fn CrystalStructure::density_g_cm3(self : CrystalStructure, tol~ : Double = 1.0e-4) -> Double
+
+pub fn CrystalStructure::neighbors(
+  self : CrystalStructure,
+  site_index : Int32,
+  radius : Double,
+  tol~ : Double = 1.0e-4,
+) -> Array[NeighborSite] raise CrystalError
+
+pub fn CrystalStructure::coordination_number(
+  self : CrystalStructure,
+  site_index : Int32,
+  radius : Double,
+  tol~ : Double = 1.0e-4,
+) -> Int32 raise CrystalError
+```
+
+- `SiteOccupancy::new(species, occupancy~)` — Validates non-negative finite occupancy; raises `InvalidStructure` otherwise.
+- `Site::single(...)` / `Site::mixed(...)` — Constructs single-species or disordered mixed-occupancy sites, wrapping `frac` into $[0, 1)^3$.
+- `Site::with_aniso_u(u, lattice)` — Returns a copy with `aniso_u = Some(u)` and `b_iso` synchronized to `u.b_eq(lattice)`.
+- `Site::total_occupancy()` — Sum of occupancies across all species on the site.
+- `CrystalStructure::expanded_sites(tol~)` — Expands all asymmetric sites into the full conventional unit cell:
+  - **3-digit CIF special-position snapping:** Rounded CIF coordinates on special positions (such as `0.333, 0.667` on a 3-fold axis) are snapped to their exact site-symmetry fixed-point average so multiplicity and bond lengths stay exact.
+  - **Orbit-level disorder merging:** Distinct asymmetric-unit entries landing on the same symmetry orbit position are merged into a single mixed-occupancy site with occupancy-weighted `b_iso` and blended/transformed `aniso_u`.
+- `validate_occupancies(tol~)` — Verifies that no expanded (or merged disordered) site has total occupancy exceeding `1.0 + 1e-3`; raises `InvalidStructure` if violated.
+- `num_sites(tol~)`, `unit_cell_composition(tol~)`, `unit_cell_molar_mass(tol~)`, `density_g_cm3(tol~)` — Conventional cell site count, stoichiometry map (element symbol to total occupancy), molar mass ($\text{g/mol}$), and theoretical crystallographic density $\rho = M_{\text{cell}} / (N_A V_{\text{cell}} \times 10^{-24})$ in $\text{g/cm}^3$.
+- `neighbors(site_index, radius, tol~)` / `coordination_number(site_index, radius, tol~)` — Finds all periodic neighbors within `radius` ($\text{\AA}$), sorted by ascending distance (using `Quietcatalpa/kdtree` periodic acceleration for orthogonal cells when `radius < min(a, b, c) / 2`, and exact reciprocal-bounded periodic image search for general triclinic cells).
+
+```moonbit
+let lat = @crystal.Lattice::cubic(4.212)
+let sg = @crystal.SpaceGroup::from_number(225) // Fm-3m
+let mg_occ = @crystal.SiteOccupancy::new(@crystal.Species::parse("Mg2+"), occupancy=0.75)
+let ni_occ = @crystal.SiteOccupancy::new(@crystal.Species::parse("Ni2+"), occupancy=0.25)
+let cat = @crystal.Site::mixed("M1", [mg_occ, ni_occ], @crystal.Vec3::zero())
+  .with_aniso_u(@crystal.AnisoU::from_iso(0.008, lat), lat)
+let o_site = @crystal.Site::single("O1", "O2-", @crystal.Vec3::new(0.5, 0.5, 0.5))
+
+let solid_soln = @crystal.CrystalStructure::new("Mg0.75Ni0.25O", lat, sg, [cat, o_site])
+solid_soln.validate_occupancies()
+let sites = solid_soln.expanded_sites()
+let n_tot = solid_soln.num_sites()                 // 8
+let comp = solid_soln.unit_cell_composition()      // {"Mg": 3.0, "Ni": 1.0, "O": 4.0}
+let mw = solid_soln.unit_cell_molar_mass()
+let rho = solid_soln.density_g_cm3()
+let nbrs = solid_soln.neighbors(0, 2.5)
+let cn = solid_soln.coordination_number(0, 2.5)    // 6
+println("occ=\{cat.total_occupancy()}, sites=\{n_tot}, mw=\{mw}, rho=\{rho}, CN=\{cn}, nbrs=\{nbrs.length()}")
+```
+
+---
+
+### 9. Crystal Chemistry: Bonds, Polyhedra & Bond Valence Sums
+
+```moonbit
+pub fn CrystalStructure::compute_bonds(
+  self : CrystalStructure,
+  cutoff~ : Double = 3.0,
+  min_dist~ : Double = 0.4,
+) -> Array[BondInfo] raise CrystalError
+
+pub fn CrystalStructure::coordination_polyhedron(
+  self : CrystalStructure,
+  site_index : Int32,
+  cutoff~ : Double = 2.6,
+  ligand_element~ : String = "",
+) -> PolyhedronMetrics raise CrystalError
+
+pub fn lookup_bvs_params(sp_a : Species, sp_b : Species) -> (Double, Double)?
+
+pub fn CrystalStructure::bond_valence_sum(
+  self : CrystalStructure,
+  site_index : Int32,
+  cutoff~ : Double = 3.2,
+) -> BvsResult raise CrystalError
+
+pub fn CrystalStructure::bvs_report(
+  self : CrystalStructure,
+  cutoff~ : Double = 3.2,
+) -> Array[BvsResult] raise CrystalError
+```
+
+- `compute_bonds(cutoff~, min_dist~)` — Lists all unique periodic bonds in the expanded cell with lengths in `[min_dist, cutoff]` ($\text{\AA}$).
+- `coordination_polyhedron(site_index, cutoff~, ligand_element~)` — Computes coordination number, Hoppe ECoN, min/mean/max bond length, Baur distortion index $D$, Robinson bond-angle variance $\sigma^2$, and full bond-length / angle arrays around expanded site `site_index` (optionally filtering ligands by element symbol such as `"O"`).
+- `lookup_bvs_params(sp_a, sp_b)` — Order-independent lookup of Brown & Altermatt (1985) / Brese & O'Keeffe (1991) bond-valence parameters `(R0, B)` in $\text{\AA}$ (universal $B = 0.37\,\text{\AA}$ unless specified otherwise).
+- `bond_valence_sum(site_index, cutoff~)` — Computes $V = \sum_j \exp((R_0 - R_{ij}) / B)$ over tabulated oppositely-charged neighbors within `cutoff` ($\text{\AA}$) for expanded site `site_index`.
+- `bvs_report(cutoff~)` — Evaluates BVS validation across every unique site in the asymmetric unit.
+
+```moonbit
+let params = @crystal.lookup_bvs_params(
+  @crystal.Species::parse("Ti4+"),
+  @crystal.Species::parse("O2-"),
+)
+let bonds = rutile.compute_bonds(cutoff=2.2, min_dist=0.5)
+let oct = rutile.coordination_polyhedron(0, cutoff=2.3, ligand_element="O")
+let ti_bvs = rutile.bond_valence_sum(0, cutoff=2.6)
+let report = rutile.bvs_report(cutoff=2.6)
+println(
+  "BVS params=\{params}, bonds=\{bonds.length()}, D=\{oct.distortion_index}, Ti BVS=\{ti_bvs.bvs}, report=\{report.length()}",
 )
 ```
 
-## Exact Symmetry Operations (`SymOp`)
+---
 
-Every symmetry operation is represented exactly as an affine pair $(W, \mathbf{w})$ where `rot : FixedArray[Int32]` is a $3\times 3$ unimodular integer rotation matrix ($\det W = \pm 1$) and `trans : FixedArray[@rational.Rational[Int64]]` is an exact rational translation modulo $1$:
+### 10. Niggli Reduction, Primitive Cell & P1 Symmetry Detection
 
-$$
-\mathbf{x}' = W\mathbf{x} + \mathbf{w} \pmod 1, \qquad \mathbf{h}' = \mathbf{h} W
-$$
-
-| Method | Description |
-| --- | --- |
-| `SymOp::parse_xyz(s)` / `to_xyz()` | Parse and format Jones faithful notation (e.g. `"-x+1/2, y+1/2, -z+1/4"`) |
-| `SymOp::from_ints(rot, num, den)` / `from_rot_trans(rot, trans)` | Construct from integer rotation and rational translation |
-| `SymOp::identity()` / `inversion()` / `translation(tx, ty, tz)` | Standard generators |
-| `compose(other)` / `inverse()` | Exact group product and inverse |
-| `apply_frac(v)` / `apply_frac_wrapped(v)` | Transform fractional coordinates (raw or wrapped to $[0, 1)$) |
-| `apply_hkl(h, k, l)` | Reciprocal-space reflection transformation $\mathbf{h}W$ |
-| `phase_cycles(h, k, l)` / `phase_radians(h, k, l)` | Exact $\mathbf{h}\cdot\mathbf{w}$ in cycles ($\mathbb{Q}$) or radians |
-| `det()` / `trace()` / `is_identity()` / `is_pure_translation()` / `is_inversion_rotation()` | Algebraic classification |
-| `generate_group(ops, max_order?)` | Exact finite group closure |
-
-## All 230 Space Groups (530 ITC Settings) & 3,467 Wyckoff Positions
-
-`moonMatlib/crystal` implements a complete S. R. Hall (1981) / ITC Vol. B Hall symbol engine (`parse_hall_symbol`) together with `spacegroup_table` covering all **530 ITC settings** (origin choices 1 &amp; 2, monoclinic unique axes $a, b, c$ and cell choices 1–3, hexagonal &amp; rhombohedral axes — exhaustively verified across all 530 settings for group closure over all 398,298 operation pairs, centering cosets, Laue orders, and Wyckoff multiplicity divisibility).
-
-### Lookup Constructors
-
-- `SpaceGroup::from_number(number, choice?)` — IT number `1..230` (optional setting choice such as `"1"`, `"2"`, `"H"`, `"R"`, `"b1"`)
-- `SpaceGroup::from_hm(symbol, choice?)` — Hermann–Mauguin symbol (e.g. `"P 4_2/m n m"`, `"Fd-3m"`, `"I41/amd"`)
-- `SpaceGroup::from_hall(hall)` — Explicit Hall symbol (e.g. `"-I 4 2d"`)
-- `SpaceGroup::from_hall_number(hall_number)` — Exact ITC Hall setting number `1..530`
-- `SpaceGroup::from_xyz_ops(xyz_list, number?, hm_symbol?)` — Build directly from explicit CIF symmetry operations
-
-### Wyckoff Identification, Extinctions & Site Constraints
-
-All **3,467 Wyckoff positions** across all 530 settings are built in:
-
-- `sg.wyckoff_positions() -> Array[WyckoffInfo]` — List all Wyckoff orbits for this setting
-- `sg.identify_wyckoff(frac, tol?) -> WyckoffInfo?` — Exact Wyckoff multiplicity, letter, label (`"4a"`, `"8e"`, `"12c"`), site-symmetry symbol, and representative `xyz`
-- `sg.site_symmetry(frac, tol?)` / `sg.site_multiplicity(frac, tol?)` / `sg.expand_position(frac, tol?)`
-- `sg.site_position_constraint(frac, tol?) -> SitePositionConstraint` — Computes the orthogonal basis `free_directions : Array[Vec3]` of symmetry-allowed coordinate shifts for Rietveld refinement
-- `sg.is_systematically_absent(h, k, l) -> Bool` — Exact rational extinction test (zero floating-point error)
-- `sg.equivalent_hkls(h, k, l)` / `sg.multiplicity_hkl(h, k, l)` / `sg.point_group_rotations()` / `sg.laue_rotations()`
+Given an arbitrary, origin-shifted, skewed, or supercell $P1$ structure (for example, directly from a DFT relaxation), `crystal` recovers the reduced cell, primitive cell, full symmetry operations, and standardized ITC space group:
 
 ```moonbit
-let sg = @crystal.SpaceGroup::from_number(227, choice="2") // Fd-3m origin choice 2
-let wyck = sg.identify_wyckoff(@crystal.Vec3::new(0.125, 0.125, 0.125))
-// wyck => Some({ multiplicity: 8, letter: "a", label: "8a", site_symmetry_symbol: "-43m", ... })
+pub fn niggli_reduce(
+  lattice : Lattice,
+  eps_rel~ : Double = 1.0e-5,
+) -> (Lattice, FixedArray[Int32]) raise CrystalError
 
-let absent_200 = sg.is_systematically_absent(2, 0, 0) // true (d-glide extinction)
-let mult_111 = sg.multiplicity_hkl(1, 1, 1)          // 8
+pub fn find_lattice_point_group(
+  lattice : Lattice,
+  symprec~ : Double = 1.0e-3,
+) -> Array[FixedArray[Int32]] raise CrystalError
+
+pub fn find_symmetry_operations(
+  structure : CrystalStructure,
+  symprec~ : Double = 1.0e-3,
+) -> Array[SymOp] raise CrystalError
+
+pub fn find_primitive_cell(
+  structure : CrystalStructure,
+  symprec~ : Double = 1.0e-3,
+) -> (CrystalStructure, FixedArray[Double]) raise CrystalError
+
+pub fn detect_space_group(
+  structure : CrystalStructure,
+  symprec~ : Double = 1.0e-3,
+) -> SymmetryDataset raise CrystalError
+
+pub fn CrystalStructure::symmetrize(
+  self : CrystalStructure,
+  symprec~ : Double = 1.0e-3,
+) -> CrystalStructure raise CrystalError
 ```
 
-## Anisotropic Displacement Parameters (`AnisoU`)
-
-`AnisoU` stores the symmetric CIF tensor $(U_{11}, U_{22}, U_{33}, U_{12}, U_{13}, U_{23})$ in $\text{\AA}^2$ and converts exactly to and from the dimensionless crystallographic $\beta_{ij}$ tensor:
-
-$$
-\beta_{ij} = 2\pi^2 a_i^* a_j^* U_{ij}, \qquad T(\mathbf{h}) = \exp\!\left(-\mathbf{h}^T \boldsymbol{\beta} \mathbf{h}\right), \qquad U_{\text{eq}} = \frac{1}{3} \sum_{i,j} U_{ij} a_i^* a_j^* \mathbf{a}_i \cdot \mathbf{a}_j
-$$
-
-- Constructors: `AnisoU::new(u11, u22, u33, u12, u13, u23)`, `AnisoU::from_iso(u_iso, lat)`, `AnisoU::from_b_iso(b_iso, lat)`, `AnisoU::from_beta(beta, lat)`
-- Conversions &amp; diagnostics: `to_beta(lat)`, `u_eq(lat)`, `b_eq(lat)`, `principal_u(lat)`, `is_positive_definite(lat)`, `debye_waller(lat, h, k, l)`
-- Symmetry transforms &amp; constraints:
-  - `aniso.transform(op, lat)` — Exact tensor rotation $\boldsymbol{\beta}' = W \boldsymbol{\beta} W^T$ (applied automatically during `CrystalStructure::expanded_sites()`)
-  - `sg.site_adp_constraint(frac, tol?) -> SiteAdpConstraint` — Derives the exact nullspace basis `beta_basis` of symmetry-allowed anisotropic tensor variations at a Wyckoff position
-  - `sg.symmetrize_adp(frac, u, lat, tol?) -> AnisoU` — Reynolds average over the site-symmetry group
-- Scalar conversions: `u_iso_to_b_iso(u)` ($B = 8\pi^2 U$) and `b_iso_to_u_iso(b)`.
-
-## Niggli Reduction & P1 Space-Group Auto-Detection
-
-Given an arbitrary, origin-shifted, non-standard, or supercell $P1$ structure (e.g., from a DFT relaxation), `crystal` recovers the exact crystallographic space group and standardized conventional unit cell:
-
-- `niggli_reduce(lat, eps_rel?) -> (Lattice, FixedArray[Int32])` — Krivy–Gruber / Grosse-Kunstleve Niggli reduction returning the reduced cell and integer change-of-basis matrix
-- `find_primitive_cell(struct, symprec?) -> (CrystalStructure, FixedArray[Double])` — Integer Hermite Normal Form (HNF) primitive-cell extraction
-- `find_lattice_point_group(lat, symprec?) -> Array[FixedArray[Int32]]` — Bravais lattice holohedry search
-- `find_symmetry_operations(struct, symprec?) -> Array[SymOp]` — Full P1 symmetry finder
-- `detect_space_group(struct, symprec?) -> SymmetryDataset` — 32 point-group classification + Smith Normal Form origin-shift solver identifying the exact ITC space group (`number`, `hall_number`, `hm_symbol`, `point_group`, `basis_transform`, `origin_shift`, `standard_lattice`, `equivalent_atoms`, `asymmetric_sites`, `wyckoff_labels`)
-- `struct.symmetrize(symprec?) -> CrystalStructure` — Returns a standardized structure with the detected `SpaceGroup` and asymmetric unit
+- `niggli_reduce(lattice, eps_rel~)` — Krivy–Gruber / Grosse-Kunstleve Niggli reduction returning `(reduced_lattice, P)` with unimodular integer matrix $P$ ($\det P = +1$, column convention: $M_{\text{red}} = P^T M$, $\mathbf{x}_{\text{red}} = P^{-1}\mathbf{x}$).
+- `find_lattice_point_group(lattice, symprec~)` — Finds all unimodular integer rotations/reflections preserving the metric tensor $W^T G W = G$ within `symprec` ($\text{\AA}$) — the Bravais lattice holohedry (order 2, 4, 8, 12, 16, 24, or 48).
+- `find_symmetry_operations(structure, symprec~)` — Finds all affine symmetry operations $(W, \mathbf{w})$ mapping `structure` onto itself within `symprec` ($\text{\AA}$).
+- `find_primitive_cell(structure, symprec~)` — Extracts the Niggli-reduced primitive cell by detecting pure centering/supercell translations and applying integer Hermite Normal Form (HNF), returning `(primitive_structure, P_prim)` where $\det P_{\text{prim}} = 1 / \text{multiplicity}$.
+- `detect_space_group(structure, symprec~)` — Performs 32-point-group classification and Smith Normal Form (SNF) exact origin-shift determination to identify the ITC space group, returning a full `SymmetryDataset`.
+- `CrystalStructure::symmetrize(symprec~)` — Convenience method returning a clean standardized `CrystalStructure` with the detected `SpaceGroup` and symmetry-averaged asymmetric unit.
 
 ```moonbit
-let ds = @crystal.detect_space_group(p1_structure, symprec=1.0e-3)
-let std_struct = p1_structure.symmetrize(symprec=1.0e-3)
+let (red_lat, p_niggli) = @crystal.niggli_reduce(p1_struct.lattice, eps_rel=1.0e-5)
+let holohedry = @crystal.find_lattice_point_group(red_lat, symprec=1.0e-3)
+let ops = @crystal.find_symmetry_operations(p1_struct, symprec=1.0e-3)
+let (prim, p_prim) = @crystal.find_primitive_cell(p1_struct, symprec=1.0e-3)
+let ds = @crystal.detect_space_group(p1_struct, symprec=1.0e-3)
+let std_struct = p1_struct.symmetrize(symprec=1.0e-3)
+println(
+  "Holohedry=\{holohedry.length()}, ops=\{ops.length()}, prim_sites=\{prim.num_sites()}, SG=\{ds.hm_symbol}, std=\{std_struct.name}",
+)
 ```
 
-## Crystal Chemistry: Neighbors, Polyhedra & Bond Valence Sums
+---
 
-`CrystalStructure` exposes periodic neighbor analysis (accelerated by `Quietcatalpa/kdtree` with exact triclinic periodic images), coordination polyhedron distortion metrics, and Bond Valence Sum (BVS) validation:
+### 11. Multi-Format Structure I/O (CIF 1.1, VASP POSCAR, Quantum ESPRESSO, EXTXYZ)
 
-- `compute_bonds(cutoff?, min_dist?) -> Array[BondInfo]`
-- `neighbors(site_index, cutoff, tol?) -> Array[NeighborSite]` and `coordination_number(site_index, cutoff, tol?)`
-- `coordination_polyhedron(site_index, cutoff?, ligand_element?) -> PolyhedronMetrics` — Computes coordination number, Hoppe effective coordination number (`effective_cn`), mean/min/max bond lengths, Baur distortion index $D$ (`distortion_index`), and Robinson angle variance $\sigma^2$ (`angle_variance`)
-- `bond_valence_sum(site_index, cutoff?) -> BvsResult` and `bvs_report(cutoff?) -> Array[BvsResult]` — Evaluates $V_i = \sum_j \exp\!\left((R_0 - r_{ij}) / B\right)$ using Brown–Altermatt / Brese–O'Keeffe parameters (`lookup_bvs_params(cation, anion)`)
-- Bulk properties: `expanded_sites(tol?)`, `num_sites(tol?)`, `unit_cell_composition(tol?)`, `unit_cell_molar_mass(tol?)`, `density_g_cm3(tol?)`, `wyckoff_infos(tol?)`, `wyckoff_labels(tol?)`
+#### CIF 1.1
 
-## Multi-Format Structure I/O
+```moonbit
+pub fn parse_cif(input : String) -> Array[CifBlock] raise CrystalError
+pub fn parse_cif_number(s : String) -> Double raise CrystalError
+pub fn CrystalStructure::from_cif_block(block : CifBlock) -> CrystalStructure raise CrystalError
+pub fn CrystalStructure::from_cif(input : String) -> CrystalStructure raise CrystalError
+pub fn parse_cif_structures(input : String) -> Array[CrystalStructure] raise CrystalError
+pub fn CrystalStructure::to_cif(self : CrystalStructure) -> String
+```
 
-Read and write crystallographic and atomistic DFT formats seamlessly:
+- `parse_cif(input)` — Low-level CIF 1.1 tokenizer and block parser returning all `data_` blocks as `Array[CifBlock]`.
+- `parse_cif_number(s)` — Parses CIF numeric tokens, stripping trailing estimated standard deviation (ESD) parentheses such as `"5.4309(5)"` $\to$ `5.4309`. Raises `InvalidCif` for `"."`, `"?"`, or non-numeric strings.
+- `CrystalStructure::from_cif_block(block)` / `CrystalStructure::from_cif(input)` / `parse_cif_structures(input)` — Converts one or all CIF blocks into `CrystalStructure` values. Space-group resolution follows strict ITC priority:
+  1. Explicit `_space_group_symop_operation_xyz` / `_symmetry_equiv_pos_as_xyz` loop (matched against the 530-setting ITC table using any `_space_group_name_Hall` hint to preserve exact `hall_number`),
+  2. Hall symbol (`_space_group_name_Hall`),
+  3. Hermann–Mauguin symbol (`_space_group_name_H-M_alt` / `_symmetry_space_group_name_H-M`), with automatic **rhombohedral `H`/`R` metric inference** (hexagonal $a \approx b, \alpha \approx \beta \approx 90^\circ, \gamma \approx 120^\circ$ vs. rhombohedral $a \approx b \approx c, \alpha \approx \beta \approx \gamma \ne 120^\circ$) and **monoclinic unique-axis inference** ($a/b/c$),
+  4. IT number (`_space_group_IT_number`) with the same rhombohedral `H`/`R` metric inference,
+  5. Default $P1$.
+  Also reads `_atom_site_occupancy`, `_atom_site_B_iso_or_equiv` / `_atom_site_U_iso_or_equiv`, and `_atom_site_aniso_U_*` / `_atom_site_aniso_B_*` loops.
+- `CrystalStructure::to_cif()` — Serializes the asymmetric unit with `_space_group_IT_number`, `_space_group_name_H-M_alt`, `_space_group_name_Hall`, explicit `_space_group_symop_operation_xyz`, `_atom_site_symmetry_multiplicity` and `_atom_site_Wyckoff_symbol` (after special-position snapping), unique labels for disordered mixed sites, and `_atom_site_aniso_U_*` when ADPs are present — guaranteeing lossless round-trip preservation of `hall_number` and Wyckoff labels.
 
-| Format | Reader | Writer | Highlights |
-| --- | --- | --- | --- |
-| **CIF 1.1** | `CrystalStructure::from_cif`, `parse_cif`, `parse_cif_structures` | `to_cif()` | Space-group ops, `_atom_site_Wyckoff_symbol`, `_atom_site_aniso_*`, ESD numbers (`parse_cif_number`) |
-| **VASP POSCAR / CONTCAR** | `CrystalStructure::from_poscar(text, species_override?)` | `to_poscar(cartesian?)` | VASP 4/5 species headers, Direct &amp; Cartesian coordinates |
-| **Quantum ESPRESSO `pw.x`** | `CrystalStructure::from_qe_input`, `from_qe_output` | `to_qe_input(calculation?, ecutwfc?, ecutrho?, kpoints?)` | `CELL_PARAMETERS` / `ATOMIC_POSITIONS`, `vc-relax` final geometry |
-| **Extended XYZ (`EXTXYZ`)** | `CrystalStructure::from_extxyz` | `to_extxyz()` | `Lattice="..."` property headers and periodic coordinates |
+#### VASP `POSCAR` / `CONTCAR`
+
+```moonbit
+pub fn CrystalStructure::from_poscar(
+  input : String,
+  species_override~ : Array[String] = [],
+) -> CrystalStructure raise CrystalError
+
+pub fn CrystalStructure::to_poscar(
+  self : CrystalStructure,
+  cartesian~ : Bool = false,
+) -> String
+```
+
+- `from_poscar(input, species_override~)` — Parses VASP 4 and VASP 5 `POSCAR`/`CONTCAR` into a $P1$ structure. Supports positive scaling factors, negative target-volume scaling, optional `Selective dynamics`, and `Direct` or `Cartesian` coordinates. Pass `species_override` for VASP 4 files lacking an element-symbol line.
+- `to_poscar(cartesian~)` — Expands the structure to the full conventional unit cell and writes VASP 5 format (`Direct` by default, or `Cartesian` when `cartesian=true`).
+
+#### Quantum ESPRESSO `pw.x`
+
+```moonbit
+pub fn CrystalStructure::from_qe_input(input : String) -> CrystalStructure raise CrystalError
+pub fn CrystalStructure::from_qe_output(input : String) -> CrystalStructure raise CrystalError
+pub fn CrystalStructure::to_qe_input(
+  self : CrystalStructure,
+  calculation~ : String = "scf",
+  ecutwfc~ : Double = 60.0,
+  ecutrho~ : Double = 480.0,
+  kpoints~ : (Int32, Int32, Int32) = (6, 6, 6),
+) -> String
+```
+
+- `from_qe_input(input)` — Parses `pw.x` input files (`.in` / `.pwi`) into a $P1$ `CrystalStructure`. Supports `ibrav = 0` (`CELL_PARAMETERS` in `angstrom`, `bohr`, or `alat`), all standard Bravais lattice codes **`ibrav = 1..14`** including signed variants **`-3, -5, -9, -12, -13`** matching Quantum ESPRESSO `Modules/latgen.f90` & `abc2celldm.f90` (via either `celldm(1..6)` or `A, B, C, cosAB, cosAC, cosBC`), and `ATOMIC_POSITIONS` in `crystal`, `angstrom`, `bohr`, or `alat`.
+- `from_qe_output(input)` — Extracts the final relaxed geometry from a Quantum ESPRESSO `pw.x` `relax` or `vc-relax` stdout log.
+- `to_qe_input(calculation~, ecutwfc~, ecutrho~, kpoints~)` — Writes a ready-to-run `pw.x` input with `ibrav = 0`, `CELL_PARAMETERS (angstrom)`, and `ATOMIC_POSITIONS (crystal)` for the expanded unit cell.
+
+#### Extended XYZ (`EXTXYZ`)
+
+```moonbit
+pub fn CrystalStructure::from_extxyz(input : String) -> CrystalStructure raise CrystalError
+pub fn CrystalStructure::to_extxyz(self : CrystalStructure) -> String
+```
+
+- `from_extxyz(input)` — Parses ASE/OVITO Extended XYZ (reading the 9-number `Lattice="..."` basis matrix from the comment line) or plain XYZ (automatically wrapping non-periodic atoms in an orthorhombic box with $10\,\text{\AA}$ vacuum padding).
+- `to_extxyz()` — Exports the expanded unit cell as ASE/OVITO-compatible `EXTXYZ` with `Lattice="..." Properties=species:S:1:pos:R:3 pbc="T T T"`.
+
+```moonbit
+// CIF 1.1 low-level & high-level I/O
+let blocks = @crystal.parse_cif(cif_text)
+let a_val = @crystal.parse_cif_number("5.4309(5)") // 5.4309
+let s_block = @crystal.CrystalStructure::from_cif_block(blocks[0])
+let s_all = @crystal.parse_cif_structures(cif_text)
+let cif_out = s_block.to_cif()
+
+// VASP POSCAR (VASP 5 & VASP 4 with species_override)
+let poscar_cart = s_block.to_poscar(cartesian=true)
+let from_v5 = @crystal.CrystalStructure::from_poscar(poscar_cart)
+let from_v4 = @crystal.CrystalStructure::from_poscar(vasp4_text, species_override=["Si"])
+
+// Quantum ESPRESSO pw.x
+let qe_in = s_block.to_qe_input(calculation="vc-relax", ecutwfc=80.0, ecutrho=640.0, kpoints=(8, 8, 8))
+let from_qe_in = @crystal.CrystalStructure::from_qe_input(qe_in)
+let from_qe_out = @crystal.CrystalStructure::from_qe_output(qe_stdout_log)
+
+// Extended XYZ
+let xyz_text = s_block.to_extxyz()
+let from_xyz = @crystal.CrystalStructure::from_extxyz(xyz_text)
+```
 
 <Aside type="tip">
-  Pair `CrystalStructure::from_poscar` or `from_qe_output` with `.symmetrize()` to automatically detect the space group and Wyckoff sites of a DFT-relaxed structure before exporting a standard CIF or running Rietveld refinement.
+  Pair `CrystalStructure::from_poscar`, `from_qe_output`, or `from_extxyz` with `.symmetrize(symprec=1.0e-3)` to recover the exact ITC space group, Hall setting, and Wyckoff positions of a DFT-relaxed $P1$ structure before exporting a standard CIF or running Rietveld refinement.
 </Aside>

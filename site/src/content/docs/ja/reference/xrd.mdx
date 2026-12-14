@@ -1,157 +1,1465 @@
 ---
 title: xrd — リートベルト・Le Bail・RSM・PDF
-description: ks250206/moonMatlib/xrd パッケージの完全リファレンス。Waasmaier-Kirfel 散乱因子、粉末回折、単相・多相リートベルト精密化（等方・異方性 Uij・Hill-Howard 定量）、Le Bail 分解、Scherrer・Williamson-Hall、2D 逆格子空間マッピング（RSM）、X線 PDF G(r)、XY/XRDML パーサ。
+description: ks250206/moonMatlib/xrd パッケージの完全 API リファレンス。Waasmaier-Kirfel 散乱因子、異常分散と Bijvoet 対平均、粉末回折シミュレーション、単相・多相リートベルト精密化（異方性 ADP・縮小部分行列 ESD・Hill-Howard 定量）、Le Bail 分解、Scherrer・Williamson-Hall 微細組織解析、一般格子 2D RSM・エピタキシャル緩和、X線 PDF G(r)、XY/XRDML パーサ。
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-`ks250206/moonMatlib/xrd` は、粉末 X 線回折の運動学的シミュレーションから空間群拘束付き単相・多相リートベルト精密化、Le Bail 全パターン分解、結晶子サイズ・格子歪み解析、エピタキシャル薄膜の 2D 逆格子空間マッピング（RSM）、全散乱 X 線対分布関数（PDF）$G(r)$ までを網羅する回折解析エンジンです。
+**パッケージ:** `ks250206/moonMatlib/xrd`
+
+`ks250206/moonMatlib/xrd` は、`ks250206/moonMatlib/crystal`、`yyyt0807/curvefit`、`Qjoy127/moonspectralprep` 上に構築された粉末・エピタキシャル X 線回折解析エンジンです。Waasmaier–Kirfel 散乱因子と異常分散（Bijvoet 対平均）、降順・未整列 $2\theta$ 配列対応と面積保存型 Rietveld 非対称プロファイル、空間群拘束付き単相・多相**リートベルト精密化**（異方性 $U_{ij}$ ADP、`profile_eta1`、縮小部分行列 ESD）、**Hill–Howard** 多相定量分析、**Le Bail** 全パターン分解、**Scherrer・Williamson–Hall** 微細組織解析、全 7 晶系対応 **2D 逆格子空間マッピング（RSM）**・エピタキシャル緩和解析、全散乱 **X 線対分布関数（PDF）$G(r)$**、および **XY / XYE / XRDML** 実験データパーサをすべて純粋 MoonBit で提供します。
 
 ## 対応ターゲット・対応 OS
 
 | ターゲット | 対応 | 動作環境・備考 |
 | :--- | :---: | :--- |
-| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
+| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（純粋 MoonBit、外部 C FFI 不要） |
 | **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム |
 | **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
-| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
+| **`native`** | ✅ | **Linux** (x86_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86_64) |
 
-## 1. Waasmaier-Kirfel 散乱因子と粉末回折エンジン
-
-210 種類の中性原子・イオンに対する Waasmaier & Kirfel (1995) の 5 ガウス近似表（`lookup_form_factor`）と異常分散補正 $(f', f'')$（`AnomalousDispersion`）を用いて複素構造因子 $F_{hkl}$ を計算します。
-
-$$
-f_0(s) = \sum_{i=1}^{5} a_i \exp(-b_i s^2) + c, \qquad F_{hkl} = \sum_j o_j \left(f_{0,j}(s) + f'_j + i f''_j\right) T_j(\mathbf{h}) \exp\!\left(2\pi i\, \mathbf{h}\cdot \mathbf{f}_j\right)
-$$
-
-ここで $T_j(\mathbf{h})$ は等方性（$\exp(-B_{\text{iso}} s^2)$）または異方性（`AnisoU::debye_waller`）のデバイ・ワラー因子です。
-
-- **線源（`Radiation`）**: `CuKa1`, `CuKa2`, `CuKa`（$K\alpha_1 + K\alpha_2$ 二重線）, `MoKa1`, `MoKa`, `CoKa1`, `FeKa1`, `Custom(lambda)`, `Doublet(l1, l2, ratio)`
-- **回折設定（`DiffractionConfig`）**: 角度範囲、モノクロメータ角によるローレンツ偏光因子（`lorentz_polarization`）、March-Dollase 選択配向（`PreferredOrientation::new(h, k, l, r)`）、異常分散マップ
-- **プロファイル関数（`ProfileParams`）**:
-  - `ProfileParams::pseudo_voigt(u?, v?, w?, eta0?, eta1?, asymmetry?, cutoff_fwhm?)` — Caglioti 関数 $H^2 = U\tan^2\theta + V\tan\theta + W$＋低角非対称性
-  - `ProfileParams::tch(u?, v?, w?, x?, y?, asymmetry?, cutoff_fwhm?)` — Thompson-Cox-Hastings 擬 Voigt（ガウス・ローレンツ幅を物理的に分離）
-- **バックグラウンド**: `BackgroundParams::chebyshev(coeffs)`、`BackgroundParams::constant(val)`、および `estimate_background_snip`（SNIP 非線形反復ピーククリッピング）
-
-## 2. 単相・多相リートベルト精密化と Hill-Howard 定量
-
-`yyyt0807/curvefit` の境界付き重み付き Levenberg-Marquardt 法により、観測パターン $y_{\text{obs}}$ に対する重み付き残差平方和 $\sum_i w_i (y_{\text{obs},i} - y_{\text{calc},i})^2$ を最小化します。
-
-### 空間群・サイト対称性の自動拘束
-
-- **晶系別格子定数拘束**: 立方晶（$a$ のみ）、正方・六方晶（$a, c$）、直方晶（$a, b, c$）、単斜晶（$a, b, c, \beta$）、三斜晶（全 6 変数）を自動構築。
-- **特殊位置座標拘束**: `SpaceGroup::site_position_constraint` により対称要素上の原子が許容される自由方向のみを精密化。
-- **異方性温度因子拘束（`refine_aniso_u=true`）**: `SpaceGroup::site_adp_constraint` により各 Wyckoff サイトの独立 $\beta_{ij}$ 基底係数のみを精密化し、正定値性と対称性を厳密に保持。
-
-### Hill-Howard 多相定量分析
-
-多相リートベルト（`refine_multiphase_rietveld`）では、各相 $p$ のスケール因子 $S_p$、単位胞質量 $Z_p M_p$、単位胞体積 $V_p$ から重量分率（`weight_percent`）と体積分率（`volume_percent`）を自動算出します（単体関数 `hill_howard_quantification` / 逆算関数 `scales_from_weight_fractions` も提供）。
-
-$$
-W_p = \frac{S_p (Z M)_p V_p}{\sum_k S_k (Z M)_k V_k} \times 100\ \text{wt.\%}
-$$
+## クイックスタート
 
 ```moonbit
-// 多相リートベルト精密化の例（P25 TiO2: Anatase + Rutile）
-let mp_res = @xrd.refine_multiphase_rietveld(
+// 1. ルチル型 TiO2 (P4_2/mnm, #136) の Cu Kα 粉末回折パターンをシミュレーション
+let rutile = @crystal.CrystalStructure::new(
+  "Rutile",
+  @crystal.Lattice::tetragonal(4.5937, 2.9587),
+  @crystal.SpaceGroup::from_number(136),
   [
-    @xrd.PhaseSpec::new(
-      "Anatase", anatase, prof_an,
-      initial_scale=init_scales[0], refine_lattice=true,
-    ),
-    @xrd.PhaseSpec::new(
-      "Rutile", rutile, prof_ru,
-      initial_scale=init_scales[1], refine_lattice=true,
-    ),
+    @crystal.Site::single("Ti1", "Ti", @crystal.Vec3::new(0.0, 0.0, 0.0), b_iso=0.5),
+    @crystal.Site::single("O1", "O", @crystal.Vec3::new(0.305, 0.305, 0.0), b_iso=0.8),
   ],
-  grid,
-  obs_y,
-  cfg,
-  @xrd.BackgroundParams::chebyshev([280.0, 0.0, 0.0]),
-  initial_zero_shift=0.0,
+)
+let grid = @xrd.two_theta_grid(20.0, 80.0, 0.05)
+let cfg = @xrd.DiffractionConfig::default(radiation=@xrd.CuKa, two_theta_min=20.0, two_theta_max=80.0)
+let prof = @xrd.ProfileParams::tch(u=0.02, v=-0.01, w=0.012, x=0.04, y=0.015)
+let bg = @xrd.BackgroundParams::chebyshev([120.0, -25.0, 8.0])
+let sim = @xrd.simulate_pattern(rutile, grid, cfg, prof, background=bg, scale=0.05)
+
+// 2. 空間群拘束付き単相リートベルト精密化を実行
+let flags = @xrd.RefinementFlags::basic(
+  refine_scale=true,
   refine_zero_shift=true,
   refine_background=true,
+  refine_lattice=true,
+  refine_profile_w=true,
+  refine_profile_eta=true,
+  refine_positions=true,
 )
-for ph in mp_res.phases {
-  println("\{ph.name}: \{ph.weight_percent} wt.% (\{ph.volume_percent} vol.%)")
-}
-println("Rwp = \{mp_res.metrics.r_wp} %, Rp = \{mp_res.metrics.r_p} %, GOF = \{mp_res.metrics.gof}")
+let fit = @xrd.refine_rietveld(
+  rutile,
+  sim.two_theta,
+  sim.intensity,
+  cfg,
+  prof,
+  bg,
+  initial_scale=0.04,
+  flags=flags,
+  options=@xrd.RietveldOptions::default(max_iterations=80),
+)
+println("Rwp = \{fit.metrics.r_wp} %, Rp = \{fit.metrics.r_p} %, GOF = \{fit.metrics.gof}")
 ```
-
-### 評価指標（`RietveldMetrics`）
-
-- $R_p$（`r_p`）、重み付き $R_{wp}$（`r_wp`）、期待値 $R_{\exp}$（`r_exp`）、適合度 $\text{GOF} = R_{wp}/R_{\exp}$（`gof`）、$\chi^2 = \text{GOF}^2$（`chi_sq`）および各精密化パラメータの標準不確かさ `parameter_esds`。
 
 <figure class="figure-card">
   <img src="/moonMatlib/figures/rietveld_xps.svg" alt="P25 TiO2 多相リートベルト精密化（パネル a）と XPS（パネル b）" />
   <figcaption>多相リートベルト精密化（パネル a）の出力例。実測・計算・差分・各相寄与シェーディング・Bragg ティックマーク・hkl ラベル・wt.% と Rwp/GOF 統計ボックスを自動描画します。</figcaption>
 </figure>
 
-## 3. Le Bail 全パターン分解
+---
 
-結晶構造モデル（原子座標）が未知の段階でも、格子定数と空間群のみからプロファイルパラメータ・格子定数・背景・各反射の積分強度 $|F_{hkl}|^2$ を抽出する **Le Bail (1988)** 法（`refine_lebail`）を備えています。
+## エラー型
+
+### `XrdError`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) suberror XrdError {
+  UnknownScatterer(String)
+  InvalidRadiation(String)
+  InvalidRange(String)
+  InvalidProfile(String)
+  RefinementFailed(String)
+}
+```
+
+| バリアント | 発生条件 |
+| :--- | :--- |
+| `UnknownScatterer(String)` | Waasmaier–Kirfel (1995) 散乱因子テーブルに未登録の元素・イオン種。 |
+| `InvalidRadiation(String)` | `Radiation::Custom` / `Radiation::Doublet` における非正の波長または負の強度比。 |
+| `InvalidRange(String)` | 空または不正な $2\theta$・$d_{\min}$・$Q$・PDF $r$・RSM グリッド、あるいは不正な XY / XRDML 入力。 |
+| `InvalidProfile(String)` | 不正なピーク幅・FWHM・非対称性・幅補正・SNIP パラメータ。 |
+| `RefinementFailed(String)` | リートベルト・多相リートベルト・Le Bail の設定不正（配列長不一致、自由パラメータ 0 個等）または非線形ソルバの失敗。 |
+
+---
+
+## 型リファレンス
+
+### 線源・散乱因子・反射型
+
+#### `Radiation`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) enum Radiation {
+  CuKa1
+  CuKa2
+  CuKa
+  MoKa1
+  MoKa
+  CoKa1
+  FeKa1
+  Custom(Double)
+  Doublet(Double, Double, Double)
+}
+```
+
+| バリアント | 波長（$\text{\AA}$） | 説明 |
+| :--- | :--- | :--- |
+| `CuKa1` | `1.540598` | 単色 Cu $K\alpha_1$ |
+| `CuKa2` | `1.544426` | 単色 Cu $K\alpha_2$ |
+| `CuKa` | `1.540598` ($w=1.0$) + `1.544426` ($w=0.5$) | Cu $K\alpha_1 / K\alpha_2$ 二重線 |
+| `MoKa1` | `0.709300` | 単色 Mo $K\alpha_1$ |
+| `MoKa` | `0.709300` ($w=1.0$) + `0.713590` ($w=0.5$) | Mo $K\alpha_1 / K\alpha_2$ 二重線 |
+| `CoKa1` | `1.788965` | 単色 Co $K\alpha_1$ |
+| `FeKa1` | `1.936042` | 単色 Fe $K\alpha_1$ |
+| `Custom(Double)` | `lambda` | 任意の単色波長（放射光等） |
+| `Doublet(Double, Double, Double)` | `(lambda1, lambda2, ratio2_over_1)` | 任意の 2 波長二重線と相対強度比 $I_2 / I_1$ |
+
+#### `FormFactorCoeffs`
+
+Waasmaier & Kirfel (1995) の 5 ガウス原子 X 線散乱因子係数（$f_0(s) = \sum_{i=1}^5 a_i e^{-b_i s^2} + c$）。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct FormFactorCoeffs {
+  label : String
+  a : FixedArray[Double]
+  b : FixedArray[Double]
+  c : Double
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `label` | `String` | 散乱体ラベル（例: `"Ti4+"`, `"O2-"`, `"Si"`）。 |
+| `a` | `FixedArray[Double]` | 5 個のガウス振幅 $a_1 \dots a_5$（電子数単位）。 |
+| `b` | `FixedArray[Double]` | 5 個のガウス減衰係数 $b_1 \dots b_5$（$\text{\AA}^2$）。 |
+| `c` | `Double` | 定数項 $c$（電子数単位）。 |
+
+#### `AnomalousDispersion`
+
+化学種ごとの異常分散補正 $(f', f'')$ を表し、原子散乱因子を $f(s) = f_0(s) + f' + i f''$ とします。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct AnomalousDispersion {
+  f_prime : Double
+  f_double_prime : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `f_prime` | `Double` | $e^-$ | 実部異常分散項 $f'$。 |
+| `f_double_prime` | `Double` | $e^-$ | 虚部吸収項 $f''$。非中心対称結晶で $f'' \ne 0$ のとき、`evaluate_reflections` は Bijvoet 対 $(\lvert F(hkl) \rvert^2 + \lvert F(\bar{h}\bar{k}\bar{l}) \rvert^2)/2$ を自動平均します。 |
+
+#### `PreferredOrientation`
+
+優先配向面 $(h, k, l)$ に対する March–Dollase 一軸選択配向モデルです。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct PreferredOrientation {
+  h : Int32
+  k : Int32
+  l : Int32
+  r : Double
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `h`, `k`, `l` | `Int32` | 優先配向面のミラー指数 $(h, k, l)$。 |
+| `r` | `Double` | March–Dollase 係数: $r = 1$ 等方、$r < 1$ 板状晶癖、$r > 1$ 針状晶癖。 |
+
+#### `ReflectionIndex`
+
+対称独立なラウエ反射指数と多重度です。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct ReflectionIndex {
+  h : Int32
+  k : Int32
+  l : Int32
+  multiplicity : Int32
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `h`, `k`, `l` | `Int32` | ラウエ等価反射族の代表ミラー指数。 |
+| `multiplicity` | `Int32` | 粉末回折多重度 $m_{hkl}$。 |
+
+#### `Reflection`
+
+特定波長で評価された粉末ブラッグ反射の完全な計算結果です。
+
+```moonbit
+#derive(@debug.Debug)
+pub struct Reflection {
+  h : Int32
+  k : Int32
+  l : Int32
+  d_spacing : Double
+  two_theta : Double
+  sin_theta_over_lambda : Double
+  multiplicity : Int32
+  f_re : Double
+  f_im : Double
+  f_sq : Double
+  lp_factor : Double
+  pref_orient : Double
+  intensity : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `h`, `k`, `l` | `Int32` | — | ミラー指数。 |
+| `d_spacing` | `Double` | $\text{\AA}$ | 格子面間隔 $d_{hkl}$。 |
+| `two_theta` | `Double` | $\text{deg}$ | ブラッグ角 $2\theta$。 |
+| `sin_theta_over_lambda` | `Double` | $\text{\AA}^{-1}$ | 散乱変数 $s = \sin\theta / \lambda = 1/(2 d_{hkl})$。 |
+| `multiplicity` | `Int32` | — | 粉末多重度 $m_{hkl}$。 |
+| `f_re`, `f_im` | `Double` | $e^-$ | 複素構造因子 $F(hkl)$ の実部・虚部。 |
+| `f_sq` | `Double` | $(e^-)^2$ | 粉末平均構造因子二乗 $\lvert F \rvert^2$（$f'' \ne 0$ 時は Bijvoet 対平均）。 |
+| `lp_factor` | `Double` | — | ローレンツ偏光因子 $\text{LP}(\theta)$。 |
+| `pref_orient` | `Double` | — | March–Dollase 選択配向因子 $P_{hkl}$。 |
+| `intensity` | `Double` | — | 積分反射強度 $I_{hkl} = m_{hkl} \cdot \text{LP} \cdot \lvert F \rvert^2 \cdot P_{hkl}$。 |
+
+#### `DiffractionConfig`
+
+回折条件の全体設定です。
+
+```moonbit
+#derive(@debug.Debug)
+pub struct DiffractionConfig {
+  radiation : Radiation
+  two_theta_min : Double
+  two_theta_max : Double
+  monochromator_2theta : Double?
+  preferred_orientation : PreferredOrientation?
+  anomalous : Map[String, AnomalousDispersion]
+  min_f_sq : Double
+}
+```
+
+| フィールド | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `radiation` | `Radiation` | `CuKa1` | X 線線源（単色または二重線）。 |
+| `two_theta_min`, `two_theta_max` | `Double` | `5.0`, `90.0` | 反射生成範囲 $2\theta$（度）。 |
+| `monochromator_2theta` | `Double?` | `None` | 任意のモノクロメータ回折角 $2\theta_m$（度）。`None` で無偏光 Bragg–Brentano。 |
+| `preferred_orientation` | `PreferredOrientation?` | `None` | 任意の March–Dollase 選択配向モデル。 |
+| `anomalous` | `Map[String, AnomalousDispersion]` | `Map([])` | 元素記号キーによる異常分散補正 `(f', f'')` マップ。 |
+| `min_f_sq` | `Double` | `1.0e-8` | $\lvert F \rvert^2 < \text{min\_f\_sq}$ の極微弱・消滅反射の除外しきい値。 |
+
+---
+
+### ピークプロファイル・バックグラウンド・パターン型
+
+#### `ProfileModel`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) enum ProfileModel {
+  PseudoVoigt
+  ThompsonCoxHastings
+}
+```
+
+| バリアント | 定式化 |
+| :--- | :--- |
+| `PseudoVoigt` | Caglioti 幅 $H^2 = U\tan^2\theta + V\tan\theta + W$、線形混合率 $\eta = \operatorname{clamp}(\eta_0 + \eta_1 \cdot 2\theta, 0, 1)$。 |
+| `ThompsonCoxHastings` | ガウス幅 $H_G^2 = U\tan^2\theta + V\tan\theta + W$、ローレンツ幅 $H_L = X\tan\theta + Y / \cos\theta$ を Thompson–Cox–Hastings (1987) 式で合成。 |
+
+#### `ProfileParams`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct ProfileParams {
+  model : ProfileModel
+  u : Double
+  v : Double
+  w : Double
+  eta0 : Double
+  eta1 : Double
+  asymmetry : Double
+  cutoff_fwhm : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `model` | `ProfileModel` | — | `PseudoVoigt` または `ThompsonCoxHastings`。 |
+| `u`, `v`, `w` | `Double` | $\text{deg}^2$ | Caglioti 角度依存半値幅パラメータ $U, V, W$。 |
+| `eta0` | `Double` | — / $\text{deg}$ | `PseudoVoigt`: 混合率切片 $\eta_0$、`ThompsonCoxHastings`: ローレンツ歪み項 $X$。 |
+| `eta1` | `Double` | $\text{deg}^{-1}$ / $\text{deg}$ | `PseudoVoigt`: 混合率勾配 $\eta_1$（`profile_eta1`）、`ThompsonCoxHastings`: ローレンツ結晶子サイズ項 $Y$（`profile_eta1`）。 |
+| `asymmetry` | `Double` | — | Rietveld 低角非対称係数 $P$（`0.0` で対称）。 |
+| `cutoff_fwhm` | `Double` | $\text{FWHM}$ | プロファイル評価の片側打ち切り幅（FWHM 倍数、デフォルト `12.0`）。 |
+
+#### `BackgroundParams`
+
+正規化区間 $u \in [-1, 1]$ 上のチェビシェフ多項式バックグラウンド $B(2\theta) = \sum_k c_k T_k(u)$ です。
+
+```moonbit
+#derive(@debug.Debug)
+pub struct BackgroundParams {
+  coeffs : Array[Double]
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `coeffs` | `Array[Double]` | チェビシェフ多項式係数 $[c_0, c_1, \dots, c_M]$。 |
+
+#### `PowderPattern`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct PowderPattern {
+  two_theta : Array[Double]
+  intensity : Array[Double]
+  background : Array[Double]
+  reflections : Array[Reflection]
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `two_theta` | `Array[Double]` | 入力順を保持した $2\theta$ 配列（度）。昇順・降順・未整列すべて対応。 |
+| `intensity` | `Array[Double]` | 総計算強度 $y_{\text{calc}} = y_{\text{Bragg}} + y_{\text{bg}}$。 |
+| `background` | `Array[Double]` | 評価されたバックグラウンド曲線。 |
+| `reflections` | `Array[Reflection]` | 主波長におけるブラッグ反射一覧。 |
+
+---
+
+### リートベルト・多相・Le Bail 型
+
+#### `RefinementFlags`
+
+単相リートベルト（`refine_rietveld`）における各パラメータ群の精密化 ON/OFF フラグです。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct RefinementFlags {
+  refine_scale : Bool
+  refine_zero_shift : Bool
+  refine_background : Bool
+  refine_lattice : Bool
+  refine_profile_u : Bool
+  refine_profile_v : Bool
+  refine_profile_w : Bool
+  refine_profile_eta : Bool
+  refine_profile_asymmetry : Bool
+  refine_positions : Bool
+  refine_b_iso : Bool
+  refine_aniso_u : Bool
+  refine_occupancies : Bool
+}
+```
+
+| フィールド | デフォルト | 説明 |
+| :--- | :---: | :--- |
+| `refine_scale`, `refine_zero_shift`, `refine_background`, `refine_lattice` | `true` | スケール因子、ゼロ点シフト、バックグラウンド係数、晶系拘束付き格子定数の精密化。 |
+| `refine_profile_u`, `refine_profile_v`, `refine_profile_w` | `false`, `false`, `true` | Caglioti $U, V, W$ の精密化。 |
+| `refine_profile_eta` | `true` | `profile_eta0` と `profile_eta1` の両方を精密化（`PseudoVoigt` の $\eta_0, \eta_1$、または `ThompsonCoxHastings` の $X, Y$）。 |
+| `refine_profile_asymmetry` | `false` | Rietveld 低角非対称係数 $P$ の精密化。 |
+| `refine_positions`, `refine_b_iso`, `refine_aniso_u`, `refine_occupancies` | `false` | Wyckoff 拘束付き分率座標、等方性 $B_{\text{iso}}$、Wyckoff 拘束付き異方性 $U_{ij}$（`AnisoU`）、サイト占有率の精密化。 |
+
+#### `RietveldOptions`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct RietveldOptions {
+  max_iterations : Int32
+  max_evaluations : Int32
+  gradient_tolerance : Double
+  step_tolerance : Double
+  cost_tolerance : Double
+  difference_step : Double
+  weights : Array[Double]?
+}
+```
+
+| フィールド | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `max_iterations`, `max_evaluations` | `Int32` | `60`, `2000` | 最大反復回数・最大関数評価回数。 |
+| `gradient_tolerance`, `step_tolerance`, `cost_tolerance` | `Double` | `1e-7`, `1e-7`, `1e-8` | 勾配・ステップ・目的関数変化の収束判定しきい値。 |
+| `difference_step` | `Double` | `1.0e-5` | 数値ヤコビアン有限差分ステップ幅。 |
+| `weights` | `Array[Double]?` | `None` | 各点の統計重み $w_i = 1/\sigma_i^2$（省略時はポアソン重み $1 / \max(y_{\text{obs},i}, 1.0)$）。 |
+
+#### `RietveldMetrics`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct RietveldMetrics {
+  r_p : Double
+  r_wp : Double
+  r_exp : Double
+  gof : Double
+  chi_sq : Double
+  free_parameters : Int32
+  observations : Int32
+}
+```
+
+| フィールド | 型 | 単位 | 定義 |
+| :--- | :--- | :--- | :--- |
+| `r_p` | `Double` | $\%$ | プロファイル R 因子 $R_p = 100 \frac{\sum \lvert y_i - y_{ci} \rvert}{\sum \lvert y_i \rvert}$ |
+| `r_wp` | `Double` | $\%$ | 重み付き R 因子 $R_{wp} = 100 \sqrt{\frac{\sum w_i (y_i - y_{ci})^2}{\sum w_i y_i^2}}$ |
+| `r_exp` | `Double` | $\%$ | 期待 R 因子 $R_{\exp} = 100 \sqrt{\frac{N - P}{\sum w_i y_i^2}}$ |
+| `gof` | `Double` | — | 適合度 $S = R_{wp} / R_{\exp}$ |
+| `chi_sq` | `Double` | — | 自由度調整済みカイ二乗 $\chi^2 = S^2$ |
+| `free_parameters`, `observations` | `Int32` | — | 自由パラメータ数 $P$ と観測点数 $N$ |
+
+#### `RietveldResult`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct RietveldResult {
+  structure : @crystal.CrystalStructure
+  profile : ProfileParams
+  background : BackgroundParams
+  scale : Double
+  zero_shift : Double
+  pattern : PowderPattern
+  residuals : Array[Double]
+  metrics : RietveldMetrics
+  parameter_names : Array[String]
+  parameter_values : Array[Double]
+  parameter_esds : Array[Double]?
+  iterations : Int32
+  converged : Bool
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `structure`, `profile`, `background`, `scale`, `zero_shift` | 各種 | 精密化後の結晶構造、プロファイル、バックグラウンド、スケール、ゼロ点シフト。 |
+| `pattern`, `residuals`, `metrics` | `PowderPattern`, `Array[Double]`, `RietveldMetrics` | 計算パターン、残差 $y_{\text{obs}} - y_{\text{calc}}$、および適合度指標。 |
+| `parameter_names`, `parameter_values`, `parameter_esds` | `Array[String]`, `Array[Double]`, `Array[Double]?` | パラメータ名・最適値・**縮小部分行列 ESD**（非固定かつ上下限に張り付いていない自由パラメータ部分ヤコビアンに対する列スケーリング付き QR＋Tikhonov 正規方程式フォールバックで算出。固定・境界張り付きパラメータは `0.0`）。 |
+| `iterations`, `converged` | `Int32`, `Bool` | 反復回数および収束フラグ。 |
+
+#### `PhaseSpec`, `RefinedPhase` & `MultiPhaseRietveldResult`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct PhaseSpec {
+  name : String
+  structure : @crystal.CrystalStructure
+  profile : ProfileParams
+  initial_scale : Double
+  refine_scale : Bool
+  refine_lattice : Bool
+  refine_profile_w : Bool
+  refine_profile_eta : Bool
+  refine_positions : Bool
+  refine_b_iso : Bool
+}
+
+#derive(@debug.Debug)
+pub struct RefinedPhase {
+  name : String
+  structure : @crystal.CrystalStructure
+  profile : ProfileParams
+  scale : Double
+  weight_percent : Double
+  volume_percent : Double
+  bragg_intensity : Array[Double]
+  reflections : Array[Reflection]
+}
+
+#derive(@debug.Debug)
+pub struct MultiPhaseRietveldResult {
+  phases : Array[RefinedPhase]
+  background : BackgroundParams
+  zero_shift : Double
+  two_theta : Array[Double]
+  y_calc : Array[Double]
+  y_background : Array[Double]
+  residuals : Array[Double]
+  metrics : RietveldMetrics
+  parameter_names : Array[String]
+  parameter_values : Array[Double]
+  parameter_esds : Array[Double]?
+  iterations : Int32
+  converged : Bool
+}
+```
+
+- `PhaseSpec`: 多相計算・精密化における各相の初期構造、プロファイル、初期スケール、および相ごとの精密化スイッチ（`refine_scale`, `refine_lattice`, `refine_profile_w`, `refine_profile_eta`, `refine_positions`, `refine_b_iso`）。
+- `RefinedPhase`: 各相の精密化結果（`structure`, `profile`, `scale`、Hill–Howard 定量重量分率 `weight_percent` [wt.%]、体積分率 `volume_percent` [vol.%]、純ブラッグ寄与曲線 `bragg_intensity`、反射一覧 `reflections`）。
+- `MultiPhaseRietveldResult`: 全相の `phases`、共有 `background`・`zero_shift`、`two_theta`、`y_calc`、`y_background`、`residuals`、`metrics`、パラメータ名・値・縮小部分行列 `parameter_esds`、`iterations`、`converged`。
+
+#### `LeBailReflection` & `LeBailResult`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct LeBailReflection {
+  h : Int32
+  k : Int32
+  l : Int32
+  d_spacing : Double
+  two_theta : Double
+  multiplicity : Int32
+  lp_factor : Double
+  extracted_intensity : Double
+  extracted_f_sq : Double
+}
+
+#derive(@debug.Debug)
+pub struct LeBailResult {
+  converged : Bool
+  lattice : @crystal.Lattice
+  space_group : @crystal.SpaceGroup
+  zero_shift : Double
+  profile : ProfileParams
+  background : BackgroundParams
+  two_theta : Array[Double]
+  y_obs : Array[Double]
+  y_calc : Array[Double]
+  y_bg : Array[Double]
+  y_diff : Array[Double]
+  reflections : Array[LeBailReflection]
+  metrics : RietveldMetrics
+  parameter_names : Array[String]
+  parameter_values : Array[Double]
+  parameter_esds : Array[Double]?
+}
+```
+
+- `LeBailReflection`: 原子座標なしで抽出された各反射の指数 `(h, k, l)`、`d_spacing`、`two_theta`、`multiplicity`、`lp_factor`、積分強度 `extracted_intensity`、および構造因子二乗 `extracted_f_sq`（$\lvert F_{hkl} \rvert^2 = I_{hkl}/(m\cdot\text{LP})$）。
+- `LeBailResult`: 収束フラグ、精密化格子定数 `lattice`・`space_group`、`zero_shift`、`profile`、`background`、観測／計算／背景／差分曲線（`y_obs`, `y_calc`, `y_bg`, `y_diff`）、抽出反射 `reflections`、`metrics`、および縮小部分行列 `parameter_esds`。
+
+---
+
+### 微細組織解析型
+
+#### `BroadeningSubtraction`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) enum BroadeningSubtraction {
+  Gaussian
+  Lorentzian
+  VoigtApprox
+}
+```
+
+| バリアント | 試料由来幅 $\beta_{\text{sample}}$ の算出式 |
+| :--- | :--- |
+| `Gaussian` | $\sqrt{\max(\beta_{\text{obs}}^2 - \beta_{\text{inst}}^2,\, 0)}$ |
+| `Lorentzian` | $\max(\beta_{\text{obs}} - \beta_{\text{inst}},\, 0)$ |
+| `VoigtApprox` | Halder–Wagner / Voigt 近似: $\max(\beta_{\text{obs}} - \beta_{\text{inst}}^2 / \beta_{\text{obs}},\, 0)$ |
+
+#### `PeakWidthInput`, `WilliamsonHallPoint`, `WilliamsonHallResult` & `ProfileMicrostructure`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct PeakWidthInput {
+  two_theta_deg : Double
+  fwhm_obs_deg : Double
+  fwhm_inst_deg : Double
+  hkl_label : String
+}
+
+#derive(@debug.Debug)
+pub struct WilliamsonHallPoint {
+  x_4sin_theta : Double
+  y_beta_cos_theta : Double
+  two_theta_deg : Double
+  beta_sample_deg : Double
+  hkl_label : String
+}
+
+#derive(@debug.Debug)
+pub struct WilliamsonHallResult {
+  crystallite_size_nm : Double
+  size_valid : Bool
+  microstrain : Double
+  microstrain_pct : Double
+  intercept : Double
+  slope : Double
+  r_squared : Double
+  points : Array[WilliamsonHallPoint]
+  fit_y : Array[Double]
+}
+
+#derive(@debug.Debug)
+pub struct ProfileMicrostructure {
+  gaussian_strain_pct : Double
+  apparent_size_nm : Double
+}
+```
+
+| 型・フィールド | 単位 | 説明 |
+| :--- | :--- | :--- |
+| `PeakWidthInput` (`two_theta_deg`, `fwhm_obs_deg`, `fwhm_inst_deg`, `hkl_label`) | $\text{deg}$ | ピーク位置・観測 FWHM・装置 FWHM・反射ラベル。 |
+| `WilliamsonHallPoint` (`x_4sin_theta`, `y_beta_cos_theta`, `two_theta_deg`, `beta_sample_deg`, `hkl_label`) | — / $\text{rad}$ | Williamson–Hall プロット上の各点 $(4\sin\theta,\, \beta_{\text{sample}}\cos\theta)$。 |
+| `WilliamsonHallResult.crystallite_size_nm`, `size_valid` | $\text{nm}$, `Bool` | 体積加重結晶子サイズ $D$。切片 `intercept <= 0`（サイズ広がり検出不可・負切片）では `size_valid = false` かつ有限番兵値 `crystallite_size_nm = 0.0` を設定します。 |
+| `WilliamsonHallResult.microstrain`, `microstrain_pct`, `intercept`, `slope`, `r_squared`, `points`, `fit_y` | — / $\%$ | 無次元微小歪み $\varepsilon$、百分率歪み、回帰切片・傾き・決定係数 $R^2$、データ点および回帰直線値。 |
+| `ProfileMicrostructure.gaussian_strain_pct`, `apparent_size_nm` | $\%$, $\text{nm}$ | Caglioti / TCH プロファイルから分離抽出したガウス RMS 歪み $\varepsilon_G$（$\sqrt{2\ln 2}$ 係数適用）および見かけの結晶子サイズ。 |
+
+---
+
+### 2D 逆格子空間マッピング（RSM）型
+
+#### `RsmMap`, `EpitaxialPeakSpec`, `RsmPeakAnalysis` & `EpitaxialStrainResult`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct RsmMap {
+  qx : Array[Double]
+  qz : Array[Double]
+  intensity : Array[Double]
+  wavelength : Double
+}
+
+#derive(@debug.Debug)
+pub struct EpitaxialPeakSpec {
+  name : String
+  qx_center : Double
+  qz_center : Double
+  intensity : Double
+  fwhm_qx : Double
+  fwhm_qz : Double
+  mosaic_tilt_deg : Double
+  eta : Double
+}
+
+#derive(@debug.Debug)
+pub struct RsmPeakAnalysis {
+  qx_centroid : Double
+  qz_centroid : Double
+  peak_intensity : Double
+  fwhm_qx : Double
+  fwhm_qz : Double
+  h : Int32
+  k : Int32
+  l : Int32
+  a_inplane : Double
+  c_outplane : Double
+}
+
+#derive(@debug.Debug)
+pub struct EpitaxialStrainResult {
+  a_film : Double
+  c_film : Double
+  a_sub : Double
+  c_sub : Double
+  eps_xx : Double
+  eps_zz : Double
+  relaxation_pct : Double
+  mismatch : Double
+  pseudomorphic_line : ((Double, Double), (Double, Double))
+  relaxed_line : ((Double, Double), (Double, Double))
+}
+```
+
+- `RsmMap`: 規則グリッド $(Q_x, Q_z)$ [$\text{\AA}^{-1}$]（$2\pi$ 規約）と行優先強度配列 `intensity`（`iz * nx + ix`）、波長 `wavelength`。
+- `EpitaxialPeakSpec`: 2D ブラッグピークの名称、中心 `(qx_center, qz_center)`、強度、横方向・縦方向 FWHM `(fwhm_qx, fwhm_qz)`、モザイク傾斜角 `mosaic_tilt_deg`（度）、および擬 Voigt 混合率 `eta`。
+- `RsmPeakAnalysis`: サブピクセル重心 `(qx_centroid, qz_centroid)`、`peak_intensity`、2D FWHM `(fwhm_qx, fwhm_qz)`、指数 `(h, k, l)`、面内格子定数 `a_inplane`（$\text{\AA}$）、面外格子定数 `c_outplane`（$\text{\AA}$）。
+- `EpitaxialStrainResult`: 薄膜・基板格子定数 `(a_film, c_film, a_sub, c_sub)`、面内二軸歪み `eps_xx`、面外歪み `eps_zz`、緩和率 `relaxation_pct` [%]、格子不整合 `mismatch`、完全歪み線 `pseudomorphic_line`、完全緩和線 `relaxed_line`。
+
+---
+
+### X 線対分布関数（PDF）・実験データ I/O 型
+
+#### `PdfConfig`, `PdfPattern` & `ObservedPattern`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct PdfConfig {
+  r_min : Double
+  r_max : Double
+  r_step : Double
+  q_max : Double
+  q_damp : Double
+  delta1 : Double
+  delta2 : Double
+}
+
+#derive(@debug.Debug)
+pub struct PdfPattern {
+  r : Array[Double]
+  g_of_r : Array[Double]
+  rdf_of_r : Array[Double]
+  rho0 : Double
+}
+
+#derive(@debug.Debug)
+pub struct ObservedPattern {
+  two_theta : Array[Double]
+  intensity : Array[Double]
+  sigma : Array[Double]?
+  radiation : Radiation?
+}
+```
+
+- `PdfConfig`: 実空間距離範囲 `(r_min, r_max, r_step)` [$\text{\AA}$]、最大散乱ベクトル `q_max` [$\text{\AA}^{-1}$]（`0.0` で無限大 $Q$）、装置分解能減衰 `q_damp` [$\text{\AA}^{-1}$]、相関運動鋭敏化パラメータ `delta1` [$\text{\AA}$]・`delta2` [$\text{\AA}^2$]。
+- `PdfPattern`: 距離グリッド `r`、換算対分布関数 `g_of_r`（$G(r) = R(r)/r - 4\pi r \rho_0$ [$\text{\AA}^{-2}$]）、動径分布関数 `rdf_of_r` [$\text{\AA}^{-1}$]、原子数密度 `rho0` [$\text{atoms}/\text{\AA}^3$]。
+- `ObservedPattern`: パーサが返す実測データ（`two_theta`、`intensity`、任意の標準偏差 `sigma`、検出線源 `radiation`）。
+
+---
+
+## 関数・メソッド完全リファレンス
+
+### 線源・散乱因子・運動学的回折
+
+#### `Radiation::wavelength_angstrom` / `Radiation::components`
+
+```moonbit
+pub fn Radiation::wavelength_angstrom(self : Radiation) -> Double
+
+pub fn Radiation::components(
+  self : Radiation,
+) -> Array[(Double, Double)] raise XrdError
+```
+
+主波長（$\text{\AA}$）および合計 1 に正規化された `(波長, 相対重み)` 成分配列を返します。
+
+```moonbit
+let wl = @xrd.CuKa.wavelength_angstrom()    // 1.540598
+let comps = @xrd.CuKa.components()          // [(1.540598, 0.6667), (1.544426, 0.3333)]
+```
+
+#### `lookup_form_factor` / `FormFactorCoeffs::eval`
+
+```moonbit
+pub fn lookup_form_factor(
+  species : @crystal.Species,
+) -> FormFactorCoeffs raise XrdError
+
+pub fn FormFactorCoeffs::eval(self : FormFactorCoeffs, s : Double) -> Double
+```
+
+210 種の中性原子・イオンに対する Waasmaier & Kirfel (1995) 5 ガウス係数を参照し（未登録価数は中性原子へフォールバック）、$s = \sin\theta/\lambda$ [$\text{\AA}^{-1}$] における $f_0(s)$ を評価します。
+
+```moonbit
+let ff_ti = @xrd.lookup_form_factor(@crystal.Species::parse("Ti4+"))
+let f0 = ff_ti.eval(0.25)
+```
+
+#### `AnomalousDispersion::new` / `AnomalousDispersion::zero`
+
+```moonbit
+pub fn AnomalousDispersion::new(
+  f_prime : Double,
+  f_double_prime : Double,
+) -> AnomalousDispersion
+
+pub fn AnomalousDispersion::zero() -> AnomalousDispersion
+```
+
+異常分散補正 $(f', f'')$ または零補正を生成します。非中心対称結晶で $f'' \ne 0$ の場合、`evaluate_reflections` はフリーデル則の破れを厳密に扱い、粉末ラウエ軌道上の Bijvoet 対平均 $(\lvert F(hkl)\rvert^2 + \lvert F(\bar{h}\bar{k}\bar{l})\rvert^2)/2$ を算出します。
+
+```moonbit
+let anom_ga = @xrd.AnomalousDispersion::new(-1.285, 0.778)
+let anom_zero = @xrd.AnomalousDispersion::zero()
+let anom_map = Map([("Ga", anom_ga)])
+```
+
+#### `PreferredOrientation::new` / `DiffractionConfig::default`
+
+```moonbit
+pub fn PreferredOrientation::new(
+  h : Int32,
+  k : Int32,
+  l : Int32,
+  r : Double,
+) -> PreferredOrientation
+
+pub fn DiffractionConfig::default(
+  radiation~ : Radiation = CuKa1,
+  two_theta_min~ : Double = 5.0,
+  two_theta_max~ : Double = 90.0,
+  monochromator_2theta~ : Double? = None,
+  preferred_orientation~ : PreferredOrientation? = None,
+  anomalous~ : Map[String, AnomalousDispersion] = Map([]),
+  min_f_sq~ : Double = 1.0e-8,
+) -> DiffractionConfig
+```
+
+```moonbit
+let po = @xrd.PreferredOrientation::new(0, 0, 1, 0.75)
+let cfg_full = @xrd.DiffractionConfig::default(
+  radiation=@xrd.CuKa,
+  two_theta_min=10.0,
+  two_theta_max=100.0,
+  monochromator_2theta=Some(26.57),
+  preferred_orientation=Some(po),
+  anomalous=anom_map,
+  min_f_sq=1.0e-6,
+)
+```
+
+#### `lorentz_polarization` / `structure_factor`
+
+```moonbit
+pub fn lorentz_polarization(
+  two_theta_deg : Double,
+  monochromator_2theta~ : Double? = None,
+) -> Double
+
+pub fn structure_factor(
+  structure : @crystal.CrystalStructure,
+  h : Int32,
+  k : Int32,
+  l : Int32,
+  anomalous~ : Map[String, AnomalousDispersion] = Map([]),
+) -> (Double, Double) raise XrdError
+```
+
+Bragg–Brentano 粉末ローレンツ偏光因子 $\text{LP}(\theta)$（モノクロメータ偏光係数 $K = \cos^2(2\theta_m)$ 対応）および複素構造因子 $(F_{\text{re}}, F_{\text{im}})$（等方性 $B_{\text{iso}}$・異方性 $U_{ij}$・異常分散対応）を計算します。
+
+```moonbit
+let lp = @xrd.lorentz_polarization(30.0, monochromator_2theta=Some(26.57))
+let (f_re, f_im) = @xrd.structure_factor(rutile, 1, 1, 0, anomalous=anom_map)
+```
+
+#### `generate_reflection_indices` / `evaluate_reflections` / `generate_reflections`
+
+```moonbit
+pub fn generate_reflection_indices(
+  lattice : @crystal.Lattice,
+  space_group : @crystal.SpaceGroup,
+  d_min : Double,
+) -> Array[ReflectionIndex] raise XrdError
+
+pub fn evaluate_reflections(
+  structure : @crystal.CrystalStructure,
+  indices : Array[ReflectionIndex],
+  wavelength : Double,
+  two_theta_min : Double,
+  two_theta_max : Double,
+  monochromator_2theta~ : Double? = None,
+  preferred_orientation~ : PreferredOrientation? = None,
+  anomalous~ : Map[String, AnomalousDispersion] = Map([]),
+  min_f_sq~ : Double = 1.0e-8,
+) -> Array[Reflection] raise XrdError
+
+pub fn generate_reflections(
+  structure : @crystal.CrystalStructure,
+  config : DiffractionConfig,
+) -> Array[Reflection] raise XrdError
+```
+
+空間群消滅則を除外したラウエ独立反射指数の生成、事前計算済み指数列に対する高速な反射評価（Bijvoet 対平均含む）、および昇順 $2\theta$ ソート済み反射一覧の一括生成を行います。
+
+```moonbit
+let indices = @xrd.generate_reflection_indices(rutile.lattice, rutile.space_group, 1.0)
+let evals = @xrd.evaluate_reflections(rutile, indices, wl, 20.0, 80.0, anomalous=anom_map)
+let refs = @xrd.generate_reflections(rutile, cfg)
+```
+
+---
+
+### プロファイル・バックグラウンド・パターン合成
+
+#### `gaussian_profile` / `lorentzian_profile` / `pseudo_voigt_profile` / `tch_fwhm_eta`
+
+```moonbit
+pub fn gaussian_profile(dx : Double, fwhm : Double) -> Double
+pub fn lorentzian_profile(dx : Double, fwhm : Double) -> Double
+pub fn pseudo_voigt_profile(dx : Double, fwhm : Double, eta : Double) -> Double
+pub fn tch_fwhm_eta(hg : Double, hl : Double) -> (Double, Double)
+```
+
+面積 1 に正規化されたガウス・ローレンツ・擬 Voigt 関数、および Thompson–Cox–Hastings (1987) 近似による $(H_G, H_L) \to (H, \eta)$ 変換関数です。
+
+```moonbit
+let g0 = @xrd.gaussian_profile(0.0, 0.15)
+let l0 = @xrd.lorentzian_profile(0.0, 0.15)
+let pv0 = @xrd.pseudo_voigt_profile(0.0, 0.15, 0.4)
+let (h_comb, eta_comb) = @xrd.tch_fwhm_eta(0.12, 0.08)
+```
+
+#### `ProfileParams::pseudo_voigt` / `ProfileParams::tch` / `ProfileParams::fwhm_and_eta` / `ProfileParams::eval_at`
+
+```moonbit
+pub fn ProfileParams::pseudo_voigt(
+  u~ : Double = 0.02,
+  v~ : Double = -0.01,
+  w~ : Double = 0.01,
+  eta0~ : Double = 0.5,
+  eta1~ : Double = 0.0,
+  asymmetry~ : Double = 0.0,
+  cutoff_fwhm~ : Double = 12.0,
+) -> ProfileParams
+
+pub fn ProfileParams::tch(
+  u~ : Double = 0.02,
+  v~ : Double = -0.01,
+  w~ : Double = 0.01,
+  x~ : Double = 0.05,
+  y~ : Double = 0.02,
+  asymmetry~ : Double = 0.0,
+  cutoff_fwhm~ : Double = 12.0,
+) -> ProfileParams
+
+pub fn ProfileParams::fwhm_and_eta(
+  self : ProfileParams,
+  two_theta_deg : Double,
+) -> (Double, Double)
+
+pub fn ProfileParams::eval_at(
+  self : ProfileParams,
+  two_theta_deg : Double,
+  peak_2theta : Double,
+) -> Double
+```
+
+`asymmetry != 0` のとき、`eval_at` は $\tan\theta_k = \tan(\text{peak\_2theta}/2)$ を用いた滑らかで有界かつ**面積を厳密に保存する Rietveld (1969) 非対称性因子**を適用します。
+
+$$
+\Phi_{\text{asym}}(\Delta x) = \Phi_0(\Delta x)\left[1 + \tanh\!\left(-P \frac{\Delta x\,\lvert \Delta x \rvert}{\tan\theta_k}\right)\right]
+$$
+
+```moonbit
+let p_pv = @xrd.ProfileParams::pseudo_voigt(u=0.01, v=-0.005, w=0.01, eta0=0.4, eta1=0.002, asymmetry=0.05)
+let p_tch = @xrd.ProfileParams::tch(u=0.015, v=-0.008, w=0.01, x=0.04, y=0.02)
+let (fwhm_30, eta_30) = p_tch.fwhm_and_eta(30.0)
+let val = p_pv.eval_at(27.45, 27.44)
+```
+
+#### `BackgroundParams::chebyshev` / `BackgroundParams::constant` / `BackgroundParams::eval` / `estimate_background_snip`
+
+```moonbit
+pub fn BackgroundParams::chebyshev(coeffs : Array[Double]) -> BackgroundParams
+pub fn BackgroundParams::constant(level : Double) -> BackgroundParams
+pub fn BackgroundParams::eval(
+  self : BackgroundParams,
+  two_theta : Double,
+  two_theta_min : Double,
+  two_theta_max : Double,
+) -> Double
+
+pub fn estimate_background_snip(
+  two_theta : Array[Double],
+  intensity : Array[Double],
+  half_window~ : Int32 = 24,
+  decreasing~ : Bool = true,
+  count_transform~ : Bool = true,
+) -> Array[Double] raise XrdError
+```
+
+```moonbit
+let bg_c = @xrd.BackgroundParams::constant(50.0)
+let bg_p = @xrd.BackgroundParams::chebyshev([100.0, -20.0, 5.0])
+let b40 = bg_p.eval(40.0, 10.0, 90.0)
+let snip = @xrd.estimate_background_snip(sim.two_theta, sim.intensity, half_window=20)
+```
+
+#### `two_theta_grid` / `simulate_pattern`
+
+```moonbit
+pub fn two_theta_grid(
+  start : Double,
+  stop : Double,
+  step : Double,
+) -> Array[Double] raise XrdError
+
+pub fn simulate_pattern(
+  structure : @crystal.CrystalStructure,
+  two_theta : Array[Double],
+  config : DiffractionConfig,
+  profile : ProfileParams,
+  background~ : BackgroundParams = BackgroundParams::constant(0.0),
+  scale~ : Double = 1.0,
+  zero_shift~ : Double = 0.0,
+) -> PowderPattern raise XrdError
+```
+
+`simulate_pattern` は昇順だけでなく**降順・未整列の `two_theta` 配列にも完全対応**しています（内部で昇順インデックス順列を構築して二分探索ウィンドウ評価を行い、入力元の順序のまま強度配列へ書き戻します）。
+
+```moonbit
+let grid_asc = @xrd.two_theta_grid(15.0, 85.0, 0.02)
+let pat = @xrd.simulate_pattern(rutile, grid_asc, cfg, p_tch, background=bg_p, scale=0.1, zero_shift=0.02)
+```
+
+---
+
+### 単相・多相リートベルト精密化
+
+#### `RefinementFlags::basic` / `RietveldOptions::default` / `compute_rietveld_metrics` / `refine_rietveld`
+
+```moonbit
+pub fn RefinementFlags::basic(
+  refine_scale~ : Bool = true,
+  refine_zero_shift~ : Bool = true,
+  refine_background~ : Bool = true,
+  refine_lattice~ : Bool = true,
+  refine_profile_u~ : Bool = false,
+  refine_profile_v~ : Bool = false,
+  refine_profile_w~ : Bool = true,
+  refine_profile_eta~ : Bool = true,
+  refine_profile_asymmetry~ : Bool = false,
+  refine_positions~ : Bool = false,
+  refine_b_iso~ : Bool = false,
+  refine_aniso_u~ : Bool = false,
+  refine_occupancies~ : Bool = false,
+) -> RefinementFlags
+
+pub fn RietveldOptions::default(
+  max_iterations~ : Int32 = 60,
+  max_evaluations~ : Int32 = 2000,
+  gradient_tolerance~ : Double = 1.0e-7,
+  step_tolerance~ : Double = 1.0e-7,
+  cost_tolerance~ : Double = 1.0e-8,
+  difference_step~ : Double = 1.0e-5,
+  weights~ : Array[Double]? = None,
+) -> RietveldOptions
+
+pub fn compute_rietveld_metrics(
+  y_obs : Array[Double],
+  y_calc : Array[Double],
+  weights : Array[Double],
+  free_parameters : Int32,
+) -> RietveldMetrics
+
+pub fn refine_rietveld(
+  initial_structure : @crystal.CrystalStructure,
+  two_theta : Array[Double],
+  y_obs : Array[Double],
+  config : DiffractionConfig,
+  initial_profile : ProfileParams,
+  initial_background : BackgroundParams,
+  initial_scale~ : Double = 1.0,
+  initial_zero_shift~ : Double = 0.0,
+  flags~ : RefinementFlags = RefinementFlags::basic(),
+  options~ : RietveldOptions = RietveldOptions::default(),
+) -> RietveldResult raise XrdError
+```
+
+空間群拘束（晶系別格子定数・Wyckoff 特殊位置座標・Wyckoff 異方性 $U_{ij}$）、`refine_profile_eta=true` による `profile_eta0` / `profile_eta1` のモデル別境界付き精密化、降順・未整列 $2\theta$ 対応、および自由部分ヤコビアンでの縮小部分行列 ESD 計算を備えます。
+
+```moonbit
+let rf = @xrd.RefinementFlags::basic(refine_lattice=true, refine_profile_eta=true, refine_positions=true, refine_aniso_u=true)
+let opts = @xrd.RietveldOptions::default(max_iterations=80)
+let riet = @xrd.refine_rietveld(rutile, sim.two_theta, sim.intensity, cfg, prof, bg, initial_scale=0.04, flags=rf, options=opts)
+let w = sim.intensity.map(fn(y) { 1.0 / (if y > 1.0 { y } else { 1.0 }) })
+let m = @xrd.compute_rietveld_metrics(sim.intensity, riet.pattern.intensity, w, riet.metrics.free_parameters)
+```
+
+#### `PhaseSpec::new` / `scales_from_weight_fractions` / `hill_howard_quantification` / `simulate_multiphase` / `refine_multiphase_rietveld`
+
+```moonbit
+pub fn PhaseSpec::new(
+  name : String,
+  structure : @crystal.CrystalStructure,
+  profile : ProfileParams,
+  initial_scale~ : Double = 1.0,
+  refine_scale~ : Bool = true,
+  refine_lattice~ : Bool = true,
+  refine_profile_w~ : Bool = false,
+  refine_profile_eta~ : Bool = false,
+  refine_positions~ : Bool = false,
+  refine_b_iso~ : Bool = false,
+) -> PhaseSpec
+
+pub fn scales_from_weight_fractions(
+  structures : Array[@crystal.CrystalStructure],
+  weight_fractions : Array[Double],
+  total_intensity_scale~ : Double = 1.0,
+) -> Array[Double] raise XrdError
+
+pub fn hill_howard_quantification(
+  structures : Array[@crystal.CrystalStructure],
+  scales : Array[Double],
+) -> (Array[Double], Array[Double])
+
+pub fn simulate_multiphase(
+  phases : Array[PhaseSpec],
+  two_theta : Array[Double],
+  config : DiffractionConfig,
+  background~ : BackgroundParams = BackgroundParams::constant(0.0),
+  zero_shift~ : Double = 0.0,
+) -> (Array[Double], Array[Array[Double]]) raise XrdError
+
+pub fn refine_multiphase_rietveld(
+  phases : Array[PhaseSpec],
+  two_theta : Array[Double],
+  y_obs : Array[Double],
+  config : DiffractionConfig,
+  initial_background : BackgroundParams,
+  initial_zero_shift~ : Double = 0.0,
+  refine_zero_shift~ : Bool = true,
+  refine_background~ : Bool = true,
+  options~ : RietveldOptions = RietveldOptions::default(),
+) -> MultiPhaseRietveldResult raise XrdError
+```
+
+Hill–Howard (1987) 式 $W_p = \frac{S_p (ZM)_p V_p}{\sum_k S_k (ZM)_k V_k} \times 100\;\text{wt.}\%$ による多相定量分析と同時リートベルト精密化を行います。
+
+```moonbit
+let anatase = @crystal.CrystalStructure::new(
+  "Anatase",
+  @crystal.Lattice::tetragonal(3.7845, 9.5143),
+  @crystal.SpaceGroup::from_number(141),
+  [
+    @crystal.Site::single("Ti1", "Ti", @crystal.Vec3::new(0.0, 0.25, 0.375), b_iso=0.5),
+    @crystal.Site::single("O1", "O", @crystal.Vec3::new(0.0, 0.25, 0.166), b_iso=0.8),
+  ],
+)
+let scales = @xrd.scales_from_weight_fractions([anatase, rutile], [80.0, 20.0], total_intensity_scale=0.05)
+let (wt_pct, vol_pct) = @xrd.hill_howard_quantification([anatase, rutile], scales)
+let specs = [
+  @xrd.PhaseSpec::new("Anatase", anatase, prof, initial_scale=scales[0], refine_lattice=true),
+  @xrd.PhaseSpec::new("Rutile", rutile, prof, initial_scale=scales[1], refine_lattice=true),
+]
+let (y_tot, per_phase) = @xrd.simulate_multiphase(specs, grid, cfg, background=bg)
+let mp = @xrd.refine_multiphase_rietveld(specs, grid, y_tot, cfg, bg, refine_zero_shift=true, refine_background=true)
+```
+
+---
+
+### Le Bail 全パターン分解
+
+#### `refine_lebail`
+
+```moonbit
+pub fn refine_lebail(
+  initial_lattice : @crystal.Lattice,
+  space_group : @crystal.SpaceGroup,
+  two_theta : Array[Double],
+  y_obs : Array[Double],
+  config : DiffractionConfig,
+  initial_profile : ProfileParams,
+  initial_bg : BackgroundParams,
+  initial_zero_shift~ : Double = 0.0,
+  refine_lattice~ : Bool = true,
+  refine_zero_shift~ : Bool = true,
+  refine_background~ : Bool = true,
+  refine_profile_u~ : Bool = false,
+  refine_profile_v~ : Bool = false,
+  refine_profile_w~ : Bool = true,
+  refine_profile_eta~ : Bool = true,
+  refine_profile_asymmetry~ : Bool = false,
+  outer_cycles~ : Int32 = 6,
+  lebail_iters~ : Int32 = 15,
+  options~ : RietveldOptions = RietveldOptions::default(),
+) -> LeBailResult raise XrdError
+```
+
+原子座標を用いずに格子定数と空間群のみから Le Bail (1988) 反復強度分配と非線形最小二乗精密化を交互に実行し、格子定数・プロファイル（`profile_eta1` 含む）・背景・各反射の $\lvert F_{hkl} \rvert^2$ および縮小部分行列 ESD を抽出します。
 
 ```moonbit
 let lb = @xrd.refine_lebail(
-  init_lattice,
-  sg,
-  two_theta,
-  y_obs,
+  @crystal.Lattice::tetragonal(4.60, 2.95),
+  @crystal.SpaceGroup::from_number(136),
+  sim.two_theta,
+  sim.intensity,
   cfg,
-  init_profile,
-  init_bg,
-  refine_lattice=true,
-  refine_zero_shift=true,
-  refine_background=true,
-  refine_profile_w=true,
+  prof,
+  bg,
   outer_cycles=5,
   lebail_iters=15,
 )
-println("Le Bail Rwp = \{lb.metrics.r_wp} %, extracted reflections = \{lb.reflections.length()}")
+println("Le Bail Rwp = \{lb.metrics.r_wp} %, 反射数 = \{lb.reflections.length()}")
 ```
 
-## 4. 結晶子サイズ・格子歪み解析（Scherrer / Williamson-Hall）
+---
 
-- **Scherrer 式**: `scherrer_size_nm(two_theta_deg, fwhm_obs_deg, wavelength, fwhm_inst_deg?, k_shape?, subtraction?)`
-- **装置幅補正**: `correct_instrumental_fwhm`（`BroadeningSubtraction`: `Gaussian` / `Lorentzian` / `VoigtApprox`）
-- **Williamson-Hall（UDM）解析**: `williamson_hall_analysis(peaks, wavelength, k_shape?, subtraction?)` により、$\beta \cos\theta = \frac{K\lambda}{D} + 4\varepsilon\sin\theta$ の線形回帰から結晶子サイズ $D$（`crystallite_size_nm`）と微小歪み $\varepsilon$（`microstrain`, `microstrain_pct`）を分離します。
-- **TCH-pV からの抽出**: `microstructure_from_profile(profile, wavelength, u_inst?, w_inst?, ...)`
+### 微細組織解析（Scherrer・Williamson–Hall・プロファイル）
 
-## 5. 2D 逆格子空間マッピング（RSM）とエピタキシャル緩和解析
+#### `PeakWidthInput::new` / `correct_instrumental_fwhm` / `scherrer_size_nm` / `williamson_hall_analysis` / `microstructure_from_profile`
 
-単結晶基板上のエピタキシャル薄膜の面内・面外格子定数 $(a_\parallel, c_\perp)$、歪み $(\varepsilon_{xx}, \varepsilon_{zz})$、および緩和率 $R\ [\%]$ を解析します。
+```moonbit
+pub fn PeakWidthInput::new(
+  two_theta_deg : Double,
+  fwhm_obs_deg : Double,
+  fwhm_inst_deg~ : Double = 0.0,
+  hkl_label~ : String = "",
+) -> PeakWidthInput
 
-$$
-Q_x = \frac{2\pi}{\lambda}\left[\cos\omega - \cos(2\theta - \omega)\right], \qquad Q_z = \frac{2\pi}{\lambda}\left[\sin\omega + \sin(2\theta - \omega)\right]
-$$
+pub fn correct_instrumental_fwhm(
+  fwhm_obs_deg : Double,
+  fwhm_inst_deg : Double,
+  mode~ : BroadeningSubtraction = Gaussian,
+) -> Double
 
-| API | 機能 |
-| :--- | :--- |
-| `omega_2theta_to_q(omega_deg, two_theta_deg, wavelength)` / `q_to_omega_2theta` | 角度座標 $(\omega, 2\theta)$ と逆格子座標 $(Q_x, Q_z)$ $[\text{\AA}^{-1}]$ の相互変換 |
-| `rsm_from_scans(omega, two_theta, intensity, wavelength, ...)` | 実験 $\omega$-$2\theta$ 走査群の 2D $(Q_x, Q_z)$ グリッド補間再構成 |
-| `simulate_epitaxial_rsm(qx, qz, peaks, wavelength?, ctr_intensity?, background?)` | 基板＋薄膜ピーク（モザイク傾斜含む）および CTR（Crystal Truncation Rod）を含む 2D RSM シミュレーション |
-| `analyze_rsm_peak(rsm, qx_min, qx_max, qz_min, qz_max, h, k, l)` | ROI 内の重心・FWHM・$(a_{\text{inplane}}, c_{\text{outplane}})$ 抽出 |
-| `epitaxial_relaxation(film_peak, sub_peak, a_bulk, c_bulk)` | ミスマッチ・歪み・緩和率（`relaxation_pct`）と完全歪み線 / 完全緩和線の算出 |
+pub fn scherrer_size_nm(
+  two_theta_deg : Double,
+  fwhm_obs_deg : Double,
+  wavelength_angstrom : Double,
+  fwhm_inst_deg~ : Double = 0.0,
+  k_shape~ : Double = 0.9,
+  subtraction~ : BroadeningSubtraction = Gaussian,
+) -> Double raise XrdError
 
-## 6. 全散乱 X 線対分布関数（PDF）$G(r)$
+pub fn williamson_hall_analysis(
+  peaks : Array[PeakWidthInput],
+  wavelength_angstrom : Double,
+  k_shape~ : Double = 0.9,
+  subtraction~ : BroadeningSubtraction = Gaussian,
+) -> WilliamsonHallResult raise XrdError
 
-`simulate_pdf(structure, config?)` は、結晶構造から原子対距離を計算し、X 線散乱能重み付き換算対分布関数 $G(r)$ および動径分布関数 $\text{RDF}(r)$ をシミュレーションします。有限の最大散乱ベクトル $Q_{\max}$ による $\operatorname{sinc}$ 打ち切りリップル、装置分解能減衰 $\exp(-(Q_{\text{damp}} r)^2 / 2)$、相関運動パラメータ $(\delta_1, \delta_2)$ を反映します。
+pub fn microstructure_from_profile(
+  profile : ProfileParams,
+  wavelength_angstrom : Double,
+  u_inst~ : Double = 0.0,
+  w_inst~ : Double = 0.0,
+  ref_two_theta_deg~ : Double = 30.0,
+  k_shape~ : Double = 0.9,
+) -> ProfileMicrostructure raise XrdError
+```
+
+- `williamson_hall_analysis` は $\beta_{\text{sample}}\cos\theta = \frac{K\lambda}{D} + 4\varepsilon\sin\theta$ を線形回帰し、切片 $\le 0$ のときは `size_valid = false` と有限番兵値 `crystallite_size_nm = 0.0` を返します。
+- `microstructure_from_profile` はガウス RMS 歪みに正確な係数 $\sqrt{2\ln 2}$（$\varepsilon_G = \frac{\pi}{180}\frac{\sqrt{\max(U - U_{\text{inst}}, 0)}}{4\sqrt{2\ln 2}} \times 100\%$）を用い、歪み項（$U, X$）とサイズ項（$W - W_{\text{inst}}$, TCH ローレンツ $Y/\cos\theta$）を物理的に分離します。
+
+```moonbit
+let beta_s = @xrd.correct_instrumental_fwhm(0.28, 0.08, mode=@xrd.VoigtApprox)
+let d_nm = @xrd.scherrer_size_nm(28.44, 0.28, wl, fwhm_inst_deg=0.08)
+let wh = @xrd.williamson_hall_analysis(
+  [
+    @xrd.PeakWidthInput::new(28.44, 0.24, fwhm_inst_deg=0.08, hkl_label="(111)"),
+    @xrd.PeakWidthInput::new(47.30, 0.31, fwhm_inst_deg=0.09, hkl_label="(220)"),
+    @xrd.PeakWidthInput::new(56.12, 0.36, fwhm_inst_deg=0.10, hkl_label="(311)"),
+  ],
+  wl,
+)
+let micro = @xrd.microstructure_from_profile(p_tch, wl, u_inst=0.005, w_inst=0.004, ref_two_theta_deg=35.0)
+```
+
+---
+
+### 2D 逆格子空間マッピング（RSM）・エピタキシャル緩和解析
+
+#### `RsmMap::nx` / `RsmMap::nz` / `RsmMap::at` / `rsm_q_grid`
+
+```moonbit
+pub fn RsmMap::nx(self : RsmMap) -> Int32
+pub fn RsmMap::nz(self : RsmMap) -> Int32
+pub fn RsmMap::at(self : RsmMap, ix : Int32, iz : Int32) -> Double
+
+pub fn rsm_q_grid(
+  q_min : Double,
+  q_max : Double,
+  n : Int32,
+) -> Array[Double] raise XrdError
+```
+
+#### `omega_2theta_to_q` / `q_to_omega_2theta` / `rsm_from_scans`
+
+```moonbit
+pub fn omega_2theta_to_q(
+  omega_deg : Double,
+  two_theta_deg : Double,
+  wavelength : Double,
+) -> (Double, Double) raise XrdError
+
+pub fn q_to_omega_2theta(
+  qx : Double,
+  qz : Double,
+  wavelength : Double,
+) -> (Double, Double) raise XrdError
+
+pub fn rsm_from_scans(
+  omega_deg : Array[Double],
+  two_theta_deg : Array[Double],
+  intensity : Array[Double],
+  wavelength : Double,
+  qx_min : Double,
+  qx_max : Double,
+  nx : Int32,
+  qz_min : Double,
+  qz_max : Double,
+  nz : Int32,
+) -> RsmMap raise XrdError
+```
+
+ゴニオメータ角 $(\omega, 2\theta)$ と逆格子座標 $(Q_x, Q_z)$ [$\text{\AA}^{-1}$] の厳密相互変換、および実験走査点群の双線形補間（cloud-in-cell）による 2D `RsmMap` 再構成を行います。
+
+```moonbit
+let (qx, qz) = @xrd.omega_2theta_to_q(22.5, 77.1, wl)
+let (om_back, tt_back) = @xrd.q_to_omega_2theta(qx, qz, wl)
+let rebinned = @xrd.rsm_from_scans(
+  [22.4, 22.5, 22.6], [77.0, 77.1, 77.2], [120.0, 540.0, 130.0],
+  wl, 1.50, 1.70, 41, 4.50, 4.95, 41,
+)
+let c_val = rebinned.at(rebinned.nx() / 2, rebinned.nz() / 2)
+```
+
+#### `rsm_q_from_lattice` / `EpitaxialPeakSpec::new` / `EpitaxialPeakSpec::from_crystal_lattice` / `EpitaxialPeakSpec::from_lattice`
+
+```moonbit
+pub fn rsm_q_from_lattice(
+  lattice : @crystal.Lattice,
+  h : Int32,
+  k : Int32,
+  l : Int32,
+  surface_normal_hkl~ : (Int32, Int32, Int32) = (0, 0, 1),
+) -> (Double, Double) raise XrdError
+
+pub fn EpitaxialPeakSpec::new(
+  name : String,
+  qx_center : Double,
+  qz_center : Double,
+  intensity : Double,
+  fwhm_qx~ : Double = 0.01,
+  fwhm_qz~ : Double = 0.01,
+  mosaic_tilt_deg~ : Double = 0.0,
+  eta~ : Double = 0.3,
+) -> EpitaxialPeakSpec raise XrdError
+
+pub fn EpitaxialPeakSpec::from_crystal_lattice(
+  name : String,
+  lattice : @crystal.Lattice,
+  h : Int32,
+  k : Int32,
+  l : Int32,
+  intensity : Double,
+  surface_normal_hkl~ : (Int32, Int32, Int32) = (0, 0, 1),
+  fwhm_qx~ : Double = 0.01,
+  fwhm_qz~ : Double = 0.01,
+  mosaic_tilt_deg~ : Double = 0.0,
+  eta~ : Double = 0.3,
+) -> EpitaxialPeakSpec raise XrdError
+
+pub fn EpitaxialPeakSpec::from_lattice(
+  name : String,
+  a_inplane : Double,
+  c_outplane : Double,
+  h : Int32,
+  k : Int32,
+  l : Int32,
+  intensity : Double,
+  gamma_deg~ : Double = 90.0,
+  lattice~ : @crystal.Lattice? = None,
+  surface_normal_hkl~ : (Int32, Int32, Int32) = (0, 0, 1),
+  fwhm_qx~ : Double = 0.01,
+  fwhm_qz~ : Double = 0.01,
+  mosaic_tilt_deg~ : Double = 0.0,
+  eta~ : Double = 0.3,
+) -> EpitaxialPeakSpec raise XrdError
+```
+
+`rsm_q_from_lattice` および `EpitaxialPeakSpec::from_crystal_lattice` は厳密な逆格子計量テンソルを用い、立方晶・正方晶・直方晶・六方晶・三方晶・単斜晶・三斜晶の**全 7 晶系**および任意のエピタキシャル成長面法線 `surface_normal_hkl` に対して $(Q_x \ge 0, Q_z)$ を算出します。
+
+#### `simulate_epitaxial_rsm` / `analyze_rsm_peak` / `epitaxial_relaxation`
+
+```moonbit
+pub fn simulate_epitaxial_rsm(
+  qx_grid : Array[Double],
+  qz_grid : Array[Double],
+  peaks : Array[EpitaxialPeakSpec],
+  wavelength~ : Double = 1.540598,
+  ctr_intensity~ : Double = 0.0,
+  background~ : Double = 0.0,
+) -> RsmMap raise XrdError
+
+pub fn analyze_rsm_peak(
+  rsm : RsmMap,
+  qx_min : Double,
+  qx_max : Double,
+  qz_min : Double,
+  qz_max : Double,
+  h : Int32,
+  k : Int32,
+  l : Int32,
+  gamma_deg~ : Double = 90.0,
+) -> RsmPeakAnalysis raise XrdError
+
+pub fn epitaxial_relaxation(
+  film_peak : RsmPeakAnalysis,
+  sub_peak : RsmPeakAnalysis,
+  bulk_a : Double,
+  bulk_c : Double,
+  gamma_deg~ : Double = 90.0,
+) -> EpitaxialStrainResult raise XrdError
+```
+
+```moonbit
+let qx_g = @xrd.rsm_q_grid(1.52, 1.66, 71)
+let qz_g = @xrd.rsm_q_grid(4.55, 4.92, 91)
+let sto_lat = @crystal.Lattice::cubic(3.905)
+let (qx_sto, qz_sto) = @xrd.rsm_q_from_lattice(sto_lat, 1, 0, 3)
+let sub_spec = @xrd.EpitaxialPeakSpec::from_crystal_lattice("STO (103)", sto_lat, 1, 0, 3, 1.0e5, fwhm_qx=0.008, fwhm_qz=0.008)
+let film_spec = @xrd.EpitaxialPeakSpec::from_lattice("BTO (103)", 3.955, 4.065, 1, 0, 3, 2.0e4, fwhm_qx=0.015, fwhm_qz=0.018, mosaic_tilt_deg=0.15)
+let ref_spec = @xrd.EpitaxialPeakSpec::new("Ref", qx_sto, qz_sto, 1.0e3)
+
+let rsm = @xrd.simulate_epitaxial_rsm(qx_g, qz_g, [sub_spec, film_spec], ctr_intensity=200.0, background=5.0)
+let p_sub = @xrd.analyze_rsm_peak(rsm, 1.58, 1.64, 4.78, 4.88, 1, 0, 3)
+let p_film = @xrd.analyze_rsm_peak(rsm, 1.55, 1.63, 4.58, 4.70, 1, 0, 3)
+let strain = @xrd.epitaxial_relaxation(p_film, p_sub, 3.992, 4.036)
+println("緩和率 = \{strain.relaxation_pct} %, eps_xx = \{strain.eps_xx}")
+```
+
+---
+
+### 全散乱 X 線対分布関数（PDF）$G(r)$
+
+#### `PdfConfig::default` / `simulate_pdf`
+
+```moonbit
+pub fn PdfConfig::default(
+  r_min~ : Double = 1.0,
+  r_max~ : Double = 10.0,
+  r_step~ : Double = 0.02,
+  q_max~ : Double = 25.0,
+  q_damp~ : Double = 0.04,
+  delta1~ : Double = 0.0,
+  delta2~ : Double = 0.0,
+) -> PdfConfig
+
+pub fn simulate_pdf(
+  structure : @crystal.CrystalStructure,
+  config~ : PdfConfig = PdfConfig::default(),
+) -> PdfPattern raise XrdError
+```
 
 ```moonbit
 let pdf = @xrd.simulate_pdf(
   rutile,
   config=@xrd.PdfConfig::default(
-    r_min=1.2, r_max=10.0, r_step=0.02,
-    q_max=26.0, q_damp=0.035,
+    r_min=1.2,
+    r_max=10.0,
+    r_step=0.02,
+    q_max=26.0,
+    q_damp=0.035,
+    delta2=1.5,
   ),
 )
 ```
 
-## 7. 実験データパーサ（XY / XRDML）
+---
 
-- `parse_xrd_xy(text)` — 2 列（$2\theta, I$）または 3 列（$2\theta, I, \sigma$）の XY / XYE / CSV / TSV テキストを `ObservedPattern` へ変換
-- `parse_xrdml(xml_text)` — Malvern PANalytical の `.xrdml` XML 形式（`startPosition` / `endPosition` 走査範囲・線源波長・強度列）を直接パース
+### 実験データパーサ（XY / XYE / XRDML）
+
+#### `parse_xrd_xy` / `parse_xrdml`
+
+```moonbit
+pub fn parse_xrd_xy(text : String) -> ObservedPattern raise XrdError
+
+pub fn parse_xrdml(xml : String) -> ObservedPattern raise XrdError
+```
+
+- `parse_xrd_xy`: 2 列（`2theta, intensity`）または 3 列（`2theta, intensity, sigma`）の空白・タブ・カンマ区切りテキストをコメント・ヘッダ行をスキップしてパースします。
+- `parse_xrdml`: Malvern PANalytical の `.xrdml` XML をパースし、`<usedWavelength>`、`<positions axis="2Theta">`（`startPosition`/`endPosition` または `listPositions`）、強度列を抽出します。`<counts>` が存在すれば `<intensities>` より優先し、`<intensities>` のみの場合（`unit="counts"` 明示時を除く）は `<commonCountingTime>` を乗じてカウントへ変換します。さらに `<beamAttenuationFactors>`（点別配列または単一スカラー）が存在すれば強度へ乗算適用します。
+
+```moonbit
+let obs_xy = @xrd.parse_xrd_xy("20.0 110.0 10.5\n20.05 120.0 11.0\n")
+let xml_sample =
+  #|<xrdMeasurements><xrdMeasurement><scan><dataPoints>
+  #|  <positions axis="2Theta"><startPosition>20.0</startPosition><endPosition>20.2</endPosition></positions>
+  #|  <commonCountingTime unit="seconds">10.0</commonCountingTime>
+  #|  <intensities unit="counts per second">12 25 14</intensities>
+  #|  <beamAttenuationFactors>1.0 1.0 1.0</beamAttenuationFactors>
+  #|</dataPoints></scan></xrdMeasurement></xrdMeasurements>
+let obs_xrdml = @xrd.parse_xrdml(xml_sample)
+```
 
 <Aside type="note" title="単体プロットとマルチパネル連携">
-  `RietveldResult`, `MultiPhaseRietveldResult`, `RsmMap`, `PdfPattern`, `WilliamsonHallResult` は、そのまま `@plot` パッケージの専用プロッタ（`plot_rietveld_svg`, `render_rsm_svg`, `render_pdf_svg`, `render_williamson_hall_svg` 等）へ渡すことができます。
+  `RietveldResult`, `MultiPhaseRietveldResult`, `LeBailResult`, `RsmMap`, `PdfPattern`, `WilliamsonHallResult` は、そのまま `ks250206/moonMatlib/plot` の専用プロッタ（`plot_rietveld_svg`, `render_rsm_svg`, `render_pdf_svg`, `render_williamson_hall_svg` 等）へ渡すことができます。
 </Aside>

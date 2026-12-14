@@ -1,66 +1,43 @@
 ---
 title: xrd — Rietveld, Le Bail, RSM, PDF & Microstructure
-description: Complete API reference for ks250206/moonMatlib/xrd covering Waasmaier-Kirfel form factors, powder diffraction simulation, single- and multi-phase Rietveld (with anisotropic ADPs and Hill-Howard quantification), Le Bail decomposition, Scherrer & Williamson-Hall, 2D RSM, X-ray PDF G(r), and XY/XRDML parsers.
+description: Complete language-reference API documentation for ks250206/moonMatlib/xrd covering Waasmaier-Kirfel form factors, anomalous dispersion & Bijvoet pair averaging, powder diffraction simulation, single- and multi-phase Rietveld (with anisotropic ADPs, reduced-submatrix ESDs, and Hill-Howard quantification), Le Bail decomposition, Scherrer & Williamson-Hall microstructure, 2D RSM & epitaxial relaxation, X-ray PDF G(r), and XY/XRDML parsers.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
 **Package:** `ks250206/moonMatlib/xrd`
 
-### Target & OS Support
+The `xrd` package is a full-featured powder and epitaxial X-ray diffraction suite built directly on `ks250206/moonMatlib/crystal`, `yyyt0807/curvefit`, and `Qjoy127/moonspectralprep`. It covers Waasmaier–Kirfel atomic scattering factors with anomalous dispersion and Bijvoet-pair averaging, kinematical pattern synthesis (supporting ascending, descending, or unsorted $2\theta$ grids and area-preserving Rietveld asymmetry), space-group-constrained single-phase and multi-phase **Rietveld refinement** (including symmetry-constrained anisotropic $U_{ij}$ ADPs, `profile_eta1`, and reduced-submatrix ESDs), **Hill–Howard** quantitative phase analysis, **Le Bail** whole-pattern decomposition, **Scherrer & Williamson–Hall** microstructure analysis, general-lattice **2D Reciprocal Space Mapping (RSM)** with epitaxial relaxation analysis, total-scattering **X-ray Pair Distribution Function (PDF) $G(r)$**, and experimental **XY / XYE / XRDML** parsers.
+
+## Target & OS Support
 
 | Target | Status | Notes |
-| --- | --- | --- |
-| `wasm-gc` | ✅ Supported | Browser / Node / Wasmtime |
-| `wasm` (linear) | ✅ Supported | Pure MoonBit |
+| :--- | :---: | :--- |
+| `wasm-gc` | ✅ Supported | Browser / Node.js / Wasmtime (pure MoonBit, no C FFI) |
+| `wasm` (linear) | ✅ Supported | All linear-memory WebAssembly runtimes |
 | `js` | ✅ Supported | Browser / Node.js / Deno / Bun |
-| `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — pure MoonBit, zero external C FFI |
+| `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** |
 
-The `xrd` package implements a complete powder and epitaxial X-ray diffraction suite built directly on `crystal` and `yyyt0807/curvefit`: kinematical pattern simulation, space-group-constrained single-phase and multi-phase **Rietveld refinement** (including symmetry-constrained anisotropic $U_{ij}$ ADPs), **Le Bail** whole-pattern fitting, **Scherrer &amp; Williamson–Hall** microstructure analysis, **2D Reciprocal Space Mapping (RSM)** with epitaxial relaxation analysis, **X-ray Pair Distribution Function (PDF) $G(r)$**, and experimental **XY / XRDML** parsers.
-
-## Scattering Factors & Kinematical Diffraction
-
-Atomic X-ray form factors use the **Waasmaier &amp; Kirfel (1995)** 5-Gaussian parametrization across 210 neutral elements and ions:
-
-$$
-f_0(s) = \sum_{i=1}^{5} a_i \exp(-b_i s^2) + c, \qquad s = \frac{\sin\theta}{\lambda}
-$$
-
-- `lookup_form_factor(species) -> FormFactorCoeffs raise XrdError` and `coeffs.eval(s)`
-- Complex structure factor with isotropic $B_{\text{iso}}$, anisotropic $U_{ij}$ (`AnisoU`), and anomalous dispersion $(f', f'')$:
-  - `structure_factor(struct, h, k, l, anomalous?) -> (Double, Double)`
-- Reflection generation &amp; evaluation:
-  - `generate_reflection_indices(lat, sg, max_s) -> Array[ReflectionIndex]` (Laue-unique reflections with exact multiplicity and systematic absences removed)
-  - `generate_reflections(struct, config) -> Array[Reflection]`
-  - `evaluate_reflections(struct, indices, wavelength, tt_min, tt_max, monochromator_2theta?, preferred_orientation?, anomalous?, min_f_sq?)`
-  - `lorentz_polarization(two_theta_deg, monochromator_2theta?)`
-- `Radiation` enum: `CuKa1`, `CuKa2`, `CuKa` ($K\alpha_1 + K\alpha_2$ doublet), `MoKa1`, `MoKa`, `CoKa1`, `FeKa1`, `Custom(lambda)`, `Doublet(lambda1, lambda2, ratio)`.
-- `PreferredOrientation::new(h, k, l, r)` — March–Dollase preferred-orientation correction.
-
-## Peak Profiles, Backgrounds & Pattern Simulation
-
-`ProfileParams` supports both **pseudo-Voigt** (`ProfileParams::pseudo_voigt`) and **Thompson–Cox–Hastings (`ProfileParams::tch`)** profiles with Caglioti angular broadening:
-
-$$
-H_G^2(2\theta) = U \tan^2\theta + V \tan\theta + W
-$$
-
-- Low-level normalized profiles: `gaussian_profile(dx, fwhm)`, `lorentzian_profile(dx, fwhm)`, `pseudo_voigt_profile(dx, fwhm, eta)`, `tch_fwhm_eta(hg, hl)`
-- Backgrounds: `BackgroundParams::chebyshev(coeffs)`, `BackgroundParams::constant(c)`, and non-parametric SNIP estimation via `estimate_background_snip(two_theta, intensity, half_window?, decreasing?, count_transform?)` (powered by `Qjoy127/moonspectralprep`)
-- Simulation:
-  - `two_theta_grid(start, end, step) -> Array[Double]`
-  - `simulate_pattern(struct, grid, config, profile, background?, scale?, zero_shift?) -> PowderPattern`
-  - `simulate_multiphase(phases, grid, config, background?, zero_shift?) -> (Array[Double], Array[Array[Double]])`
-
-## Single-Phase & Multi-Phase Rietveld Refinement
-
-Rietveld refinement uses bounded weighted Levenberg–Marquardt optimization (`yyyt0807/curvefit`) while automatically respecting crystal-system lattice constraints, Wyckoff special-position constraints (`site_position_constraint`), and Wyckoff anisotropic ADP constraints (`site_adp_constraint`).
-
-### Single-Phase Rietveld (`refine_rietveld`)
-
-Toggle any subset of refinable parameters with `RefinementFlags::basic(...)`, including symmetry-constrained anisotropic displacement parameters (`refine_aniso_u=true`):
+## Quick Start
 
 ```moonbit
+// 1. Build rutile TiO2 (P4_2/mnm, #136) and simulate a Cu Ka powder pattern
+let rutile = @crystal.CrystalStructure::new(
+  "Rutile",
+  @crystal.Lattice::tetragonal(4.5937, 2.9587),
+  @crystal.SpaceGroup::from_number(136),
+  [
+    @crystal.Site::single("Ti1", "Ti", @crystal.Vec3::new(0.0, 0.0, 0.0), b_iso=0.5),
+    @crystal.Site::single("O1", "O", @crystal.Vec3::new(0.305, 0.305, 0.0), b_iso=0.8),
+  ],
+)
+let grid = @xrd.two_theta_grid(20.0, 80.0, 0.05)
+let cfg = @xrd.DiffractionConfig::default(radiation=@xrd.CuKa, two_theta_min=20.0, two_theta_max=80.0)
+let prof = @xrd.ProfileParams::tch(u=0.02, v=-0.01, w=0.012, x=0.04, y=0.015)
+let bg = @xrd.BackgroundParams::chebyshev([120.0, -25.0, 8.0])
+let sim = @xrd.simulate_pattern(rutile, grid, cfg, prof, background=bg, scale=0.05)
+
+// 2. Run space-group-constrained single-phase Rietveld refinement
 let flags = @xrd.RefinementFlags::basic(
   refine_scale=true,
   refine_zero_shift=true,
@@ -69,89 +46,1699 @@ let flags = @xrd.RefinementFlags::basic(
   refine_profile_w=true,
   refine_profile_eta=true,
   refine_positions=true,
-  refine_b_iso=false,
-  refine_aniso_u=true,
 )
-let res = @xrd.refine_rietveld(
-  structure,
-  two_theta,
-  y_obs,
+let fit = @xrd.refine_rietveld(
+  rutile,
+  sim.two_theta,
+  sim.intensity,
   cfg,
-  init_profile,
-  init_bg,
-  initial_scale=0.1,
-  initial_zero_shift=0.0,
+  prof,
+  bg,
+  initial_scale=0.04,
   flags=flags,
   options=@xrd.RietveldOptions::default(max_iterations=80),
 )
-// Standard agreement indices:
-// res.metrics.r_p, res.metrics.r_wp, res.metrics.r_exp, res.metrics.gof, res.metrics.chi_sq
+println("Rwp = \{fit.metrics.r_wp} %, Rp = \{fit.metrics.r_p} %, GOF = \{fit.metrics.gof}")
 ```
 
-### Multi-Phase Rietveld & Hill–Howard Quantification
+---
 
-`refine_multiphase_rietveld` refines multiple `PhaseSpec` entries simultaneously and computes **Hill–Howard (1987)** quantitative weight and volume fractions:
+## Errors
+
+### `XrdError`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) suberror XrdError {
+  UnknownScatterer(String)
+  InvalidRadiation(String)
+  InvalidRange(String)
+  InvalidProfile(String)
+  RefinementFailed(String)
+}
+```
+
+| Variant | Cause |
+| :--- | :--- |
+| `UnknownScatterer(String)` | Species/element not present in the Waasmaier–Kirfel (1995) scattering factor table. |
+| `InvalidRadiation(String)` | Non-positive wavelength or invalid doublet intensity ratio in `Radiation::Custom` / `Radiation::Doublet`. |
+| `InvalidRange(String)` | Empty or invalid $2\theta$, $d_{\min}$, $Q$, PDF $r$, RSM grid, or malformed XY / XRDML file input. |
+| `InvalidProfile(String)` | Invalid peak width, FWHM, asymmetry, broadening subtraction, or SNIP baseline parameter. |
+| `RefinementFailed(String)` | Rietveld / multi-phase Rietveld / Le Bail setup error (e.g., length mismatch, zero free parameters) or nonlinear solver failure. |
+
+---
+
+## Complete Types Reference
+
+### Radiation, Scattering & Reflection Types
+
+#### `Radiation`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) enum Radiation {
+  CuKa1
+  CuKa2
+  CuKa
+  MoKa1
+  MoKa
+  CoKa1
+  FeKa1
+  Custom(Double)
+  Doublet(Double, Double, Double)
+}
+```
+
+| Variant | Wavelength(s) ($\text{\AA}$) | Description |
+| :--- | :--- | :--- |
+| `CuKa1` | `1.540598` | Monochromatic Cu $K\alpha_1$ |
+| `CuKa2` | `1.544426` | Monochromatic Cu $K\alpha_2$ |
+| `CuKa` | `1.540598` ($w=1.0$) + `1.544426` ($w=0.5$) | Cu $K\alpha_1 / K\alpha_2$ doublet |
+| `MoKa1` | `0.709300` | Monochromatic Mo $K\alpha_1$ |
+| `MoKa` | `0.709300` ($w=1.0$) + `0.713590` ($w=0.5$) | Mo $K\alpha_1 / K\alpha_2$ doublet |
+| `CoKa1` | `1.788965` | Monochromatic Co $K\alpha_1$ |
+| `FeKa1` | `1.936042` | Monochromatic Fe $K\alpha_1$ |
+| `Custom(Double)` | `lambda` | Arbitrary monochromatic wavelength (e.g., synchrotron) |
+| `Doublet(Double, Double, Double)` | `(lambda1, lambda2, ratio2_over_1)` | Custom two-line doublet with relative intensity ratio $I_2 / I_1$ |
+
+#### `FormFactorCoeffs`
+
+Waasmaier & Kirfel (1995) 5-Gaussian atomic X-ray scattering factor parameterization ($f_0(s) = \sum_{i=1}^5 a_i e^{-b_i s^2} + c$).
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct FormFactorCoeffs {
+  label : String
+  a : FixedArray[Double]
+  b : FixedArray[Double]
+  c : Double
+}
+```
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `label` | `String` | Tabulated scatterer label (e.g., `"Ti4+"`, `"O2-"`, `"Si"`). |
+| `a` | `FixedArray[Double]` | Five Gaussian amplitudes $a_1 \dots a_5$ (electrons). |
+| `b` | `FixedArray[Double]` | Five Gaussian decay constants $b_1 \dots b_5$ ($\text{\AA}^2$). |
+| `c` | `Double` | Constant asymptotic offset $c$ (electrons). |
+
+#### `AnomalousDispersion`
+
+Optional resonant anomalous scattering corrections $(f', f'')$ for a chemical species, turning the atomic scattering factor into $f(s) = f_0(s) + f' + i f''$.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct AnomalousDispersion {
+  f_prime : Double
+  f_double_prime : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| :--- | :--- | :--- | :--- |
+| `f_prime` | `Double` | $e^-$ | Real dispersive correction $f'$. |
+| `f_double_prime` | `Double` | $e^-$ | Imaginary absorptive correction $f''$. When non-zero in non-centrosymmetric crystals, `evaluate_reflections` averages Bijvoet pairs $(\lvert F(hkl) \rvert^2 + \lvert F(\bar{h}\bar{k}\bar{l}) \rvert^2)/2$. |
+
+#### `PreferredOrientation`
+
+March–Dollase uniaxial preferred orientation model along preferred plane normal $(h, k, l)$.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct PreferredOrientation {
+  h : Int32
+  k : Int32
+  l : Int32
+  r : Double
+}
+```
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `h`, `k`, `l` | `Int32` | Preferred orientation plane indices $(h, k, l)$. |
+| `r` | `Double` | March–Dollase texture parameter: $r = 1$ isotropic, $r < 1$ platy (platelets), $r > 1$ needle-like. |
+
+#### `ReflectionIndex`
+
+Symmetry-unique Laue reflection index with precomputed powder multiplicity.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct ReflectionIndex {
+  h : Int32
+  k : Int32
+  l : Int32
+  multiplicity : Int32
+}
+```
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `h`, `k`, `l` | `Int32` | Representative Miller indices of the Laue-equivalent reflection family. |
+| `multiplicity` | `Int32` | Powder diffraction multiplicity $m_{hkl}$ (number of Laue-equivalent planes). |
+
+#### `Reflection`
+
+Fully evaluated powder Bragg reflection at a specific wavelength.
+
+```moonbit
+#derive(@debug.Debug)
+pub struct Reflection {
+  h : Int32
+  k : Int32
+  l : Int32
+  d_spacing : Double
+  two_theta : Double
+  sin_theta_over_lambda : Double
+  multiplicity : Int32
+  f_re : Double
+  f_im : Double
+  f_sq : Double
+  lp_factor : Double
+  pref_orient : Double
+  intensity : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| :--- | :--- | :--- | :--- |
+| `h`, `k`, `l` | `Int32` | — | Miller indices. |
+| `d_spacing` | `Double` | $\text{\AA}$ | Interplanar spacing $d_{hkl}$. |
+| `two_theta` | `Double` | $\text{deg}$ | Bragg diffraction angle $2\theta = 2\arcsin(\lambda / 2d_{hkl})$. |
+| `sin_theta_over_lambda` | `Double` | $\text{\AA}^{-1}$ | Scattering variable $s = \sin\theta / \lambda = 1 / (2 d_{hkl})$. |
+| `multiplicity` | `Int32` | — | Powder multiplicity $m_{hkl}$. |
+| `f_re`, `f_im` | `Double` | $e^-$ | Real and imaginary parts of the complex structure factor $F(hkl)$. |
+| `f_sq` | `Double` | $(e^-)^2$ | Powder-averaged structure factor squared $\lvert F \rvert^2$ (with Bijvoet pair averaging when $f'' \ne 0$). |
+| `lp_factor` | `Double` | — | Lorentz–polarization factor $\text{LP}(\theta)$. |
+| `pref_orient` | `Double` | — | March–Dollase preferred-orientation factor $P_{hkl}$ (`1.0` if isotropic). |
+| `intensity` | `Double` | — | Integrated powder reflection intensity $I_{hkl} = m_{hkl} \cdot \text{LP} \cdot \lvert F \rvert^2 \cdot P_{hkl}$. |
+
+#### `DiffractionConfig`
+
+Global experimental diffraction geometry and scattering configuration.
+
+```moonbit
+#derive(@debug.Debug)
+pub struct DiffractionConfig {
+  radiation : Radiation
+  two_theta_min : Double
+  two_theta_max : Double
+  monochromator_2theta : Double?
+  preferred_orientation : PreferredOrientation?
+  anomalous : Map[String, AnomalousDispersion]
+  min_f_sq : Double
+}
+```
+
+| Field | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `radiation` | `Radiation` | `CuKa1` | X-ray radiation source (monochromatic or doublet). |
+| `two_theta_min` | `Double` | `5.0` | Minimum $2\theta$ angle (degrees) for reflection generation. |
+| `two_theta_max` | `Double` | `90.0` | Maximum $2\theta$ angle (degrees) for reflection generation. |
+| `monochromator_2theta` | `Double?` | `None` | Optional monochromator diffraction angle $2\theta_m$ (degrees); `None` = unpolarized Bragg–Brentano. |
+| `preferred_orientation` | `PreferredOrientation?` | `None` | Optional March–Dollase uniaxial texture correction. |
+| `anomalous` | `Map[String, AnomalousDispersion]` | `Map([])` | Per-element/species `(f', f'')` anomalous dispersion overrides keyed by symbol (e.g., `"Fe"`, `"Ga"`). |
+| `min_f_sq` | `Double` | `1.0e-8` | Threshold below which weak/absent reflections ($\lvert F \rvert^2 < \text{min\_f\_sq}$) are pruned. |
+
+---
+
+### Peak Profile, Background & Pattern Types
+
+#### `ProfileModel`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) enum ProfileModel {
+  PseudoVoigt
+  ThompsonCoxHastings
+}
+```
+
+| Variant | Formulation |
+| :--- | :--- |
+| `PseudoVoigt` | Caglioti FWHM $H^2 = U\tan^2\theta + V\tan\theta + W$ with linear mixing $\eta = \operatorname{clamp}(\eta_0 + \eta_1 \cdot 2\theta, 0, 1)$. |
+| `ThompsonCoxHastings` | Gaussian $H_G^2 = U\tan^2\theta + V\tan\theta + W$, Lorentzian $H_L = X\tan\theta + Y / \cos\theta$, combined via Thompson–Cox–Hastings (1987) (`tch_fwhm_eta`). |
+
+#### `ProfileParams`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct ProfileParams {
+  model : ProfileModel
+  u : Double
+  v : Double
+  w : Double
+  eta0 : Double
+  eta1 : Double
+  asymmetry : Double
+  cutoff_fwhm : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| :--- | :--- | :--- | :--- |
+| `model` | `ProfileModel` | — | `PseudoVoigt` or `ThompsonCoxHastings`. |
+| `u` | `Double` | $\text{deg}^2$ | Caglioti $U$ (Gaussian microstrain broadening). |
+| `v` | `Double` | $\text{deg}^2$ | Caglioti $V$ (instrumental divergence term). |
+| `w` | `Double` | $\text{deg}^2$ | Caglioti $W$ (angle-independent instrumental + Gaussian size width). |
+| `eta0` | `Double` | — / $\text{deg}$ | `PseudoVoigt`: mixing intercept $\eta_0 \in [0, 1]$; `ThompsonCoxHastings`: Lorentzian strain $X$. |
+| `eta1` | `Double` | $\text{deg}^{-1}$ / $\text{deg}$ | `PseudoVoigt`: linear mixing slope $\eta_1$ (`profile_eta1`); `ThompsonCoxHastings`: Lorentzian size $Y$ (`profile_eta1`). |
+| `asymmetry` | `Double` | — | Rietveld low-angle axial-divergence asymmetry parameter $P$ (`0.0` = symmetric). |
+| `cutoff_fwhm` | `Double` | $\text{FWHM}$ | Evaluation half-window in multiples of FWHM (default `12.0`). |
+
+#### `BackgroundParams`
+
+Chebyshev polynomial background $B(2\theta) = \sum_{k=0}^{M} c_k T_k(u)$ on normalized domain $u \in [-1, 1]$.
+
+```moonbit
+#derive(@debug.Debug)
+pub struct BackgroundParams {
+  coeffs : Array[Double]
+}
+```
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `coeffs` | `Array[Double]` | Chebyshev polynomial coefficients $[c_0, c_1, \dots, c_M]$ (counts). |
+
+#### `PowderPattern`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct PowderPattern {
+  two_theta : Array[Double]
+  intensity : Array[Double]
+  background : Array[Double]
+  reflections : Array[Reflection]
+}
+```
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `two_theta` | `Array[Double]` | $2\theta$ grid (degrees), preserving input ordering (ascending, descending, or unsorted). |
+| `intensity` | `Array[Double]` | Total calculated intensity $y_{\text{calc}}(2\theta) = y_{\text{Bragg}} + y_{\text{bg}}$. |
+| `background` | `Array[Double]` | Evaluated background curve $y_{\text{bg}}(2\theta)$. |
+| `reflections` | `Array[Reflection]` | Primary-wavelength reflections contributing to the pattern. |
+
+---
+
+### Rietveld, Multi-Phase & Le Bail Types
+
+#### `RefinementFlags`
+
+Controls which parameter groups are refined vs. fixed in single-phase `refine_rietveld`.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct RefinementFlags {
+  refine_scale : Bool
+  refine_zero_shift : Bool
+  refine_background : Bool
+  refine_lattice : Bool
+  refine_profile_u : Bool
+  refine_profile_v : Bool
+  refine_profile_w : Bool
+  refine_profile_eta : Bool
+  refine_profile_asymmetry : Bool
+  refine_positions : Bool
+  refine_b_iso : Bool
+  refine_aniso_u : Bool
+  refine_occupancies : Bool
+}
+```
+
+| Field | Default | Description |
+| :--- | :---: | :--- |
+| `refine_scale` | `true` | Refine global intensity scale factor $S$. |
+| `refine_zero_shift` | `true` | Refine $2\theta$ goniometer zero-point offset $\Delta(2\theta)_0$. |
+| `refine_background` | `true` | Refine all Chebyshev background coefficients. |
+| `refine_lattice` | `true` | Refine symmetry-independent lattice parameters (crystal-system constrained). |
+| `refine_profile_u`, `refine_profile_v`, `refine_profile_w` | `false`, `false`, `true` | Refine Caglioti $U$, $V$, $W$ parameters. |
+| `refine_profile_eta` | `true` | Refine both `profile_eta0` and `profile_eta1` (i.e., $\eta_0, \eta_1$ for `PseudoVoigt`, or TCH Lorentzian $X, Y$ for `ThompsonCoxHastings`). |
+| `refine_profile_asymmetry` | `false` | Refine Rietveld low-angle asymmetry coefficient $P$. |
+| `refine_positions` | `false` | Refine Wyckoff-constrained fractional atomic coordinates. |
+| `refine_b_iso` | `false` | Refine isotropic displacement parameters $B_{\text{iso}}$ ($\text{\AA}^2$). |
+| `refine_aniso_u` | `false` | Refine Wyckoff-symmetry-constrained anisotropic displacement parameters $U_{ij}$ (`AnisoU`). |
+| `refine_occupancies` | `false` | Refine fractional site occupancies $o_j \in [0, 1]$. |
+
+#### `RietveldOptions`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct RietveldOptions {
+  max_iterations : Int32
+  max_evaluations : Int32
+  gradient_tolerance : Double
+  step_tolerance : Double
+  cost_tolerance : Double
+  difference_step : Double
+  weights : Array[Double]?
+}
+```
+
+| Field | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `max_iterations` | `Int32` | `60` | Maximum Levenberg–Marquardt iterations. |
+| `max_evaluations` | `Int32` | `2000` | Maximum residual/Jacobian function evaluations. |
+| `gradient_tolerance` | `Double` | `1.0e-7` | Stopping threshold on infinity-norm of scaled gradient. |
+| `step_tolerance` | `Double` | `1.0e-7` | Stopping threshold on relative parameter step size. |
+| `cost_tolerance` | `Double` | `1.0e-8` | Stopping threshold on relative cost reduction. |
+| `difference_step` | `Double` | `1.0e-5` | Finite-difference step for numerical Jacobian evaluation. |
+| `weights` | `Array[Double]?` | `None` | Optional per-point weights $w_i = 1/\sigma_i^2$. Defaults to Poisson counting weights $w_i = 1 / \max(y_{\text{obs},i}, 1.0)$. |
+
+#### `RietveldMetrics`
+
+Standard powder diffraction agreement indices (R-factors in percent, goodness of fit, and reduced $\chi^2$).
+
+```moonbit
+#derive(@debug.Debug)
+pub struct RietveldMetrics {
+  r_p : Double
+  r_wp : Double
+  r_exp : Double
+  gof : Double
+  chi_sq : Double
+  free_parameters : Int32
+  observations : Int32
+}
+```
+
+| Field | Type | Unit | Definition |
+| :--- | :--- | :--- | :--- |
+| `r_p` | `Double` | $\%$ | Profile R-factor $R_p = 100 \frac{\sum \lvert y_i - y_{ci} \rvert}{\sum \lvert y_i \rvert}$ |
+| `r_wp` | `Double` | $\%$ | Weighted profile R-factor $R_{wp} = 100 \sqrt{\frac{\sum w_i (y_i - y_{ci})^2}{\sum w_i y_i^2}}$ |
+| `r_exp` | `Double` | $\%$ | Expected R-factor $R_{\exp} = 100 \sqrt{\frac{N - P}{\sum w_i y_i^2}}$ |
+| `gof` | `Double` | — | Goodness of fit $S = R_{wp} / R_{\exp}$ |
+| `chi_sq` | `Double` | — | Reduced chi-squared $\chi^2 = S^2 = \frac{1}{N - P}\sum w_i (y_i - y_{ci})^2$ |
+| `free_parameters` | `Int32` | — | Number of refined free parameters $P$ |
+| `observations` | `Int32` | — | Number of data points $N$ |
+
+#### `RietveldResult`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct RietveldResult {
+  structure : @crystal.CrystalStructure
+  profile : ProfileParams
+  background : BackgroundParams
+  scale : Double
+  zero_shift : Double
+  pattern : PowderPattern
+  residuals : Array[Double]
+  metrics : RietveldMetrics
+  parameter_names : Array[String]
+  parameter_values : Array[Double]
+  parameter_esds : Array[Double]?
+  iterations : Int32
+  converged : Bool
+}
+```
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `structure` | `@crystal.CrystalStructure` | Refined crystal structure (lattice, positions, $B_{\text{iso}}$, $U_{ij}$, occupancies). |
+| `profile` | `ProfileParams` | Refined peak profile parameters (including `eta0`, `eta1`, `asymmetry`). |
+| `background` | `BackgroundParams` | Refined Chebyshev background parameters. |
+| `scale` | `Double` | Refined overall intensity scale factor. |
+| `zero_shift` | `Double` | Refined $2\theta$ zero-point offset (degrees). |
+| `pattern` | `PowderPattern` | Calculated best-fit powder pattern on the input `two_theta` grid. |
+| `residuals` | `Array[Double]` | Difference curve $y_{\text{obs}} - y_{\text{calc}}$. |
+| `metrics` | `RietveldMetrics` | Agreement indices ($R_p, R_{wp}, R_{\exp}, \text{GOF}, \chi^2$). |
+| `parameter_names` | `Array[String]` | Ordered parameter names (including `"profile_eta0"`, `"profile_eta1"`, lattice/site/ADP names). |
+| `parameter_values` | `Array[Double]` | Best-fit parameter values aligned with `parameter_names`. |
+| `parameter_esds` | `Array[Double]?` | Reduced-submatrix 1-$\sigma$ ESDs computed on interior-free (non-fixed, non-clamped) parameters via column-equilibrated QR (with Tikhonov-damped normal-equation fallback); fixed or bound-clamped parameters receive `0.0`. |
+| `iterations` | `Int32` | Solver iteration count. |
+| `converged` | `Bool` | Convergence flag. |
+
+#### `PhaseSpec`
+
+Per-phase model and refinement switches for multi-phase simulation and refinement.
+
+```moonbit
+#derive(@debug.Debug)
+pub struct PhaseSpec {
+  name : String
+  structure : @crystal.CrystalStructure
+  profile : ProfileParams
+  initial_scale : Double
+  refine_scale : Bool
+  refine_lattice : Bool
+  refine_profile_w : Bool
+  refine_profile_eta : Bool
+  refine_positions : Bool
+  refine_b_iso : Bool
+}
+```
+
+| Field | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `name` | `String` | — | Phase identifier (e.g., `"Anatase"`, `"Rutile"`). |
+| `structure` | `@crystal.CrystalStructure` | — | Initial crystal structure for this phase. |
+| `profile` | `ProfileParams` | — | Initial peak profile parameters for this phase. |
+| `initial_scale` | `Double` | `1.0` | Starting Rietveld scale factor $S_p$. |
+| `refine_scale` | `Bool` | `true` | Refine phase scale factor $S_p$. |
+| `refine_lattice` | `Bool` | `true` | Refine symmetry-constrained lattice constants of this phase. |
+| `refine_profile_w` | `Bool` | `false` | Refine Caglioti $W$ of this phase. |
+| `refine_profile_eta` | `Bool` | `false` | Refine mixing parameters (`eta0`, `eta1`) of this phase. |
+| `refine_positions` | `Bool` | `false` | Refine Wyckoff-constrained atomic coordinates of this phase. |
+| `refine_b_iso` | `Bool` | `false` | Refine isotropic $B_{\text{iso}}$ values of this phase. |
+
+#### `RefinedPhase`
+
+Refined per-phase output inside `MultiPhaseRietveldResult`.
+
+```moonbit
+#derive(@debug.Debug)
+pub struct RefinedPhase {
+  name : String
+  structure : @crystal.CrystalStructure
+  profile : ProfileParams
+  scale : Double
+  weight_percent : Double
+  volume_percent : Double
+  bragg_intensity : Array[Double]
+  reflections : Array[Reflection]
+}
+```
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `name` | `String` | Phase name. |
+| `structure` | `@crystal.CrystalStructure` | Refined structure of this phase. |
+| `profile` | `ProfileParams` | Refined profile parameters of this phase. |
+| `scale` | `Double` | Refined Rietveld scale factor $S_p$. |
+| `weight_percent` | `Double` | Hill–Howard quantitative weight fraction ($\text{wt.}\%$, sums to $100$ across phases). |
+| `volume_percent` | `Double` | Quantitative volume fraction ($\text{vol.}\%$, sums to $100$ across phases). |
+| `bragg_intensity` | `Array[Double]` | Pure Bragg intensity contribution of this phase (excluding background). |
+| `reflections` | `Array[Reflection]` | Evaluated primary-wavelength Bragg reflections for this phase. |
+
+#### `MultiPhaseRietveldResult`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct MultiPhaseRietveldResult {
+  phases : Array[RefinedPhase]
+  background : BackgroundParams
+  zero_shift : Double
+  two_theta : Array[Double]
+  y_calc : Array[Double]
+  y_background : Array[Double]
+  residuals : Array[Double]
+  metrics : RietveldMetrics
+  parameter_names : Array[String]
+  parameter_values : Array[Double]
+  parameter_esds : Array[Double]?
+  iterations : Int32
+  converged : Bool
+}
+```
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `phases` | `Array[RefinedPhase]` | Refined per-phase structures, profiles, scales, Bragg curves, and Hill–Howard fractions. |
+| `background` | `BackgroundParams` | Shared refined Chebyshev background. |
+| `zero_shift` | `Double` | Shared refined $2\theta$ zero-point shift (degrees). |
+| `two_theta` | `Array[Double]` | Input $2\theta$ grid (degrees). |
+| `y_calc` | `Array[Double]` | Total calculated intensity (background + sum of all phases). |
+| `y_background` | `Array[Double]` | Evaluated background curve. |
+| `residuals` | `Array[Double]` | Difference curve $y_{\text{obs}} - y_{\text{calc}}$. |
+| `metrics` | `RietveldMetrics` | Overall Rietveld agreement metrics. |
+| `parameter_names`, `parameter_values`, `parameter_esds` | `Array[String]`, `Array[Double]`, `Array[Double]?` | Parameter summary with reduced-submatrix ESDs. |
+| `iterations`, `converged` | `Int32`, `Bool` | Solver iteration count and convergence status. |
+
+#### `LeBailReflection`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct LeBailReflection {
+  h : Int32
+  k : Int32
+  l : Int32
+  d_spacing : Double
+  two_theta : Double
+  multiplicity : Int32
+  lp_factor : Double
+  extracted_intensity : Double
+  extracted_f_sq : Double
+}
+```
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `h`, `k`, `l` | `Int32` | Miller indices. |
+| `d_spacing`, `two_theta` | `Double` | Refined $d_{hkl}$ ($\text{\AA}$) and Bragg angle $2\theta$ (degrees). |
+| `multiplicity`, `lp_factor` | `Int32`, `Double` | Powder multiplicity $m_{hkl}$ and Lorentz–polarization factor $\text{LP}$. |
+| `extracted_intensity` | `Double` | Structurelessly extracted integrated intensity $I_{hkl} = m_{hkl}\cdot\text{LP}\cdot\lvert F_{hkl}\rvert^2$. |
+| `extracted_f_sq` | `Double` | Extracted structure factor squared $\lvert F_{hkl}\rvert^2 = I_{hkl} / (m_{hkl}\cdot\text{LP})$. |
+
+#### `LeBailResult`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct LeBailResult {
+  converged : Bool
+  lattice : @crystal.Lattice
+  space_group : @crystal.SpaceGroup
+  zero_shift : Double
+  profile : ProfileParams
+  background : BackgroundParams
+  two_theta : Array[Double]
+  y_obs : Array[Double]
+  y_calc : Array[Double]
+  y_bg : Array[Double]
+  y_diff : Array[Double]
+  reflections : Array[LeBailReflection]
+  metrics : RietveldMetrics
+  parameter_names : Array[String]
+  parameter_values : Array[Double]
+  parameter_esds : Array[Double]?
+}
+```
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `converged` | `Bool` | Convergence status of the final nonlinear least-squares cycle. |
+| `lattice`, `space_group` | `@crystal.Lattice`, `@crystal.SpaceGroup` | Refined crystal-system-constrained unit cell and space group. |
+| `zero_shift`, `profile`, `background` | `Double`, `ProfileParams`, `BackgroundParams` | Refined instrument zero shift, peak shape, and Chebyshev background. |
+| `two_theta`, `y_obs`, `y_calc`, `y_bg`, `y_diff` | `Array[Double]` | Observed, calculated, background, and difference curves on the input $2\theta$ grid. |
+| `reflections` | `Array[LeBailReflection]` | All extracted reflections with intensities and $\lvert F_{hkl} \rvert^2$. |
+| `metrics` | `RietveldMetrics` | Whole-pattern agreement metrics ($R_p, R_{wp}, R_{\exp}, \text{GOF}, \chi^2$). |
+| `parameter_names`, `parameter_values`, `parameter_esds` | `Array[String]`, `Array[Double]`, `Array[Double]?` | Refined parameter table with reduced-submatrix ESDs. |
+
+---
+
+### Microstructure Types
+
+#### `BroadeningSubtraction`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) enum BroadeningSubtraction {
+  Gaussian
+  Lorentzian
+  VoigtApprox
+}
+```
+
+| Variant | Formula for $\beta_{\text{sample}}$ |
+| :--- | :--- |
+| `Gaussian` | $\sqrt{\max(\beta_{\text{obs}}^2 - \beta_{\text{inst}}^2,\, 0)}$ |
+| `Lorentzian` | $\max(\beta_{\text{obs}} - \beta_{\text{inst}},\, 0)$ |
+| `VoigtApprox` | Halder–Wagner / Voigt approximation: $\max(\beta_{\text{obs}} - \beta_{\text{inst}}^2 / \beta_{\text{obs}},\, 0)$ |
+
+#### `PeakWidthInput`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct PeakWidthInput {
+  two_theta_deg : Double
+  fwhm_obs_deg : Double
+  fwhm_inst_deg : Double
+  hkl_label : String
+}
+```
+
+| Field | Type | Unit | Description |
+| :--- | :--- | :--- | :--- |
+| `two_theta_deg` | `Double` | $\text{deg}$ | Peak position $2\theta$. |
+| `fwhm_obs_deg` | `Double` | $\text{deg}$ | Observed full width at half maximum $\beta_{\text{obs}}$. |
+| `fwhm_inst_deg` | `Double` | $\text{deg}$ | Instrumental FWHM $\beta_{\text{inst}}$ at this angle (default `0.0`). |
+| `hkl_label` | `String` | — | Optional reflection label (e.g., `"(111)"`). |
+
+#### `WilliamsonHallPoint`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct WilliamsonHallPoint {
+  x_4sin_theta : Double
+  y_beta_cos_theta : Double
+  two_theta_deg : Double
+  beta_sample_deg : Double
+  hkl_label : String
+}
+```
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `x_4sin_theta` | `Double` | Abscissa $x = 4\sin\theta$. |
+| `y_beta_cos_theta` | `Double` | Ordinate $y = \beta_{\text{sample}}(\text{rad}) \cos\theta$. |
+| `two_theta_deg`, `beta_sample_deg` | `Double` | Peak $2\theta$ and instrument-corrected sample FWHM (degrees). |
+| `hkl_label` | `String` | Reflection label carried from `PeakWidthInput`. |
+
+#### `WilliamsonHallResult`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct WilliamsonHallResult {
+  crystallite_size_nm : Double
+  size_valid : Bool
+  microstrain : Double
+  microstrain_pct : Double
+  intercept : Double
+  slope : Double
+  r_squared : Double
+  points : Array[WilliamsonHallPoint]
+  fit_y : Array[Double]
+}
+```
+
+| Field | Type | Unit | Description |
+| :--- | :--- | :--- | :--- |
+| `crystallite_size_nm` | `Double` | $\text{nm}$ | Volume-weighted crystallite size $D$. When `intercept <= 0`, `size_valid` is `false` and `crystallite_size_nm` is `0.0` (a finite sentinel safe for JSON/plotting). |
+| `size_valid` | `Bool` | — | `true` iff the linear regression intercept is strictly positive and `crystallite_size_nm` is physically valid. |
+| `microstrain` | `Double` | — | Dimensionless lattice microstrain $\varepsilon$ (regression slope). |
+| `microstrain_pct` | `Double` | $\%$ | Microstrain in percent ($\varepsilon \times 100$). |
+| `intercept`, `slope` | `Double` | $\text{rad}$, — | Linear regression intercept $K\lambda / D$ and slope $\varepsilon$. |
+| `r_squared` | `Double` | — | Coefficient of determination $R^2$. |
+| `points`, `fit_y` | `Array[WilliamsonHallPoint]`, `Array[Double]` | — | Plot data points and corresponding linear fit ordinates. |
+
+#### `ProfileMicrostructure`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct ProfileMicrostructure {
+  gaussian_strain_pct : Double
+  apparent_size_nm : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| :--- | :--- | :--- | :--- |
+| `gaussian_strain_pct` | `Double` | $\%$ | Gaussian RMS microstrain $\varepsilon_G = \frac{\pi}{180} \frac{\sqrt{\max(U - U_{\text{inst}},\, 0)}}{4\sqrt{2\ln 2}} \times 100$. |
+| `apparent_size_nm` | `Double` | $\text{nm}$ | Apparent crystallite size estimated from size-only broadening ($W - W_{\text{inst}}$ and TCH Lorentzian $Y / \cos\theta$, separated from strain terms $U, X$) at `ref_two_theta_deg`. |
+
+---
+
+### 2D Reciprocal Space Mapping (RSM) Types
+
+#### `RsmMap`
+
+2D Reciprocal Space Map stored on a regular `(qx, qz)` grid ($\text{\AA}^{-1}$, $2\pi$ convention). `intensity` is row-major with length `qz.length() * qx.length()`, indexed as `iz * nx + ix`.
+
+```moonbit
+#derive(@debug.Debug)
+pub struct RsmMap {
+  qx : Array[Double]
+  qz : Array[Double]
+  intensity : Array[Double]
+  wavelength : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| :--- | :--- | :--- | :--- |
+| `qx` | `Array[Double]` | $\text{\AA}^{-1}$ | In-plane reciprocal coordinate axis ($n_x$ points). |
+| `qz` | `Array[Double]` | $\text{\AA}^{-1}$ | Out-of-plane reciprocal coordinate axis ($n_z$ points). |
+| `intensity` | `Array[Double]` | — | Row-major 2D intensity buffer of size $n_z \cdot n_x$. |
+| `wavelength` | `Double` | $\text{\AA}$ | X-ray wavelength associated with the map. |
+
+#### `EpitaxialPeakSpec`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct EpitaxialPeakSpec {
+  name : String
+  qx_center : Double
+  qz_center : Double
+  intensity : Double
+  fwhm_qx : Double
+  fwhm_qz : Double
+  mosaic_tilt_deg : Double
+  eta : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| :--- | :--- | :--- | :--- |
+| `name` | `String` | — | Peak label (e.g., `"STO (103)"`, `"BTO (103)"`). |
+| `qx_center`, `qz_center` | `Double` | $\text{\AA}^{-1}$ | Peak center in reciprocal space ($2\pi$ convention). |
+| `intensity` | `Double` | — | Peak maximum amplitude. |
+| `fwhm_qx`, `fwhm_qz` | `Double` | $\text{\AA}^{-1}$ | Lateral and vertical FWHMs (coherence length and thickness/strain-gradient broadening). |
+| `mosaic_tilt_deg` | `Double` | $\text{deg}$ | Mosaic tilt FWHM elongating the peak perpendicular to $\mathbf{Q}$. |
+| `eta` | `Double` | — | Pseudo-Voigt Lorentzian mixing fraction $\eta \in [0, 1]$. |
+
+#### `RsmPeakAnalysis`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct RsmPeakAnalysis {
+  qx_centroid : Double
+  qz_centroid : Double
+  peak_intensity : Double
+  fwhm_qx : Double
+  fwhm_qz : Double
+  h : Int32
+  k : Int32
+  l : Int32
+  a_inplane : Double
+  c_outplane : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| :--- | :--- | :--- | :--- |
+| `qx_centroid`, `qz_centroid` | `Double` | $\text{\AA}^{-1}$ | Sub-pixel peak centroid coordinates. |
+| `peak_intensity` | `Double` | — | Peak maximum intensity in the ROI. |
+| `fwhm_qx`, `fwhm_qz` | `Double` | $\text{\AA}^{-1}$ | Measured 2D FWHMs along $Q_x$ and $Q_z$. |
+| `h`, `k`, `l` | `Int32` | — | Assigned Miller indices. |
+| `a_inplane` | `Double` | $\text{\AA}$ | In-plane lattice constant $a$ (supporting both `gamma_deg=90.0` cubic/tetragonal and `gamma_deg=120.0` hexagonal); `0.0` if $h = k = 0$. |
+| `c_outplane` | `Double` | $\text{\AA}$ | Out-of-plane lattice constant $c = 2\pi \lvert l \rvert / \lvert Q_z \rvert$; `0.0` if $l = 0$. |
+
+#### `EpitaxialStrainResult`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct EpitaxialStrainResult {
+  a_film : Double
+  c_film : Double
+  a_sub : Double
+  c_sub : Double
+  eps_xx : Double
+  eps_zz : Double
+  relaxation_pct : Double
+  mismatch : Double
+  pseudomorphic_line : ((Double, Double), (Double, Double))
+  relaxed_line : ((Double, Double), (Double, Double))
+}
+```
+
+| Field | Type | Unit | Description |
+| :--- | :--- | :--- | :--- |
+| `a_film`, `c_film` | `Double` | $\text{\AA}$ | Measured film in-plane and out-of-plane lattice constants. |
+| `a_sub`, `c_sub` | `Double` | $\text{\AA}$ | Measured substrate in-plane and out-of-plane lattice constants. |
+| `eps_xx` | `Double` | — | In-plane biaxial strain $\varepsilon_{xx} = (a_{\text{film}} - a_{\text{bulk}}) / a_{\text{bulk}}$. |
+| `eps_zz` | `Double` | — | Out-of-plane strain $\varepsilon_{zz} = (c_{\text{film}} - c_{\text{bulk}}) / c_{\text{bulk}}$. |
+| `relaxation_pct` | `Double` | $\%$ | Strain relaxation $R_{\text{relax}} = 100 \frac{a_{\text{film}} - a_{\text{sub}}}{a_{\text{bulk}} - a_{\text{sub}}}$. |
+| `mismatch` | `Double` | — | Nominal lattice mismatch $f = (a_{\text{bulk}} - a_{\text{sub}}) / a_{\text{sub}}$. |
+| `pseudomorphic_line` | `((Double, Double), (Double, Double))` | $\text{\AA}^{-1}$ | Fully-strained reference line endpoints (constant $Q_x = Q_{x,\text{sub}}$) for RSM overlays. |
+| `relaxed_line` | `((Double, Double), (Double, Double))` | $\text{\AA}^{-1}$ | Fully-relaxed reference line endpoints $((Q_{x,\text{sub}}, Q_{z,\text{sub}}), (Q_{x,\text{bulk}}, Q_{z,\text{bulk}}))$. |
+
+---
+
+### X-ray Pair Distribution Function (PDF) & I/O Types
+
+#### `PdfConfig`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct PdfConfig {
+  r_min : Double
+  r_max : Double
+  r_step : Double
+  q_max : Double
+  q_damp : Double
+  delta1 : Double
+  delta2 : Double
+}
+```
+
+| Field | Type | Default | Unit | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `r_min`, `r_max`, `r_step` | `Double` | `1.0`, `10.0`, `0.02` | $\text{\AA}$ | Real-space distance grid bounds and step. |
+| `q_max` | `Double` | `25.0` | $\text{\AA}^{-1}$ | Maximum momentum transfer $Q_{\max}$ for sinc termination ripples (`0.0` = infinite $Q$). |
+| `q_damp` | `Double` | `0.04` | $\text{\AA}^{-1}$ | Instrumental reciprocal-space resolution damping $\exp(-(Q_{\text{damp}} r)^2 / 2)$. |
+| `delta1` | `Double` | `0.0` | $\text{\AA}$ | Linear correlated-motion sharpening $\sqrt{1 - \delta_1 / r}$. |
+| `delta2` | `Double` | `0.0` | $\text{\AA}^2$ | Quadratic correlated-motion sharpening $\sqrt{1 - \delta_2 / r^2}$. |
+
+#### `PdfPattern`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct PdfPattern {
+  r : Array[Double]
+  g_of_r : Array[Double]
+  rdf_of_r : Array[Double]
+  rho0 : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| :--- | :--- | :--- | :--- |
+| `r` | `Array[Double]` | $\text{\AA}$ | Pair distance grid $r$. |
+| `g_of_r` | `Array[Double]` | $\text{\AA}^{-2}$ | Reduced PDF $G(r) = R(r)/r - 4\pi r \rho_0$. |
+| `rdf_of_r` | `Array[Double]` | $\text{\AA}^{-1}$ | Radial distribution function $R(r)$. |
+| `rho0` | `Double` | $\text{atoms}/\text{\AA}^3$ | Atomic number density $\rho_0 = N / V_{\text{cell}}$. |
+
+#### `ObservedPattern`
+
+```moonbit
+#derive(@debug.Debug)
+pub struct ObservedPattern {
+  two_theta : Array[Double]
+  intensity : Array[Double]
+  sigma : Array[Double]?
+  radiation : Radiation?
+}
+```
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `two_theta` | `Array[Double]` | Measured diffraction angles $2\theta$ (degrees). |
+| `intensity` | `Array[Double]` | Measured counts / intensities. |
+| `sigma` | `Array[Double]?` | Optional per-point standard deviations (e.g., from 3-column `.xye` files). |
+| `radiation` | `Radiation?` | Detected X-ray radiation from file metadata (populated by `parse_xrdml` when `<usedWavelength>` is present). |
+
+---
+
+## Complete Functions & Methods Reference
+
+### Radiation, Scattering Factors & Kinematical Diffraction
+
+#### `Radiation::wavelength_angstrom` & `Radiation::components`
+
+```moonbit
+pub fn Radiation::wavelength_angstrom(self : Radiation) -> Double
+
+pub fn Radiation::components(
+  self : Radiation,
+) -> Array[(Double, Double)] raise XrdError
+```
+
+- `wavelength_angstrom` returns the primary wavelength in $\text{\AA}$ ($K\alpha_1$ for doublets).
+- `components` returns normalized `(wavelength_angstrom, relative_weight)` pairs whose weights sum to `1.0` (e.g., `[(1.540598, 2/3), (1.544426, 1/3)]` for `CuKa`). Raises `XrdError::InvalidRadiation` if a custom wavelength is $\le 0$ or doublet ratio is negative.
+
+```moonbit
+let wl = @xrd.CuKa.wavelength_angstrom()        // 1.540598
+let comps = @xrd.CuKa.components()              // [(1.540598, 0.6667), (1.544426, 0.3333)]
+let sync = @xrd.Custom(0.4133).components()     // [(0.4133, 1.0)]
+```
+
+#### `lookup_form_factor` & `FormFactorCoeffs::eval`
+
+```moonbit
+pub fn lookup_form_factor(
+  species : @crystal.Species,
+) -> FormFactorCoeffs raise XrdError
+
+pub fn FormFactorCoeffs::eval(self : FormFactorCoeffs, s : Double) -> Double
+```
+
+Looks up Waasmaier & Kirfel (1995) 5-Gaussian coefficients across 210 neutral atoms and ions (falling back to the neutral element when an oxidation state is untabulated) and evaluates $f_0(s) = \sum_{i=1}^5 a_i e^{-b_i s^2} + c$ at $s = \sin\theta / \lambda$ ($\text{\AA}^{-1}$). Raises `XrdError::UnknownScatterer` if unknown.
+
+```moonbit
+let ff_ti = @xrd.lookup_form_factor(@crystal.Species::parse("Ti4+"))
+let f0_at_0 = ff_ti.eval(0.0)   // ~18.0 electrons
+let f0_at_025 = ff_ti.eval(0.25)
+```
+
+#### `AnomalousDispersion::new` & `AnomalousDispersion::zero`
+
+```moonbit
+pub fn AnomalousDispersion::new(
+  f_prime : Double,
+  f_double_prime : Double,
+) -> AnomalousDispersion
+
+pub fn AnomalousDispersion::zero() -> AnomalousDispersion
+```
+
+Constructs anomalous dispersion corrections $(f', f'')$ or zero dispersion `(0.0, 0.0)`. When any species in `anomalous` has $f'' \ne 0$, Friedel's law breaks in non-centrosymmetric crystals; `evaluate_reflections` automatically evaluates the powder Laue-orbit average over Bijvoet pairs:
 
 $$
-W_p = \frac{S_p (Z M V)_p}{\sum_j S_j (Z M V)_j}
+\langle\lvert F \rvert^2\rangle_{\text{Bijvoet}} = \frac{\lvert F(hkl) \rvert^2 + \lvert F(\bar{h}\bar{k}\bar{l}) \rvert^2}{2}
 $$
 
-- `PhaseSpec::new(name, structure, profile, initial_scale?, refine_scale?, refine_lattice?, refine_profile_w?, refine_profile_eta?, refine_positions?, refine_b_iso?)`
-- `refine_multiphase_rietveld(phases, two_theta, y_obs, config, background, initial_zero_shift?, refine_zero_shift?, refine_background?, options?) -> MultiPhaseRietveldResult`
-- Standalone helpers: `hill_howard_quantification(structures, scales) -> (wt_pct, vol_pct)` and `scales_from_weight_fractions(structures, wt_pct, total_intensity_scale?)`
+```moonbit
+let anom_ga = @xrd.AnomalousDispersion::new(-1.285, 0.778)
+let anom_as = @xrd.AnomalousDispersion::new(-0.930, 1.010)
+let anom_zero = @xrd.AnomalousDispersion::zero()
+let anom_map = Map([("Ga", anom_ga), ("As", anom_as)])
+```
 
-Each `RefinedPhase` reports `scale`, `weight_percent`, `volume_percent`, refined `structure`, per-phase `bragg_intensity`, and `reflections`.
+#### `PreferredOrientation::new`
 
-## Le Bail Whole-Pattern Fitting
+```moonbit
+pub fn PreferredOrientation::new(
+  h : Int32,
+  k : Int32,
+  l : Int32,
+  r : Double,
+) -> PreferredOrientation
+```
 
-When atomic coordinates are unknown or structureless intensity extraction is needed, `refine_lebail` alternates classic **Le Bail (1988)** iterative intensity partitioning with nonlinear least-squares optimization of lattice, zero shift, background, and profile parameters:
+Constructs a March–Dollase uniaxial preferred orientation correction along plane $(h, k, l)$ with texture parameter $r$ ($r < 1$ platy, $r = 1$ isotropic, $r > 1$ needle).
+
+```moonbit
+let po = @xrd.PreferredOrientation::new(0, 0, 1, 0.72) // platy c-axis texture
+```
+
+#### `DiffractionConfig::default`
+
+```moonbit
+pub fn DiffractionConfig::default(
+  radiation~ : Radiation = CuKa1,
+  two_theta_min~ : Double = 5.0,
+  two_theta_max~ : Double = 90.0,
+  monochromator_2theta~ : Double? = None,
+  preferred_orientation~ : PreferredOrientation? = None,
+  anomalous~ : Map[String, AnomalousDispersion] = Map([]),
+  min_f_sq~ : Double = 1.0e-8,
+) -> DiffractionConfig
+```
+
+Builds a `DiffractionConfig` with defaults suitable for standard laboratory Bragg–Brentano Cu $K\alpha_1$ powder XRD.
+
+```moonbit
+let cfg_full = @xrd.DiffractionConfig::default(
+  radiation=@xrd.CuKa,
+  two_theta_min=10.0,
+  two_theta_max=100.0,
+  monochromator_2theta=Some(26.57), // graphite (002) monochromator
+  preferred_orientation=Some(po),
+  anomalous=anom_map,
+  min_f_sq=1.0e-6,
+)
+```
+
+#### `lorentz_polarization`
+
+```moonbit
+pub fn lorentz_polarization(
+  two_theta_deg : Double,
+  monochromator_2theta~ : Double? = None,
+) -> Double
+```
+
+Computes the Bragg–Brentano powder Lorentz–polarization factor:
+
+$$
+\text{LP}(\theta) = \frac{1 + K \cos^2(2\theta)}{(1 + K)\sin^2\theta \cos\theta}, \qquad K = \begin{cases} \cos^2(2\theta_m) & \text{if } \texttt{monochromator\_2theta} = \texttt{Some}(2\theta_m) \\ 1 & \text{if } \texttt{None} \end{cases}
+$$
+
+```moonbit
+let lp_unpol = @xrd.lorentz_polarization(30.0)
+let lp_mono = @xrd.lorentz_polarization(30.0, monochromator_2theta=Some(26.57))
+```
+
+#### `structure_factor`
+
+```moonbit
+pub fn structure_factor(
+  structure : @crystal.CrystalStructure,
+  h : Int32,
+  k : Int32,
+  l : Int32,
+  anomalous~ : Map[String, AnomalousDispersion] = Map([]),
+) -> (Double, Double) raise XrdError
+```
+
+Evaluates the complex kinematical structure factor $(F_{\text{re}}, F_{\text{im}})$ for reflection $(h, k, l)$ over all symmetry-expanded sites in `structure`, incorporating Waasmaier–Kirfel $f_0(s)$, optional anomalous dispersion $(f', f'')$, site occupancies $o_j$, and either isotropic $B_{\text{iso}}$ or anisotropic $U_{ij}$ (`AnisoU`) Debye–Waller factors:
+
+$$
+F_{hkl} = \sum_j o_j \bigl(f_{0,j}(s) + f'_j + i f''_j\bigr)\, T_j(\mathbf{h}) \exp(2\pi i\,\mathbf{h}\cdot\mathbf{f}_j)
+$$
+
+```moonbit
+let (f_re, f_im) = @xrd.structure_factor(rutile, 1, 1, 0, anomalous=anom_map)
+let f_sq = f_re * f_re + f_im * f_im
+```
+
+#### `generate_reflection_indices`, `evaluate_reflections` & `generate_reflections`
+
+```moonbit
+pub fn generate_reflection_indices(
+  lattice : @crystal.Lattice,
+  space_group : @crystal.SpaceGroup,
+  d_min : Double,
+) -> Array[ReflectionIndex] raise XrdError
+
+pub fn evaluate_reflections(
+  structure : @crystal.CrystalStructure,
+  indices : Array[ReflectionIndex],
+  wavelength : Double,
+  two_theta_min : Double,
+  two_theta_max : Double,
+  monochromator_2theta~ : Double? = None,
+  preferred_orientation~ : PreferredOrientation? = None,
+  anomalous~ : Map[String, AnomalousDispersion] = Map([]),
+  min_f_sq~ : Double = 1.0e-8,
+) -> Array[Reflection] raise XrdError
+
+pub fn generate_reflections(
+  structure : @crystal.CrystalStructure,
+  config : DiffractionConfig,
+) -> Array[Reflection] raise XrdError
+```
+
+- `generate_reflection_indices`: enumerates all Laue-unique, non-systematically-absent reflection indices with $d_{hkl} \ge d_{\min}$ using exact Cauchy–Schwarz index bounds from the lattice lengths.
+- `evaluate_reflections`: evaluates structure factors (with Bijvoet-pair averaging whenever $f'' \ne 0$), Lorentz–polarization, and March–Dollase preferred orientation over a precomputed `Array[ReflectionIndex]` — designed for fast inner loops during refinement.
+- `generate_reflections`: one-shot convenience wrapper that generates indices and evaluates all reflections for `config.radiation`'s primary wavelength, sorted by ascending $2\theta$.
+
+```moonbit
+let indices = @xrd.generate_reflection_indices(rutile.lattice, rutile.space_group, 1.0)
+let evals = @xrd.evaluate_reflections(
+  rutile,
+  indices,
+  @xrd.CuKa1.wavelength_angstrom(),
+  20.0,
+  80.0,
+  anomalous=anom_map,
+)
+let all_refs = @xrd.generate_reflections(rutile, cfg)
+```
+
+---
+
+### Peak Profiles, Backgrounds & Pattern Synthesis
+
+#### `gaussian_profile`, `lorentzian_profile`, `pseudo_voigt_profile` & `tch_fwhm_eta`
+
+```moonbit
+pub fn gaussian_profile(dx : Double, fwhm : Double) -> Double
+pub fn lorentzian_profile(dx : Double, fwhm : Double) -> Double
+pub fn pseudo_voigt_profile(dx : Double, fwhm : Double, eta : Double) -> Double
+pub fn tch_fwhm_eta(hg : Double, hl : Double) -> (Double, Double)
+```
+
+Low-level area-normalized ($\int_{-\infty}^{\infty} \Phi(\Delta x)\,d\Delta x = 1$) profile functions:
+
+- `gaussian_profile(dx, fwhm)`: normalized Gaussian $G(\Delta x; H)$.
+- `lorentzian_profile(dx, fwhm)`: normalized Lorentzian $L(\Delta x; H)$.
+- `pseudo_voigt_profile(dx, fwhm, eta)`: linear mix $\eta L(\Delta x; H) + (1 - \eta) G(\Delta x; H)$.
+- `tch_fwhm_eta(hg, hl)`: Thompson–Cox–Hastings (1987) 5th-order polynomial conversion from Gaussian/Lorentzian FWHMs $(H_G, H_L)$ to combined pseudo-Voigt $(H, \eta)$.
+
+```moonbit
+let g0 = @xrd.gaussian_profile(0.0, 0.15)
+let l0 = @xrd.lorentzian_profile(0.0, 0.15)
+let pv0 = @xrd.pseudo_voigt_profile(0.0, 0.15, 0.4)
+let (h_comb, eta_comb) = @xrd.tch_fwhm_eta(0.12, 0.08)
+```
+
+#### `ProfileParams::pseudo_voigt`, `ProfileParams::tch`, `ProfileParams::fwhm_and_eta` & `ProfileParams::eval_at`
+
+```moonbit
+pub fn ProfileParams::pseudo_voigt(
+  u~ : Double = 0.02,
+  v~ : Double = -0.01,
+  w~ : Double = 0.01,
+  eta0~ : Double = 0.5,
+  eta1~ : Double = 0.0,
+  asymmetry~ : Double = 0.0,
+  cutoff_fwhm~ : Double = 12.0,
+) -> ProfileParams
+
+pub fn ProfileParams::tch(
+  u~ : Double = 0.02,
+  v~ : Double = -0.01,
+  w~ : Double = 0.01,
+  x~ : Double = 0.05,
+  y~ : Double = 0.02,
+  asymmetry~ : Double = 0.0,
+  cutoff_fwhm~ : Double = 12.0,
+) -> ProfileParams
+
+pub fn ProfileParams::fwhm_and_eta(
+  self : ProfileParams,
+  two_theta_deg : Double,
+) -> (Double, Double)
+
+pub fn ProfileParams::eval_at(
+  self : ProfileParams,
+  two_theta_deg : Double,
+  peak_2theta : Double,
+) -> Double
+```
+
+- `pseudo_voigt` and `tch` construct `ProfileParams` for the Caglioti pseudo-Voigt and Thompson–Cox–Hastings models, respectively.
+- `fwhm_and_eta(two_theta_deg)` returns `(fwhm, eta)` at a given $2\theta$.
+- `eval_at(two_theta_deg, peak_2theta)` evaluates the normalized peak shape at `two_theta_deg` for a peak centered at `peak_2theta`. When `asymmetry != 0`, applies a smooth, bounded, **area-preserving Rietveld (1969) asymmetry** factor using $\tan\theta_k = \tan(\text{peak\_2theta} / 2)$:
+  $$
+  \Phi_{\text{asym}}(\Delta x) = \Phi_0(\Delta x) \left[1 + \tanh\!\left(-P \frac{\Delta x\,\lvert \Delta x \rvert}{\tan\theta_k}\right)\right]
+  $$
+  Because the perturbation $\Phi_0(\Delta x)\tanh(\cdots)$ is strictly odd in $\Delta x$, the integrated peak area $\int \Phi_{\text{asym}}(\Delta x)\,d\Delta x = 1$ is preserved identically!
+
+```moonbit
+let p_pv = @xrd.ProfileParams::pseudo_voigt(u=0.01, v=-0.005, w=0.01, eta0=0.4, eta1=0.002, asymmetry=0.05)
+let p_tch = @xrd.ProfileParams::tch(u=0.015, v=-0.008, w=0.01, x=0.04, y=0.02)
+let (fwhm_30, eta_30) = p_tch.fwhm_and_eta(30.0)
+let val = p_pv.eval_at(27.45, 27.44)
+```
+
+#### `BackgroundParams::chebyshev`, `BackgroundParams::constant`, `BackgroundParams::eval` & `estimate_background_snip`
+
+```moonbit
+pub fn BackgroundParams::chebyshev(coeffs : Array[Double]) -> BackgroundParams
+pub fn BackgroundParams::constant(level : Double) -> BackgroundParams
+pub fn BackgroundParams::eval(
+  self : BackgroundParams,
+  two_theta : Double,
+  two_theta_min : Double,
+  two_theta_max : Double,
+) -> Double
+
+pub fn estimate_background_snip(
+  two_theta : Array[Double],
+  intensity : Array[Double],
+  half_window~ : Int32 = 24,
+  decreasing~ : Bool = true,
+  count_transform~ : Bool = true,
+) -> Array[Double] raise XrdError
+```
+
+- `chebyshev` / `constant` / `eval`: construct and evaluate Chebyshev polynomial backgrounds $B(2\theta) = \sum_k c_k T_k(u)$ mapped onto $u \in [-1, 1]$ over `[two_theta_min, two_theta_max]`.
+- `estimate_background_snip`: non-parametric Statistics-sensitive Non-linear Iterative Peak-clipping (SNIP) baseline estimator backed by `Qjoy127/moonspectralprep`.
+
+```moonbit
+let bg_const = @xrd.BackgroundParams::constant(50.0)
+let bg_cheb = @xrd.BackgroundParams::chebyshev([100.0, -20.0, 5.0])
+let b_at_40 = bg_cheb.eval(40.0, 10.0, 90.0)
+let snip_bg = @xrd.estimate_background_snip(
+  sim.two_theta,
+  sim.intensity,
+  half_window=20,
+  decreasing=true,
+  count_transform=true,
+)
+```
+
+#### `two_theta_grid` & `simulate_pattern`
+
+```moonbit
+pub fn two_theta_grid(
+  start : Double,
+  stop : Double,
+  step : Double,
+) -> Array[Double] raise XrdError
+
+pub fn simulate_pattern(
+  structure : @crystal.CrystalStructure,
+  two_theta : Array[Double],
+  config : DiffractionConfig,
+  profile : ProfileParams,
+  background~ : BackgroundParams = BackgroundParams::constant(0.0),
+  scale~ : Double = 1.0,
+  zero_shift~ : Double = 0.0,
+) -> PowderPattern raise XrdError
+```
+
+- `two_theta_grid`: generates a uniform ascending grid from `start` to `stop` (inclusive) in degrees.
+- `simulate_pattern`: synthesizes a continuous powder XRD pattern over `two_theta` supporting monochromatic or $K\alpha_1 / K\alpha_2$ doublets, scale factor, zero-point shift, profile asymmetry, and Chebyshev background. **Descending or arbitrarily unsorted `two_theta` arrays are fully supported**: an internal index permutation sorts angles for $O(\log N)$ binary-search peak windowing while writing output intensities back in the caller's exact original index order.
+
+```moonbit
+let grid_asc = @xrd.two_theta_grid(15.0, 85.0, 0.02)
+let pat = @xrd.simulate_pattern(
+  rutile,
+  grid_asc,
+  cfg,
+  p_tch,
+  background=bg_cheb,
+  scale=0.1,
+  zero_shift=0.02,
+)
+```
+
+---
+
+### Single-Phase & Multi-Phase Rietveld Refinement
+
+#### `RefinementFlags::basic`, `RietveldOptions::default`, `compute_rietveld_metrics` & `refine_rietveld`
+
+```moonbit
+pub fn RefinementFlags::basic(
+  refine_scale~ : Bool = true,
+  refine_zero_shift~ : Bool = true,
+  refine_background~ : Bool = true,
+  refine_lattice~ : Bool = true,
+  refine_profile_u~ : Bool = false,
+  refine_profile_v~ : Bool = false,
+  refine_profile_w~ : Bool = true,
+  refine_profile_eta~ : Bool = true,
+  refine_profile_asymmetry~ : Bool = false,
+  refine_positions~ : Bool = false,
+  refine_b_iso~ : Bool = false,
+  refine_aniso_u~ : Bool = false,
+  refine_occupancies~ : Bool = false,
+) -> RefinementFlags
+
+pub fn RietveldOptions::default(
+  max_iterations~ : Int32 = 60,
+  max_evaluations~ : Int32 = 2000,
+  gradient_tolerance~ : Double = 1.0e-7,
+  step_tolerance~ : Double = 1.0e-7,
+  cost_tolerance~ : Double = 1.0e-8,
+  difference_step~ : Double = 1.0e-5,
+  weights~ : Array[Double]? = None,
+) -> RietveldOptions
+
+pub fn compute_rietveld_metrics(
+  y_obs : Array[Double],
+  y_calc : Array[Double],
+  weights : Array[Double],
+  free_parameters : Int32,
+) -> RietveldMetrics
+
+pub fn refine_rietveld(
+  initial_structure : @crystal.CrystalStructure,
+  two_theta : Array[Double],
+  y_obs : Array[Double],
+  config : DiffractionConfig,
+  initial_profile : ProfileParams,
+  initial_background : BackgroundParams,
+  initial_scale~ : Double = 1.0,
+  initial_zero_shift~ : Double = 0.0,
+  flags~ : RefinementFlags = RefinementFlags::basic(),
+  options~ : RietveldOptions = RietveldOptions::default(),
+) -> RietveldResult raise XrdError
+```
+
+Runs space-group-constrained Rietveld refinement via bounded weighted Levenberg–Marquardt (`yyyt0807/curvefit`):
+
+- **Automatic crystallographic constraints**: crystal-system lattice constraints, Wyckoff special-position coordinate constraints (`site_position_constraint`), and Wyckoff anisotropic ADP constraints (`site_adp_constraint` when `refine_aniso_u=true`).
+- **`profile_eta1` refinement**: enabling `refine_profile_eta=true` refines both `profile_eta0` and `profile_eta1` with model-aware physical bounds (`[-0.02, 0.02]` for `PseudoVoigt`, `[0.0, 5.0]` for `ThompsonCoxHastings` Lorentzian size $Y$).
+- **Reduced-submatrix ESDs**: `parameter_esds` are computed on the reduced interior-free (non-fixed, non-clamped) Jacobian submatrix using column-equilibrated QR (with Tikhonov-damped normal-equation fallback); fixed and bound-clamped parameters receive ESD `0.0`.
+- **Arbitrary $2\theta$ ordering**: supports ascending, descending, or unsorted `two_theta` grids seamlessly.
+
+```moonbit
+let rf = @xrd.RefinementFlags::basic(
+  refine_scale=true,
+  refine_zero_shift=true,
+  refine_background=true,
+  refine_lattice=true,
+  refine_profile_w=true,
+  refine_profile_eta=true,
+  refine_positions=true,
+  refine_aniso_u=true,
+)
+let opts = @xrd.RietveldOptions::default(max_iterations=80, gradient_tolerance=1.0e-8)
+let riet = @xrd.refine_rietveld(
+  rutile,
+  sim.two_theta,
+  sim.intensity,
+  cfg,
+  prof,
+  bg,
+  initial_scale=0.04,
+  initial_zero_shift=0.0,
+  flags=rf,
+  options=opts,
+)
+let weights = sim.intensity.map(fn(y) { 1.0 / (if y > 1.0 { y } else { 1.0 }) })
+let check_m = @xrd.compute_rietveld_metrics(sim.intensity, riet.pattern.intensity, weights, riet.metrics.free_parameters)
+```
+
+#### `PhaseSpec::new`, `scales_from_weight_fractions`, `hill_howard_quantification`, `simulate_multiphase` & `refine_multiphase_rietveld`
+
+```moonbit
+pub fn PhaseSpec::new(
+  name : String,
+  structure : @crystal.CrystalStructure,
+  profile : ProfileParams,
+  initial_scale~ : Double = 1.0,
+  refine_scale~ : Bool = true,
+  refine_lattice~ : Bool = true,
+  refine_profile_w~ : Bool = false,
+  refine_profile_eta~ : Bool = false,
+  refine_positions~ : Bool = false,
+  refine_b_iso~ : Bool = false,
+) -> PhaseSpec
+
+pub fn scales_from_weight_fractions(
+  structures : Array[@crystal.CrystalStructure],
+  weight_fractions : Array[Double],
+  total_intensity_scale~ : Double = 1.0,
+) -> Array[Double] raise XrdError
+
+pub fn hill_howard_quantification(
+  structures : Array[@crystal.CrystalStructure],
+  scales : Array[Double],
+) -> (Array[Double], Array[Double])
+
+pub fn simulate_multiphase(
+  phases : Array[PhaseSpec],
+  two_theta : Array[Double],
+  config : DiffractionConfig,
+  background~ : BackgroundParams = BackgroundParams::constant(0.0),
+  zero_shift~ : Double = 0.0,
+) -> (Array[Double], Array[Array[Double]]) raise XrdError
+
+pub fn refine_multiphase_rietveld(
+  phases : Array[PhaseSpec],
+  two_theta : Array[Double],
+  y_obs : Array[Double],
+  config : DiffractionConfig,
+  initial_background : BackgroundParams,
+  initial_zero_shift~ : Double = 0.0,
+  refine_zero_shift~ : Bool = true,
+  refine_background~ : Bool = true,
+  options~ : RietveldOptions = RietveldOptions::default(),
+) -> MultiPhaseRietveldResult raise XrdError
+```
+
+Multi-phase simulation, simultaneous refinement, and **Hill–Howard (1987)** quantitative phase analysis:
+
+$$
+W_p = \frac{S_p (Z M)_p V_p}{\sum_k S_k (Z M)_k V_k} \times 100\;\text{wt.}\%
+$$
+
+- `scales_from_weight_fractions`: converts target weight fractions (automatically normalized) into physically consistent Rietveld scale factors $S_p$.
+- `hill_howard_quantification`: computes `(weight_percents, volume_percents)` from refined structures and scales.
+- `simulate_multiphase`: returns `(total_intensity, per_phase_bragg_intensities)`.
+- `refine_multiphase_rietveld`: refines all phases, shared background, and shared zero shift simultaneously, returning per-phase Hill–Howard `weight_percent`, `volume_percent`, refined structures, and reduced-submatrix ESDs.
+
+```moonbit
+let anatase = @crystal.CrystalStructure::new(
+  "Anatase",
+  @crystal.Lattice::tetragonal(3.7845, 9.5143),
+  @crystal.SpaceGroup::from_number(141),
+  [
+    @crystal.Site::single("Ti1", "Ti", @crystal.Vec3::new(0.0, 0.25, 0.375), b_iso=0.5),
+    @crystal.Site::single("O1", "O", @crystal.Vec3::new(0.0, 0.25, 0.166), b_iso=0.8),
+  ],
+)
+let scales = @xrd.scales_from_weight_fractions([anatase, rutile], [80.0, 20.0], total_intensity_scale=0.05)
+let (wt_check, vol_check) = @xrd.hill_howard_quantification([anatase, rutile], scales)
+let specs = [
+  @xrd.PhaseSpec::new("Anatase", anatase, prof, initial_scale=scales[0], refine_lattice=true),
+  @xrd.PhaseSpec::new("Rutile", rutile, prof, initial_scale=scales[1], refine_lattice=true),
+]
+let (y_tot, phase_curves) = @xrd.simulate_multiphase(specs, grid, cfg, background=bg)
+let mp = @xrd.refine_multiphase_rietveld(specs, grid, y_tot, cfg, bg, refine_zero_shift=true, refine_background=true)
+```
+
+---
+
+### Le Bail Whole-Pattern Decomposition
+
+#### `refine_lebail`
+
+```moonbit
+pub fn refine_lebail(
+  initial_lattice : @crystal.Lattice,
+  space_group : @crystal.SpaceGroup,
+  two_theta : Array[Double],
+  y_obs : Array[Double],
+  config : DiffractionConfig,
+  initial_profile : ProfileParams,
+  initial_bg : BackgroundParams,
+  initial_zero_shift~ : Double = 0.0,
+  refine_lattice~ : Bool = true,
+  refine_zero_shift~ : Bool = true,
+  refine_background~ : Bool = true,
+  refine_profile_u~ : Bool = false,
+  refine_profile_v~ : Bool = false,
+  refine_profile_w~ : Bool = true,
+  refine_profile_eta~ : Bool = true,
+  refine_profile_asymmetry~ : Bool = false,
+  outer_cycles~ : Int32 = 6,
+  lebail_iters~ : Int32 = 15,
+  options~ : RietveldOptions = RietveldOptions::default(),
+) -> LeBailResult raise XrdError
+```
+
+Performs structureless **Le Bail (1988)** whole-pattern fitting requiring only `initial_lattice` and `space_group` (no atomic coordinates). Alternates `outer_cycles` cycles of `lebail_iters` Le Bail intensity-partitioning iterations with bounded nonlinear least-squares optimization of lattice constants, zero shift, background, and profile parameters (`u`, `v`, `w`, `eta0`, `eta1`, `asymmetry`), returning extracted `extracted_intensity` and `extracted_f_sq` for every reflection along with reduced-submatrix ESDs. Supports descending/unsorted `two_theta` inputs.
 
 ```moonbit
 let lb = @xrd.refine_lebail(
-  init_lattice,
-  space_group,
-  two_theta,
-  y_obs,
+  @crystal.Lattice::tetragonal(4.60, 2.95),
+  @crystal.SpaceGroup::from_number(136),
+  sim.two_theta,
+  sim.intensity,
   cfg,
-  init_profile,
-  init_bg,
+  prof,
+  bg,
   refine_lattice=true,
   refine_zero_shift=true,
   refine_background=true,
   refine_profile_w=true,
-  outer_cycles=4,
+  refine_profile_eta=true,
+  outer_cycles=5,
   lebail_iters=15,
 )
-// lb.reflections contains extracted_intensity and extracted_f_sq per (h, k, l)
+println("Le Bail Rwp = \{lb.metrics.r_wp} %, reflections = \{lb.reflections.length()}")
 ```
 
-## Microstructure: Scherrer & Williamson–Hall
+---
 
-Extract coherent domain size $D$ and lattice microstrain $\varepsilon$ from peak widths with Gaussian, Lorentzian, or Voigt-approximate instrumental broadening subtraction (`BroadeningSubtraction::Gaussian`, `Lorentzian`, `VoigtApprox`):
+### Microstructure Analysis (Scherrer, Williamson–Hall & Profile)
+
+#### `PeakWidthInput::new`, `correct_instrumental_fwhm`, `scherrer_size_nm`, `williamson_hall_analysis` & `microstructure_from_profile`
+
+```moonbit
+pub fn PeakWidthInput::new(
+  two_theta_deg : Double,
+  fwhm_obs_deg : Double,
+  fwhm_inst_deg~ : Double = 0.0,
+  hkl_label~ : String = "",
+) -> PeakWidthInput
+
+pub fn correct_instrumental_fwhm(
+  fwhm_obs_deg : Double,
+  fwhm_inst_deg : Double,
+  mode~ : BroadeningSubtraction = Gaussian,
+) -> Double
+
+pub fn scherrer_size_nm(
+  two_theta_deg : Double,
+  fwhm_obs_deg : Double,
+  wavelength_angstrom : Double,
+  fwhm_inst_deg~ : Double = 0.0,
+  k_shape~ : Double = 0.9,
+  subtraction~ : BroadeningSubtraction = Gaussian,
+) -> Double raise XrdError
+
+pub fn williamson_hall_analysis(
+  peaks : Array[PeakWidthInput],
+  wavelength_angstrom : Double,
+  k_shape~ : Double = 0.9,
+  subtraction~ : BroadeningSubtraction = Gaussian,
+) -> WilliamsonHallResult raise XrdError
+
+pub fn microstructure_from_profile(
+  profile : ProfileParams,
+  wavelength_angstrom : Double,
+  u_inst~ : Double = 0.0,
+  w_inst~ : Double = 0.0,
+  ref_two_theta_deg~ : Double = 30.0,
+  k_shape~ : Double = 0.9,
+) -> ProfileMicrostructure raise XrdError
+```
+
+- `correct_instrumental_fwhm`: subtracts instrumental broadening via `Gaussian`, `Lorentzian`, or `VoigtApprox`.
+- `scherrer_size_nm`: computes crystallite size $D\,[\text{nm}] = \frac{K\lambda}{10\,\beta_{\text{rad}}\cos\theta}$ (default $K = 0.9$).
+- `williamson_hall_analysis`: Uniform Deformation Model (UDM) linear regression of $\beta_{\text{sample}}(\text{rad})\cos\theta = \frac{K\lambda}{D} + 4\varepsilon\sin\theta$. Sets `size_valid = false` and `crystallite_size_nm = 0.0` (never `Inf`/`NaN`) when the intercept is $\le 0$.
+- `microstructure_from_profile`: extracts Gaussian RMS microstrain $\varepsilon_G = \frac{\pi}{180}\frac{\sqrt{\max(U - U_{\text{inst}}, 0)}}{4\sqrt{2\ln 2}} \times 100\%$ and apparent crystallite size (nm) from refined Caglioti / TCH-pV parameters, cleanly separating size broadening ($W - W_{\text{inst}}$ and TCH Lorentzian $Y / \cos\theta$) from strain broadening ($U, X$).
+
+```moonbit
+let wl = @xrd.CuKa1.wavelength_angstrom()
+let beta_s = @xrd.correct_instrumental_fwhm(0.28, 0.08, mode=@xrd.VoigtApprox)
+let d_nm = @xrd.scherrer_size_nm(28.44, 0.28, wl, fwhm_inst_deg=0.08, k_shape=0.9)
+let wh = @xrd.williamson_hall_analysis(
+  [
+    @xrd.PeakWidthInput::new(28.44, 0.24, fwhm_inst_deg=0.08, hkl_label="(111)"),
+    @xrd.PeakWidthInput::new(47.30, 0.31, fwhm_inst_deg=0.09, hkl_label="(220)"),
+    @xrd.PeakWidthInput::new(56.12, 0.36, fwhm_inst_deg=0.10, hkl_label="(311)"),
+  ],
+  wl,
+  subtraction=@xrd.Gaussian,
+)
+if wh.size_valid {
+  println("D = \{wh.crystallite_size_nm} nm, strain = \{wh.microstrain_pct} %")
+}
+let micro = @xrd.microstructure_from_profile(p_tch, wl, u_inst=0.005, w_inst=0.004, ref_two_theta_deg=35.0)
+```
+
+---
+
+### 2D Reciprocal Space Mapping (RSM) & Epitaxial Relaxation
+
+#### `RsmMap::nx`, `RsmMap::nz`, `RsmMap::at` & `rsm_q_grid`
+
+```moonbit
+pub fn RsmMap::nx(self : RsmMap) -> Int32
+pub fn RsmMap::nz(self : RsmMap) -> Int32
+pub fn RsmMap::at(self : RsmMap, ix : Int32, iz : Int32) -> Double
+
+pub fn rsm_q_grid(
+  q_min : Double,
+  q_max : Double,
+  n : Int32,
+) -> Array[Double] raise XrdError
+```
+
+Grid helpers and row-major element accessors for 2D `RsmMap` datasets.
+
+#### `omega_2theta_to_q`, `q_to_omega_2theta` & `rsm_from_scans`
+
+```moonbit
+pub fn omega_2theta_to_q(
+  omega_deg : Double,
+  two_theta_deg : Double,
+  wavelength : Double,
+) -> (Double, Double) raise XrdError
+
+pub fn q_to_omega_2theta(
+  qx : Double,
+  qz : Double,
+  wavelength : Double,
+) -> (Double, Double) raise XrdError
+
+pub fn rsm_from_scans(
+  omega_deg : Array[Double],
+  two_theta_deg : Array[Double],
+  intensity : Array[Double],
+  wavelength : Double,
+  qx_min : Double,
+  qx_max : Double,
+  nx : Int32,
+  qz_min : Double,
+  qz_max : Double,
+  nz : Int32,
+) -> RsmMap raise XrdError
+```
+
+Exact goniometer-to-reciprocal-space coordinate transforms ($2\pi$ convention, $\text{\AA}^{-1}$):
 
 $$
-\beta_{\text{sample}} \cos\theta = \frac{K\lambda}{D} + 4\varepsilon \sin\theta
+Q_x = \frac{2\pi}{\lambda}\bigl[\cos\omega - \cos(2\theta - \omega)\bigr], \qquad Q_z = \frac{2\pi}{\lambda}\bigl[\sin\omega + \sin(2\theta - \omega)\bigr]
 $$
 
-- `correct_instrumental_fwhm(fwhm_obs, fwhm_inst, mode?) -> Double`
-- `scherrer_size_nm(two_theta_deg, fwhm_obs_deg, wavelength, fwhm_inst_deg?, k_shape?, subtraction?) -> Double`
-- `williamson_hall_analysis(peaks, wavelength, k_shape?, subtraction?) -> WilliamsonHallResult` (using `PeakWidthInput::new(two_theta_deg, fwhm_obs_deg, fwhm_inst_deg?, hkl_label?)`)
-- `microstructure_from_profile(profile, wavelength, u_inst?, w_inst?, ref_two_theta_deg?, k_shape?) -> ProfileMicrostructure` (direct extraction from refined TCH-pV parameters)
+`rsm_from_scans` regrids scattered $(\omega, 2\theta, I)$ measurements onto a regular $n_x \times n_z$ `RsmMap` via bilinear cloud-in-cell splatting.
 
-## 2D Reciprocal Space Mapping (RSM) & Epitaxial Strain
+```moonbit
+let (qx, qz) = @xrd.omega_2theta_to_q(22.5, 77.1, wl)
+let (om_back, tt_back) = @xrd.q_to_omega_2theta(qx, qz, wl)
+let rebinned = @xrd.rsm_from_scans(
+  [22.4, 22.5, 22.6], [77.0, 77.1, 77.2], [120.0, 540.0, 130.0],
+  wl, 1.50, 1.70, 41, 4.50, 4.95, 41,
+)
+let center_i = rebinned.at(rebinned.nx() / 2, rebinned.nz() / 2)
+```
 
-Analyze asymmetric epitaxial thin-film reflections (e.g., $\text{BaTiO}_3 / \text{SrTiO}_3$ $(103)$) in $(Q_x, Q_z)$ space:
+#### `rsm_q_from_lattice`, `EpitaxialPeakSpec::new`, `EpitaxialPeakSpec::from_crystal_lattice` & `EpitaxialPeakSpec::from_lattice`
 
-- Coordinate conversions: `omega_2theta_to_q(omega_deg, two_theta_deg, wavelength)` and `q_to_omega_2theta(qx, qz, wavelength)`
-- Grid &amp; rebinning: `rsm_q_grid(q_min, q_max, n)`, `rsm_from_scans(omega, two_theta, intensity, wavelength, qx_min, qx_max, nx, qz_min, qz_max, nz) -> RsmMap`
-- Synthetic epitaxial RSM: `EpitaxialPeakSpec::from_lattice(name, a, c, h, k, l, intensity, fwhm_qx?, fwhm_qz?, mosaic_tilt_deg?, eta?)` and `simulate_epitaxial_rsm(qx, qz, peaks, wavelength?, ctr_intensity?, background?)`
-- Centroid &amp; relaxation analysis:
-  - `analyze_rsm_peak(rsm, qx_min, qx_max, qz_min, qz_max, h, k, l) -> RsmPeakAnalysis`
-  - `epitaxial_relaxation(film_peak, sub_peak, a_bulk_film, c_bulk_film) -> EpitaxialStrainResult` — computes `a_film`, `c_film`, in-plane/out-of-plane strains `eps_xx` and `eps_zz`, `relaxation_pct`, `mismatch`, and exact `pseudomorphic_line` / `relaxed_line` overlays for plotting
+```moonbit
+pub fn rsm_q_from_lattice(
+  lattice : @crystal.Lattice,
+  h : Int32,
+  k : Int32,
+  l : Int32,
+  surface_normal_hkl~ : (Int32, Int32, Int32) = (0, 0, 1),
+) -> (Double, Double) raise XrdError
 
-## X-ray Pair Distribution Function (PDF) $G(r)$
+pub fn EpitaxialPeakSpec::new(
+  name : String,
+  qx_center : Double,
+  qz_center : Double,
+  intensity : Double,
+  fwhm_qx~ : Double = 0.01,
+  fwhm_qz~ : Double = 0.01,
+  mosaic_tilt_deg~ : Double = 0.0,
+  eta~ : Double = 0.3,
+) -> EpitaxialPeakSpec raise XrdError
 
-`simulate_pdf` computes total-scattering reduced PDFs $G(r)$ directly from any `CrystalStructure` with thermal broadening, correlated-motion sharpening ($\delta_1, \delta_2$), instrument damping ($Q_{\text{damp}}$), and finite-$Q_{\max}$ sinc termination ripples:
+pub fn EpitaxialPeakSpec::from_crystal_lattice(
+  name : String,
+  lattice : @crystal.Lattice,
+  h : Int32,
+  k : Int32,
+  l : Int32,
+  intensity : Double,
+  surface_normal_hkl~ : (Int32, Int32, Int32) = (0, 0, 1),
+  fwhm_qx~ : Double = 0.01,
+  fwhm_qz~ : Double = 0.01,
+  mosaic_tilt_deg~ : Double = 0.0,
+  eta~ : Double = 0.3,
+) -> EpitaxialPeakSpec raise XrdError
+
+pub fn EpitaxialPeakSpec::from_lattice(
+  name : String,
+  a_inplane : Double,
+  c_outplane : Double,
+  h : Int32,
+  k : Int32,
+  l : Int32,
+  intensity : Double,
+  gamma_deg~ : Double = 90.0,
+  lattice~ : @crystal.Lattice? = None,
+  surface_normal_hkl~ : (Int32, Int32, Int32) = (0, 0, 1),
+  fwhm_qx~ : Double = 0.01,
+  fwhm_qz~ : Double = 0.01,
+  mosaic_tilt_deg~ : Double = 0.0,
+  eta~ : Double = 0.3,
+) -> EpitaxialPeakSpec raise XrdError
+```
+
+- `rsm_q_from_lattice` and `EpitaxialPeakSpec::from_crystal_lattice` compute exact $(Q_x \ge 0, Q_z)$ coordinates using the full reciprocal metric tensor for **any** of the 7 crystal systems (cubic, tetragonal, orthorhombic, hexagonal, trigonal, monoclinic, triclinic) and **any** epitaxial surface normal `surface_normal_hkl` (e.g., `(0, 0, 1)`, `(1, 1, 1)`, `(1, 1, 0)`).
+- `EpitaxialPeakSpec::from_lattice` supports quick $(a_{\parallel}, c_{\perp})$ specification with optional `gamma_deg=120.0` for hexagonal c-plane films (e.g., GaN `(10-15)`) or an explicit general `@crystal.Lattice` via `lattice=Some(...)`.
+- `EpitaxialPeakSpec::new` places a peak directly at explicit `(qx_center, qz_center)` coordinates.
+
+#### `simulate_epitaxial_rsm`, `analyze_rsm_peak` & `epitaxial_relaxation`
+
+```moonbit
+pub fn simulate_epitaxial_rsm(
+  qx_grid : Array[Double],
+  qz_grid : Array[Double],
+  peaks : Array[EpitaxialPeakSpec],
+  wavelength~ : Double = 1.540598,
+  ctr_intensity~ : Double = 0.0,
+  background~ : Double = 0.0,
+) -> RsmMap raise XrdError
+
+pub fn analyze_rsm_peak(
+  rsm : RsmMap,
+  qx_min : Double,
+  qx_max : Double,
+  qz_min : Double,
+  qz_max : Double,
+  h : Int32,
+  k : Int32,
+  l : Int32,
+  gamma_deg~ : Double = 90.0,
+) -> RsmPeakAnalysis raise XrdError
+
+pub fn epitaxial_relaxation(
+  film_peak : RsmPeakAnalysis,
+  sub_peak : RsmPeakAnalysis,
+  bulk_a : Double,
+  bulk_c : Double,
+  gamma_deg~ : Double = 90.0,
+) -> EpitaxialStrainResult raise XrdError
+```
+
+- `simulate_epitaxial_rsm`: renders 2D asymmetric epitaxial RSM maps with substrate/film peaks, lateral/vertical broadening, mosaic tilt broadening, optional Crystal Truncation Rod (`ctr_intensity`), and flat `background`.
+- `analyze_rsm_peak`: extracts sub-pixel centroid `(qx_centroid, qz_centroid)`, 2D FWHMs, and epitaxial $(a_{\text{inplane}}, c_{\text{outplane}})$ inside an ROI (pass `gamma_deg=120.0` for hexagonal c-plane reflections).
+- `epitaxial_relaxation`: computes in-plane strain `eps_xx`, out-of-plane strain `eps_zz`, relaxation percentage `relaxation_pct`, lattice mismatch `mismatch`, and `pseudomorphic_line` / `relaxed_line` overlays.
+
+```moonbit
+let qx_g = @xrd.rsm_q_grid(1.52, 1.66, 71)
+let qz_g = @xrd.rsm_q_grid(4.55, 4.92, 91)
+let sto_lat = @crystal.Lattice::cubic(3.905)
+let (qx_sto, qz_sto) = @xrd.rsm_q_from_lattice(sto_lat, 1, 0, 3)
+let sub_spec = @xrd.EpitaxialPeakSpec::from_crystal_lattice("STO (103)", sto_lat, 1, 0, 3, 1.0e5, fwhm_qx=0.008, fwhm_qz=0.008)
+let film_spec = @xrd.EpitaxialPeakSpec::from_lattice("BTO (103)", 3.955, 4.065, 1, 0, 3, 2.0e4, fwhm_qx=0.015, fwhm_qz=0.018, mosaic_tilt_deg=0.15)
+let custom_spec = @xrd.EpitaxialPeakSpec::new("Ref", qx_sto, qz_sto, 1.0e3)
+
+let rsm = @xrd.simulate_epitaxial_rsm(qx_g, qz_g, [sub_spec, film_spec], ctr_intensity=200.0, background=5.0)
+let p_sub = @xrd.analyze_rsm_peak(rsm, 1.58, 1.64, 4.78, 4.88, 1, 0, 3)
+let p_film = @xrd.analyze_rsm_peak(rsm, 1.55, 1.63, 4.58, 4.70, 1, 0, 3)
+let strain = @xrd.epitaxial_relaxation(p_film, p_sub, 3.992, 4.036)
+println("Relaxation = \{strain.relaxation_pct} %, eps_xx = \{strain.eps_xx}")
+```
+
+---
+
+### X-ray Pair Distribution Function (PDF) $G(r)$
+
+#### `PdfConfig::default` & `simulate_pdf`
+
+```moonbit
+pub fn PdfConfig::default(
+  r_min~ : Double = 1.0,
+  r_max~ : Double = 10.0,
+  r_step~ : Double = 0.02,
+  q_max~ : Double = 25.0,
+  q_damp~ : Double = 0.04,
+  delta1~ : Double = 0.0,
+  delta2~ : Double = 0.0,
+) -> PdfConfig
+
+pub fn simulate_pdf(
+  structure : @crystal.CrystalStructure,
+  config~ : PdfConfig = PdfConfig::default(),
+) -> PdfPattern raise XrdError
+```
+
+Computes the X-ray scattering-power-weighted reduced Pair Distribution Function $G(r) = R(r)/r - 4\pi r \rho_0$ and radial distribution function $R(r)$ directly from any `@crystal.CrystalStructure`, accounting for thermal broadening ($B_{\text{iso}}$), correlated atomic motion ($\delta_1, \delta_2$), instrumental damping ($Q_{\text{damp}}$), and finite-$Q_{\max}$ sinc termination ripples.
 
 ```moonbit
 let pdf = @xrd.simulate_pdf(
@@ -162,16 +1749,56 @@ let pdf = @xrd.simulate_pdf(
     r_step=0.02,
     q_max=26.0,
     q_damp=0.035,
+    delta2=1.5,
   ),
 )
-// pdf.r, pdf.g_of_r, pdf.rdf_of_r, pdf.rho0
+println("rho0 = \{pdf.rho0} atoms/Å^3, points = \{pdf.r.length()}")
 ```
 
-## Experimental Data Parsers
+---
 
-- `parse_xrd_xy(text) -> ObservedPattern` — Parses 2-column `(2theta, I)` or 3-column `(2theta, I, sigma)` delimited XY, XYE, CSV, or TSV files, skipping comment/header lines automatically.
-- `parse_xrdml(xml_text) -> ObservedPattern` — Parses Malvern PANalytical `.xrdml` XML files including scan start/end positions, radiation wavelength, and intensity arrays.
+### Experimental Data Parsers (XY / XYE / XRDML)
+
+#### `parse_xrd_xy`
+
+```moonbit
+pub fn parse_xrd_xy(text : String) -> ObservedPattern raise XrdError
+```
+
+Parses 2-column (`2theta, intensity`) or 3-column (`2theta, intensity, sigma`) space-, tab-, or comma-delimited XY / XYE / CSV / TSV powder diffraction text files, automatically skipping blank lines, comments (`#`, `!`, `;`, `//`), and text headers. Raises `XrdError::InvalidRange` if fewer than 2 valid data rows are found.
+
+```moonbit
+let xy_text =
+  #|# Powder XRD scan
+  #|20.00  112.0  10.58
+  #|20.05  118.0  10.86
+  #|20.10  125.0  11.18
+let obs_xy = @xrd.parse_xrd_xy(xy_text)
+```
+
+#### `parse_xrdml`
+
+```moonbit
+pub fn parse_xrdml(xml : String) -> ObservedPattern raise XrdError
+```
+
+Parses a Malvern PANalytical `.xrdml` XML powder diffraction file (returning the first scan's `ObservedPattern`):
+
+- Extracts `<usedWavelength>` into `ObservedPattern.radiation` when present.
+- Reads `<positions axis="2Theta">` from either `<startPosition>` / `<endPosition>` or `<listPositions>`.
+- **Counts vs. cps & attenuation handling**: prefers `<counts>` over `<intensities>`; when only `<intensities>` is present (in counts per second unless `unit="counts"`) and `<commonCountingTime>` is provided, automatically converts cps to counts via `intensity * commonCountingTime`; applies per-point or scalar `<beamAttenuationFactors>` when present.
+
+```moonbit
+let xrdml_text =
+  #|<xrdMeasurements><xrdMeasurement><scan><dataPoints>
+  #|  <positions axis="2Theta"><startPosition>20.0</startPosition><endPosition>20.2</endPosition></positions>
+  #|  <commonCountingTime unit="seconds">10.0</commonCountingTime>
+  #|  <intensities unit="counts per second">12 25 14</intensities>
+  #|  <beamAttenuationFactors>1.0 1.0 1.0</beamAttenuationFactors>
+  #|</dataPoints></scan></xrdMeasurement></xrdMeasurements>
+let obs_xrdml = @xrd.parse_xrdml(xrdml_text) // counts: [120.0, 250.0, 140.0]
+```
 
 <Aside type="tip">
-  Visualize single-phase Rietveld, multi-phase Rietveld, 2D RSM heatmaps, PDF $G(r)$, and Williamson–Hall plots directly via `ks250206/moonMatlib/plot`.
+  Visualize `RietveldResult`, `MultiPhaseRietveldResult`, `LeBailResult`, `RsmMap`, `PdfPattern`, and `WilliamsonHallResult` directly to publication SVG/PDF/PNG figures via `ks250206/moonMatlib/plot`.
 </Aside>

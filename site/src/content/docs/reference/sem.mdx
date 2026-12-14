@@ -1,88 +1,594 @@
 ---
 title: sem — SEM Particle & ASTM Grain Size Analysis
-description: Complete API reference for ks250206/moonMatlib/sem covering pure-MoonBit PNG/TIFF/JPEG/BMP decoding, spatial filters, Otsu & adaptive thresholding, binary morphology, connected-component particle statistics (D10/D50/D90, circularity, log-normal fit), and ASTM E112 Heyn grain size.
+description: Exhaustive API reference for ks250206/moonMatlib/sem covering full-precision LE/BE 12/16-bit TIFF & PNG/JPEG/BMP/GIF/QOI/TGA decoding, crop & exclude_bottom_bar, spatial filters, Otsu & O(N) adaptive thresholding, disk morphology, Cauchy-Crofton particle metrology (D10/D50/D90, circularity, log-normal fit), and 4-direction ASTM E112 Heyn grain size.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
 **Package:** `ks250206/moonMatlib/sem`
 
-### Target & OS Support
+The `sem` package provides quantitative **Scanning Electron Microscopy (SEM)** image analysis in pure MoonBit with zero C image-library FFI: full-precision little-endian (`II`) and big-endian (`MM`) 1/2/4/8/12/16-bit TIFF decoding plus PNG/JPEG/BMP/GIF/QOI/TGA decoding via `riantr/moonbit_image`, SEM annotation bar cropping, denoising and edge filters, Otsu and $O(N)$ integral-image adaptive thresholding, isotropic disk binary morphology, connected-component particle metrology (Cauchy–Crofton perimeter, inertia-ellipse axes, D10/D50/D90, maximum-likelihood log-normal fit), and **4-direction ASTM E112 Heyn linear intercept grain size**.
+
+## Target & OS Support
 
 | Target | Status | Notes |
 | --- | --- | --- |
-| `wasm-gc` | ✅ Supported | Full in-memory PNG/TIFF/JPEG/BMP decoding &amp; encoding via `riantr/moonbit_image` |
+| `wasm-gc` | ✅ Supported | Full in-memory TIFF/PNG/JPEG/BMP/GIF/QOI/TGA decoding & PNG encoding |
 | `wasm` (linear) | ❌ Not supported | Depends on `riantr/moonbit_image` (`+native+js+wasm-gc`); use `wasm-gc` |
-| `js` | ✅ Supported | Browser &amp; Node.js in-memory `Bytes` API |
+| `js` | ✅ Supported | Browser & Node.js / Deno / Bun in-memory `Bytes` API |
 | `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — pure MoonBit, zero external C FFI |
 
-The `sem` package provides quantitative **Scanning Electron Microscopy (SEM)** image analysis without any native C image libraries: pure-MoonBit PNG/JPEG/TIFF/BMP decoding, denoising and edge filters, Otsu &amp; $O(N)$ adaptive thresholding, binary morphology, connected-component particle metrology (D10/D50/D90, circularity, aspect ratio, log-normal distribution fit), and **ASTM E112 Heyn linear intercept grain size**.
-
-## Image I/O & Calibration
-
-`SemImage` stores normalized grayscale intensities (`data : Array[Double]` in $[0, 1]$) with physical pixel calibration `pixel_size_nm`:
-
-- `SemImage::from_image_bytes(bytes, pixel_size_nm?) -> SemImage raise SemError` — Automatically decodes **PNG, JPEG, TIFF, or BMP** byte buffers via `riantr/moonbit_image` and converts RGB/RGBA to luminance.
-- `SemImage::new(nx, ny, data, pixel_size_nm?) -> SemImage raise SemError`
-- `img.get(x, y)` and `img.to_png_bytes() -> Bytes`
-
-## Filtering, Thresholding & Binary Morphology
-
-### Grayscale Preprocessing
-
-- `gaussian_blur(img, sigma_px?)` — Separable Gaussian smoothing
-- `median_filter(img, radius?)` — Salt-and-pepper / secondary-electron shot-noise suppression
-- `percentile_contrast(img, low_pct?, high_pct?)` — Robust percentile histogram stretching
-- `sobel_edges(img)` — 2D Sobel gradient magnitude for grain-boundary highlighting
-
-### Segmentation & Binary Operations
-
-- `otsu_threshold(img) -> Double` — Global Otsu maximum between-class variance threshold
-- `threshold_binary(img, thresh, invert?) -> BinaryMask`
-- `adaptive_threshold(img, window_radius?, offset?, invert?) -> BinaryMask` — $O(N)$ integral-image local mean thresholding for unevenly illuminated micrographs
-- Binary morphology on `BinaryMask`: `erode(mask, radius?)`, `dilate(mask, radius?)`, `morph_open(mask, radius?)`, `morph_close(mask, radius?)`, and `fill_holes(mask)`
-
-## Connected-Component Particle Statistics (`analyze_particles`)
-
-`analyze_particles(mask, pixel_size_nm, min_pixels?, exclude_border?, num_bins?) -> SemParticleStats` labels all foreground particles and computes geometric and statistical descriptors:
-
-- Per-particle metrics (`SemParticle`):
-  - `area_nm2`, `equiv_diameter_nm` ($d_{\text{eq}} = \sqrt{4A/\pi}$)
-  - `perimeter_nm` (Cauchy–Crofton estimator) and `circularity` ($4\pi A / P^2$)
-  - Second-moment inertia ellipse: `major_axis_nm`, `minor_axis_nm`, `aspect_ratio`, `orientation_deg`, `centroid_x_px`, `centroid_y_px`
-- Population statistics (`SemParticleStats`):
-  - `count`, `area_fraction_pct`, `mean_diameter_nm`, `std_diameter_nm`
-  - Cumulative quantiles: `d10_nm`, `d50_nm`, `d90_nm`
-  - Maximum-likelihood log-normal distribution parameters (`lognorm_mu`, `lognorm_sigma`) and binned `histogram : SizeHistogram` (`bin_centers_nm`, `counts`, `lognorm_pdf`).
+## Quick Start
 
 ```moonbit
-let img = @sem.SemImage::from_image_bytes(raw_png_bytes, pixel_size_nm=4.0)
-let smooth = @sem.gaussian_blur(img, sigma_px=1.0)
-let thr = @sem.otsu_threshold(smooth)
-let mask = @sem.threshold_binary(smooth, thr)
-  |> @sem.morph_open(radius=1)
-  |> @sem.fill_holes()
+fn main {
+  // 1. Decode a 12-bit-in-16-bit SEM TIFF micrograph (or PNG/JPEG/BMP) and strip the 8% data bar
+  let raw = @sem.SemImage::from_image_bytes(
+    tiff_bytes,
+    pixel_size_nm=4.5,
+    sample_bit_depth=12,
+  ) catch {
+    _ => return
+  }
+  let roi = raw.exclude_bottom_bar(0.08) catch { _ => return }
 
+  // 2. Contrast normalization and denoising
+  let clean = roi
+    |> @sem.percentile_contrast(low_pct=1.0, high_pct=99.0)
+    |> @sem.gaussian_blur(sigma_px=1.0) catch {
+    _ => return
+  }
+
+  // 3. Otsu segmentation + disk morphological cleanup + hole filling
+  let thr = @sem.otsu_threshold(clean)
+  let mask = @sem.threshold_binary(clean, thr, invert=false)
+    |> @sem.morph_open(radius=1)
+    |> @sem.fill_holes() catch {
+    _ => return
+  }
+
+  // 4. Particle size distribution (D10 / D50 / D90 + log-normal fit)
+  let stats = @sem.analyze_particles(
+    mask,
+    clean.pixel_size_nm,
+    min_pixels=12,
+    exclude_border=true,
+    num_bins=16,
+  ) catch {
+    _ => return
+  }
+  println(
+    "N=\{stats.count}, D10=\{stats.d10_nm}, D50=\{stats.d50_nm}, D90=\{stats.d90_nm} nm",
+  )
+
+  // 5. 4-direction ASTM E112 Heyn linear intercept grain size
+  let edges = @sem.sobel_edges(clean)
+  let gb_mask = @sem.threshold_binary(edges, @sem.otsu_threshold(edges))
+  let grain = @sem.heyn_grain_size(
+    gb_mask,
+    clean.pixel_size_nm,
+    num_lines=16,
+    include_diagonals=true,
+  ) catch {
+    _ => return
+  }
+  println("Mean intercept = \{grain.mean_intercept_um} um, ASTM G = \{grain.astm_g}")
+}
+```
+
+---
+
+## Errors
+
+### `SemError`
+
+```moonbit
+pub(all) suberror SemError {
+  InvalidImage(String)
+  DecodeFailed(String)
+  InvalidParameter(String)
+}
+```
+
+| Variant | When Raised |
+| --- | --- |
+| `InvalidImage(String)` | Non-positive dimensions, `data.length() != nx * ny`, or non-finite intensity values. |
+| `DecodeFailed(String)` | Corrupted/unsupported image container, truncated TIFF IFD/strips, or PNG encoding failure. |
+| `InvalidParameter(String)` | Out-of-bounds coordinates or crop window, invalid `pixel_size_nm`, `bar_fraction`, `sample_bit_depth`, filter radius/sigma, percentile bounds, `min_pixels`, `num_bins`, or `num_lines`. |
+
+---
+
+## Types Reference
+
+### `SemImage`
+
+Grayscale SEM micrograph with normalized intensities in $[0.0, 1.0]$ stored in row-major order (`y * nx + x`) and calibrated pixel pitch `pixel_size_nm`.
+
+```moonbit
+pub struct SemImage {
+  nx : Int32
+  ny : Int32
+  pixel_size_nm : Double
+  data : Array[Double]
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `nx` | `Int32` | px | Image width in pixels. |
+| `ny` | `Int32` | px | Image height in pixels. |
+| `pixel_size_nm` | `Double` | $\text{nm/px}$ | Calibrated physical pixel pitch. |
+| `data` | `Array[Double]` | dimensionless | Row-major normalized grayscale intensities (`[0.0, 1.0]`). |
+
+### `BinaryMask`
+
+2D row-major binary segmentation mask (`true` = foreground particle or grain boundary).
+
+```moonbit
+pub struct BinaryMask {
+  nx : Int32
+  ny : Int32
+  data : Array[Bool]
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `nx` | `Int32` | px | Mask width in pixels. |
+| `ny` | `Int32` | px | Mask height in pixels. |
+| `data` | `Array[Bool]` | — | Row-major boolean mask of length `nx * ny`. |
+
+### `SemParticle`
+
+Geometric and morphological descriptor of an individual 4-connected segmented particle or pore.
+
+```moonbit
+pub struct SemParticle {
+  id : Int32
+  pixel_count : Int32
+  area_nm2 : Double
+  perimeter_nm : Double
+  equiv_diameter_nm : Double
+  centroid_x_px : Double
+  centroid_y_px : Double
+  major_axis_nm : Double
+  minor_axis_nm : Double
+  aspect_ratio : Double
+  orientation_deg : Double
+  circularity : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `id` | `Int32` | — | 1-based segmented particle identifier. |
+| `pixel_count` | `Int32` | px | Pixel area of the component. |
+| `area_nm2` | `Double` | $\text{nm}^2$ | Calibrated area $A = \text{pixel\_count} \cdot (\text{pixel\_size\_nm})^2$. |
+| `perimeter_nm` | `Double` | $\text{nm}$ | Cauchy–Crofton 4-direction Euclidean perimeter estimate $P$. |
+| `equiv_diameter_nm` | `Double` | $\text{nm}$ | Area-equivalent circular diameter $d_{\text{eq}} = 2\sqrt{A / \pi}$. |
+| `centroid_x_px` | `Double` | px | X centroid coordinate in pixel space. |
+| `centroid_y_px` | `Double` | px | Y centroid coordinate in pixel space. |
+| `major_axis_nm` | `Double` | $\text{nm}$ | Second-moment equivalent ellipse major axis length. |
+| `minor_axis_nm` | `Double` | $\text{nm}$ | Second-moment equivalent ellipse minor axis length. |
+| `aspect_ratio` | `Double` | dimensionless | Ratio $\text{major\_axis\_nm} / \text{minor\_axis\_nm} \ge 1.0$. |
+| `orientation_deg` | `Double` | deg | Major-axis orientation angle in degrees. |
+| `circularity` | `Double` | dimensionless | Isoperimetric quotient $C = 4\pi A / P^2 \in (0, 1]$ (`1.0` for a perfect circle). |
+
+### `SizeHistogram`
+
+Binned equivalent-diameter histogram paired with the fitted log-normal probability density curve.
+
+```moonbit
+pub struct SizeHistogram {
+  bin_centers_nm : Array[Double]
+  counts : Array[Int32]
+  lognorm_pdf : Array[Double]
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `bin_centers_nm` | `Array[Double]` | $\text{nm}$ | Center equivalent diameter of each histogram bin. |
+| `counts` | `Array[Int32]` | count | Number of particles falling in each bin. |
+| `lognorm_pdf` | `Array[Double]` | $\text{nm}^{-1}$ | Fitted log-normal probability density evaluated at each bin center. |
+
+### `SemParticleStats`
+
+Population-level particle/pore size statistics and fitted log-normal distribution returned by `analyze_particles`.
+
+```moonbit
+pub struct SemParticleStats {
+  particles : Array[SemParticle]
+  count : Int32
+  area_fraction_pct : Double
+  mean_diameter_nm : Double
+  std_diameter_nm : Double
+  d10_nm : Double
+  d50_nm : Double
+  d90_nm : Double
+  lognorm_mu : Double
+  lognorm_sigma : Double
+  histogram : SizeHistogram
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `particles` | `Array[SemParticle]` | — | Retained particles after `min_pixels` and `exclude_border` filtering. |
+| `count` | `Int32` | — | Total retained particle count. |
+| `area_fraction_pct` | `Double` | $\%$ | Foreground area fraction over the full image. |
+| `mean_diameter_nm` | `Double` | $\text{nm}$ | Arithmetic mean of `equiv_diameter_nm`. |
+| `std_diameter_nm` | `Double` | $\text{nm}$ | Standard deviation of `equiv_diameter_nm`. |
+| `d10_nm` | `Double` | $\text{nm}$ | 10th percentile cumulative diameter ($D_{10}$). |
+| `d50_nm` | `Double` | $\text{nm}$ | Median (50th percentile) diameter ($D_{50}$). |
+| `d90_nm` | `Double` | $\text{nm}$ | 90th percentile cumulative diameter ($D_{90}$). |
+| `lognorm_mu` | `Double` | $\ln(\text{nm})$ | Maximum-likelihood log-normal location parameter $\mu = \operatorname{mean}(\ln d)$. |
+| `lognorm_sigma` | `Double` | dimensionless | Maximum-likelihood log-normal scale parameter $\sigma = \operatorname{std}(\ln d)$. |
+| `histogram` | `SizeHistogram` | — | Binned size histogram and log-normal PDF overlay. |
+
+### `HeynGrainResult`
+
+ASTM E112 Heyn linear intercept grain size measurement result.
+
+```moonbit
+pub struct HeynGrainResult {
+  total_line_length_um : Double
+  intercept_count : Int32
+  mean_intercept_um : Double
+  astm_g : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `total_line_length_um` | `Double` | $\mu\text{m}$ | Total calibrated test-line length cast across the micrograph. |
+| `intercept_count` | `Int32` | count | Total number of grain-boundary intercepts encountered. |
+| `mean_intercept_um` | `Double` | $\mu\text{m}$ | Mean linear intercept length $\bar{\ell} = L_{\text{total}} / N_{\text{intercepts}}$. |
+| `astm_g` | `Double` | dimensionless | ASTM E112 grain size number $G = -3.2877 - 6.643856 \log_{10}(\bar{\ell}_{\text{mm}})$. |
+
+---
+
+## Functions & Methods Reference
+
+### Image I/O, Calibration & Cropping (`SemImage`)
+
+#### `SemImage::new`
+
+```moonbit
+pub fn SemImage::new(
+  nx : Int32,
+  ny : Int32,
+  data : Array[Double],
+  pixel_size_nm~ : Double = 1.0,
+) -> SemImage raise SemError
+```
+
+Constructs a validated `SemImage` from pixel dimensions `(nx, ny)`, row-major intensity array `data`, and calibrated `pixel_size_nm > 0.0` (default `1.0` nm/px).
+
+```moonbit
+let img = @sem.SemImage::new(4, 4, Array::make(16, 0.5), pixel_size_nm=2.5)
+```
+
+#### `SemImage::get`
+
+```moonbit
+pub fn SemImage::get(self : SemImage, x : Int32, y : Int32) -> Double raise SemError
+```
+
+Returns the normalized grayscale intensity at pixel `(x, y)`. Raises `InvalidParameter` if out of bounds.
+
+```moonbit
+let v = img.get(1, 2)
+```
+
+#### `SemImage::crop`
+
+```moonbit
+pub fn SemImage::crop(
+  self : SemImage,
+  x0 : Int32,
+  y0 : Int32,
+  width : Int32,
+  height : Int32,
+) -> SemImage raise SemError
+```
+
+Extracts the rectangular region $[x_0, x_0 + \text{width}) \times [y_0, y_0 + \text{height})$ from `self` while preserving the calibrated `pixel_size_nm`. Raises `InvalidParameter` for non-positive dimensions or out-of-bounds rectangles.
+
+```moonbit
+let sub = img.crop(64, 64, 512, 512)
+```
+
+#### `SemImage::exclude_bottom_bar`
+
+```moonbit
+pub fn SemImage::exclude_bottom_bar(
+  self : SemImage,
+  bar_fraction : Double,
+) -> SemImage raise SemError
+```
+
+Strips the bottom SEM instrument annotation/data bar occupying `bar_fraction` ($0.0 \le \text{bar\_fraction} < 1.0$, e.g., `0.08` for an 8% FEI/JEOL/Zeiss bottom data bar) of the image height, returning the cropped micrograph with `pixel_size_nm` preserved. Raises `InvalidParameter` if `bar_fraction` is outside `[0.0, 1.0)` or leaves zero rows.
+
+```moonbit
+// Remove a 7.5% SEM instrument info bar at the bottom before Otsu thresholding
+let clean_roi = raw.exclude_bottom_bar(0.075)
+```
+
+#### `SemImage::from_image_bytes`
+
+```moonbit
+pub fn SemImage::from_image_bytes(
+  bytes : Bytes,
+  pixel_size_nm~ : Double = 1.0,
+  sample_bit_depth? : Int32,
+) -> SemImage raise SemError
+```
+
+Decodes an in-memory image buffer into a normalized `[0.0, 1.0]` grayscale `SemImage`:
+- **Built-in Full-Precision TIFF Decoder**: Handles little-endian (`II`) and big-endian (`MM`) TIFFs at 1/2/4/8/16 bits per sample, preserving full floating-point precision in `Double` without 8-bit truncation.
+  - By default (`sample_bit_depth` omitted), 16-bit TIFF containers normalize by the declared full range `65535.0` for continuous intensity calibration.
+  - For 16-bit TIFF containers storing sub-16-bit detector counts (e.g., 12-bit SEM detector counts in `0..4095`), explicitly pass `sample_bit_depth=12` to normalize by `4095.0` ($2^{12} - 1$).
+- **Other Formats**: Automatically decodes **PNG, JPEG, BMP, GIF, QOI, and TGA** via `riantr/moonbit_image` and converts RGB/RGBA channels to luminance.
+
+```moonbit
+// Standard 16-bit TIFF (normalizes by 65535.0)
+let tiff16 = @sem.SemImage::from_image_bytes(raw_tiff, pixel_size_nm=5.0)
+
+// 12-bit SEM detector data packed in a 16-bit TIFF (normalizes by 4095.0)
+let tiff12 = @sem.SemImage::from_image_bytes(
+  raw_sem_12bit_tiff,
+  pixel_size_nm=5.0,
+  sample_bit_depth=12,
+)
+```
+
+#### `SemImage::to_png_bytes`
+
+```moonbit
+pub fn SemImage::to_png_bytes(self : SemImage) -> Bytes raise SemError
+```
+
+Encodes `self` into an 8-bit grayscale PNG byte buffer via `riantr/moonbit_image`.
+
+```moonbit
+let png_out = clean_roi.to_png_bytes()
+```
+
+---
+
+### Binary Mask Constructors & Access (`BinaryMask`)
+
+#### `BinaryMask::new`, `BinaryMask::get`
+
+```moonbit
+pub fn BinaryMask::new(
+  nx : Int32,
+  ny : Int32,
+  data : Array[Bool],
+) -> BinaryMask raise SemError
+pub fn BinaryMask::get(self : BinaryMask, x : Int32, y : Int32) -> Bool raise SemError
+```
+
+Constructs a validated `BinaryMask` (`nx > 0`, `ny > 0`, `data.length() == nx * ny`) and retrieves boolean foreground values at `(x, y)`.
+
+```moonbit
+let mask = @sem.BinaryMask::new(2, 2, [true, false, false, true])
+let is_fg = mask.get(0, 0)
+```
+
+---
+
+### Grayscale Filtering & Edge Detection
+
+#### `gaussian_blur`
+
+```moonbit
+pub fn gaussian_blur(
+  img : SemImage,
+  sigma_px~ : Double = 1.0,
+) -> SemImage raise SemError
+```
+
+Applies a separable 2D Gaussian smoothing kernel with standard deviation `sigma_px > 0.0` (pixels) to suppress secondary-electron shot noise.
+
+```moonbit
+let blurred = @sem.gaussian_blur(clean_roi, sigma_px=1.2)
+```
+
+#### `median_filter`
+
+```moonbit
+pub fn median_filter(
+  img : SemImage,
+  radius~ : Int32 = 1,
+) -> SemImage raise SemError
+```
+
+Applies an edge-preserving 2D square-window median filter of half-width `radius >= 1` (window size `(2 * radius + 1) x (2 * radius + 1)`) to remove impulse / salt-and-pepper noise.
+
+```moonbit
+let denoised = @sem.median_filter(clean_roi, radius=1)
+```
+
+#### `percentile_contrast`
+
+```moonbit
+pub fn percentile_contrast(
+  img : SemImage,
+  low_pct~ : Double = 1.0,
+  high_pct~ : Double = 99.0,
+) -> SemImage raise SemError
+```
+
+Linearly stretches grayscale intensities so the `low_pct` percentile maps to `0.0` and the `high_pct` percentile maps to `1.0`, clipping outlier pixels outside `[0.0, 1.0]`. Raises `InvalidParameter` unless `0.0 <= low_pct < high_pct <= 100.0`.
+
+```moonbit
+let stretched = @sem.percentile_contrast(clean_roi, low_pct=1.0, high_pct=99.0)
+```
+
+#### `sobel_edges`
+
+```moonbit
+pub fn sobel_edges(img : SemImage) -> SemImage
+```
+
+Computes normalized 2D Sobel gradient magnitude in `[0.0, 1.0]` using standard $3 \times 3$ horizontal and vertical Sobel kernels to highlight grain boundaries and particle edges.
+
+```moonbit
+let grad = @sem.sobel_edges(blurred)
+```
+
+---
+
+### Thresholding & Binary Morphology
+
+#### `otsu_threshold`
+
+```moonbit
+pub fn otsu_threshold(img : SemImage) -> Double
+```
+
+Computes the optimal global Otsu between-class variance threshold over a 256-bin histogram, averaging tied argmax bins to center the threshold cleanly within flat bimodal valleys.
+
+```moonbit
+let thr = @sem.otsu_threshold(blurred)
+```
+
+#### `threshold_binary`
+
+```moonbit
+pub fn threshold_binary(
+  img : SemImage,
+  thresh : Double,
+  invert~ : Bool = false,
+) -> BinaryMask
+```
+
+Applies a global threshold to produce a `BinaryMask`. Foreground is `intensity >= thresh` when `invert = false` (bright particles on dark background), or `intensity < thresh` when `invert = true` (dark pores on bright matrix).
+
+```moonbit
+let bright_particles = @sem.threshold_binary(blurred, thr, invert=false)
+let dark_pores = @sem.threshold_binary(blurred, thr, invert=true)
+```
+
+#### `adaptive_threshold`
+
+```moonbit
+pub fn adaptive_threshold(
+  img : SemImage,
+  window_radius~ : Int32 = 7,
+  offset~ : Double = 0.02,
+  invert~ : Bool = false,
+) -> BinaryMask raise SemError
+```
+
+Performs $O(N)$ local mean adaptive thresholding using a 2D summed-area table (integral image) for micrographs with uneven illumination or charging gradients. Foreground is `I > local_mean + offset` (`invert = false`) or `I < local_mean - offset` (`invert = true`).
+
+```moonbit
+let local_mask = @sem.adaptive_threshold(
+  blurred,
+  window_radius=11,
+  offset=0.03,
+  invert=false,
+)
+```
+
+#### `erode`, `dilate`, `morph_open`, `morph_close`, `fill_holes`
+
+```moonbit
+pub fn erode(mask : BinaryMask, radius~ : Int32 = 1) -> BinaryMask raise SemError
+pub fn dilate(mask : BinaryMask, radius~ : Int32 = 1) -> BinaryMask raise SemError
+pub fn morph_open(mask : BinaryMask, radius~ : Int32 = 1) -> BinaryMask raise SemError
+pub fn morph_close(mask : BinaryMask, radius~ : Int32 = 1) -> BinaryMask raise SemError
+pub fn fill_holes(mask : BinaryMask) -> BinaryMask
+```
+
+Binary morphological operators on `BinaryMask`:
+- `erode` / `dilate`: Morphological erosion and dilation with an isotropic disk structuring element of radius `radius >= 1`.
+- `morph_open`: `erode` followed by `dilate` to remove isolated noise specks and thin bridges.
+- `morph_close`: `dilate` followed by `erode` to bridge narrow gaps and close small pinholes.
+- `fill_holes`: Fills interior background cavities completely enclosed by foreground pixels via border-seeded 4-connected BFS flood fill.
+
+```moonbit
+let e = @sem.erode(local_mask, radius=1)
+let d = @sem.dilate(e, radius=1)
+let opened = @sem.morph_open(local_mask, radius=1)
+let closed = @sem.morph_close(opened, radius=1)
+let solid = @sem.fill_holes(closed)
+```
+
+---
+
+### Particle Metrology & ASTM E112 Grain Size
+
+#### `analyze_particles`
+
+```moonbit
+pub fn analyze_particles(
+  mask : BinaryMask,
+  pixel_size_nm : Double,
+  min_pixels~ : Int32 = 4,
+  exclude_border~ : Bool = true,
+  num_bins~ : Int32 = 12,
+) -> SemParticleStats raise SemError
+```
+
+Labels all 4-connected foreground components in `mask` and computes:
+- Individual `SemParticle` metrics: area, Cauchy–Crofton 4-direction Euclidean perimeter, area-equivalent diameter $d_{\text{eq}} = 2\sqrt{A/\pi}$, second-moment inertia ellipse axes and orientation, aspect ratio, and circularity $C = 4\pi A / P^2$.
+- Population `SemParticleStats`: count, foreground area fraction (%), mean and standard deviation of diameter, cumulative $D_{10} / D_{50} / D_{90}$ quantiles, maximum-likelihood log-normal parameters (`lognorm_mu`, `lognorm_sigma`), and `SizeHistogram` with `num_bins` bins.
+- Set `exclude_border = true` (default) to avoid biasing size statistics with truncated particles touching the image edge.
+
+```moonbit
 let stats = @sem.analyze_particles(
-  mask,
-  img.pixel_size_nm,
-  min_pixels=12,
+  solid,
+  clean_roi.pixel_size_nm,
+  min_pixels=10,
   exclude_border=true,
   num_bins=16,
 )
-// stats.count, stats.d10_nm, stats.d50_nm, stats.d90_nm, stats.area_fraction_pct
+println("D50 = \{stats.d50_nm} nm, mu = \{stats.lognorm_mu}, sigma = \{stats.lognorm_sigma}")
 ```
 
-## ASTM E112 Heyn Linear Intercept Grain Size (`heyn_grain_size`)
+#### `heyn_grain_size`
 
-For polycrystalline microstructures where `mask` marks grain boundaries (e.g., from `sobel_edges` + thresholding), `heyn_grain_size(boundary_mask, pixel_size_nm, num_lines?) -> HeynGrainResult` casts horizontal and vertical test lines across the micrograph to compute the mean linear intercept $\bar{\ell}$ ($\mu\text{m}$) and the **ASTM E112 grain size number $G$**:
+```moonbit
+pub fn heyn_grain_size(
+  boundary_mask : BinaryMask,
+  pixel_size_nm : Double,
+  num_lines~ : Int32 = 12,
+  include_diagonals~ : Bool = true,
+) -> HeynGrainResult raise SemError
+```
+
+Estimates polycrystalline grain size using the **ASTM E112 Heyn Linear Intercept** method across `num_lines` evenly spaced test lines over a binary grain-boundary mask:
+- **`include_diagonals = true` (default)**: Casts the ASTM E112 **4-direction isotropic grid** (0°, 90°, 45°, and 135° lines) using exact $\sqrt{2}\cdot\text{pixel\_size\_nm}$ diagonal step lengths to eliminate orientation bias on anisotropic or elongated grains.
+- **`include_diagonals = false`**: Casts horizontal (0°) and vertical (90°) test lines only.
+- Computes mean linear intercept $\bar{\ell}$ ($\mu\text{m}$) and the ASTM E112 grain size number $G$:
 
 $$
 G = -3.2877 - 6.643856 \log_{10}\!\left(\bar{\ell}_{\text{mm}}\right)
 $$
 
-Returned fields on `HeynGrainResult`: `total_line_length_um`, `intercept_count`, `mean_intercept_um`, and `astm_g`.
+```moonbit
+// 4-direction isotropic ASTM E112 test grid (0, 90, 45, 135 deg)
+let grain_4dir = @sem.heyn_grain_size(
+  gb_mask,
+  clean_roi.pixel_size_nm,
+  num_lines=16,
+  include_diagonals=true,
+)
+
+// Orthogonal-only grid (0 and 90 deg)
+let grain_2dir = @sem.heyn_grain_size(
+  gb_mask,
+  clean_roi.pixel_size_nm,
+  num_lines=16,
+  include_diagonals=false,
+)
+println("4-dir ASTM G = \{grain_4dir.astm_g}, 2-dir ASTM G = \{grain_2dir.astm_g}")
+```
 
 <Aside type="tip">
-  Plot calibrated SEM micrographs with scale bars and optional particle-detection overlays using `@plot.render_sem_svg`, and plot particle size histograms with fitted log-normal curves using `@plot.render_sem_histogram_svg`.
+  Render calibrated SEM micrographs with scale bars and optional particle-detection overlays via `@plot.render_sem_svg`, and render particle size histograms with fitted log-normal PDF curves via `@plot.render_sem_histogram_svg`.
 </Aside>

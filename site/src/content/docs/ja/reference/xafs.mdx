@@ -1,98 +1,919 @@
 ---
 title: xafs — Athena / Artemis 風 XAFS 解析
-description: ks250206/moonMatlib/xafs パッケージの完全リファレンス。Athena 風 XAFS 正規化・E0 検出・XANES 線形結合フィッティング（LCF）、AUTOBK 風 EXAFS 抽出・窓付きフーリエ変換、Artemis 風 k 空間・R 空間マルチシェルフィッティング。
+description: ks250206/moonMatlib/xafs パッケージの完全 API リファレンス。透過・蛍光スペクトル構築、Savitzky-Golay E0 検出、Athena 正規化、平滑ソフトマックス XANES LCF（完全共分散不確かさ付き）、真の AUTOBK 低 R B スプライン EXAFS 抽出、Athena/Larch フーリエ変換、FEFF feffNNNN.dat パーサ、Artemis 風 k 空間・R 空間マルチシェルフィッティング。
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-`ks250206/moonMatlib/xafs` は、放射光 X 線吸収微細構造（XAFS: XANES / EXAFS）解析におけるデファクト標準ワークフロー（Demeter スイートの **Athena** および **Artemis** 相当）を Pure MoonBit で実装したパッケージです。
+**パッケージ:** `ks250206/moonMatlib/xafs`
 
-## 対応ターゲット・対応 OS
+### 対応ターゲット・対応 OS
 
 | ターゲット | 対応 | 動作環境・備考 |
 | :--- | :---: | :--- |
-| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
-| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム |
+| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（Pure MoonBit・外部 C FFI 不要） |
+| **`wasm`（linear）** | ✅ | Pure MoonBit・すべての WebAssembly ランタイム |
 | **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
-| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
+| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) — 外部 C FFI なし |
 
-## 1. XAFS スペクトル構築・吸収端 $E_0$ 検出・正規化（Athena 風）
+`ks250206/moonMatlib/xafs` は、放射光 X 線吸収微細構造（XAFS: XANES / EXAFS）解析のデファクト標準ワークフロー（**Athena**・**Artemis** 相当）を Pure MoonBit で完全実装したパッケージです。透過・蛍光 $\mu(E)$ 構築、5 点一般化 Savitzky–Golay 法による $E_0$ 自動検出、吸収端前後の正規化・平坦化、**平滑ソフトマックス＋完全共分散 Gauss–Newton 誤差評価付き XANES 線形結合フィッティング（LCF）**、**真の Newville AUTOBK 低 $R$ B スプライン EXAFS 抽出**、**Athena / Larch $\Delta k/\sqrt{\pi}$ 規格化窓付きフーリエ変換**（厳密 $I_0$ Kaiser–Bessel 窓含む）、**FEFF6/8/9/10 `feffNNNN.dat` パーサ**、および **$k$ 空間・複素 $R$ 空間マルチシェル EXAFS フィッティング**を提供します。
 
-透過法・蛍光法の生データから吸収係数 $\mu(E)$ を構築します。
+---
 
-- `XafsSpectrum::new(energy, mu)` — 吸収係数 $\mu(E)$ から直接構築
-- `XafsSpectrum::from_transmission(energy, i0, it)` — 透過法 $\mu(E) = \ln(I_0 / I_t)$
-- `XafsSpectrum::from_fluorescence(energy, i0, ifl)` — 蛍光法 $\mu(E) = I_f / I_0$
-
-### 吸収端 $E_0$ 自動検出と前処理正規化
-
-- `find_e0(spec)` — 一次微分 $d\mu/dE$ の最大値から吸収端エネルギー $E_0$ [$\text{eV}$] を自動決定。
-- `normalize_xafs(spec, e0?, pre_range?, norm_range?, norm_order?)` — 吸収端前の線形回帰（`pre_edge`）と吸収端後の多項式回帰（`post_edge`）からエッジジャンプ $\Delta\mu_0(E_0)$（`edge_step`）を求め、正規化スペクトル `norm` および平坦化スペクトル `flat` を含む `NormalizedXafs` を返します。
-
-## 2. XANES 線形結合フィッティング（LCF）
-
-未知試料の正規化 XANES スペクトルを複数の標準物質（価数・局所環境リファレンス `XanesStandard`）の線形結合でフィッティングし、各化学種の存在比を定量します。
-
-$$
-\mu_{\text{calc}}(E) = \sum_{m=1}^{M} w_m\, \mu_m(E - \Delta E), \qquad w_m \ge 0, \quad \sum_m w_m = 1
-$$
-
-- `fit_xanes_lcf(energy, y_obs, standards, e_min?, e_max?, constrain_sum_one?, fit_energy_shift?)` → `XanesLcfResult`（各標準の重み `weights`、標準不確かさ `weight_esds`、エネルギーシフト `energy_shift_ev`、$R$ 因子 `r_factor`、$\chi^2_\nu$ を返却）。
-
-## 3. AUTOBK 風 EXAFS 抽出と窓付きフーリエ変換
-
-光電子波数 $k$ への変換には定数 `E_TO_K2_CONST = 0.2624682917`（$2m_e/\hbar^2$ $[\text{\AA}^{-2}\text{eV}^{-1}]$）を用います。
-
-$$
-k = \sqrt{\frac{2 m_e}{\hbar^2}(E - E_0)}, \qquad \chi(k) = \frac{\mu(E) - \mu_0(E)}{\Delta\mu_0(E_0)}
-$$
-
-- **AUTOBK スプライン背景抽出（`extract_exafs`）**: クランプ付き 3 次 B スプライン $\mu_0(k)$ を用い、$R \le R_{\text{bkg}}$ の低周波フーリエ成分 $\sum_{R \le R_{\text{bkg}}} \lvert\tilde{\chi}(R)\rvert^2$ を最小化して `ExafsData`（`k`, `chi`, `weighted_chi(k_weight)`）を抽出します。
-- **窓付きフーリエ変換（`forward_ft_exafs`）**: Athena / Larch 準拠の $\Delta k/\sqrt{\pi}$ 規格化と `FtWindow`（`Hanning`, `Sine`, 厳密 $I_0$ `KaiserBessel`, `Tukey`）により $k \to R$ 変換を実行し、実部 `chir_re`・虚部 `chir_im`・振幅 $\lvert\tilde{\chi}(R)\rvert$（`chir_mag`）を含む `ExafsFtResult` を返します。
-- **FEFF `feffNNNN.dat` パーサ（`parse_feff_dat`）＆ McKale 表**: FEFF 出力の `feffNNNN.dat`（7 列＋`deg`/`reff` ヘッダ）を直接読み込んで `ExafsShell::from_feff_table` へ渡せます。簡易用途には McKale (1988) / Teo–Lee 表（23 元素＋吸収原子位相シフト）を内蔵していますが、論文品質の精密化では `feffNNNN.dat` の使用を推奨します。
-
-## 4. Artemis 風 $k$ 空間・$R$ 空間マルチシェル EXAFS フィッティング
-
-標準的な EXAFS 方程式（3 次キュムラント $C_3$ による非調和補正対応）を用いて複数配位殻（`ExafsShell`）の配位数 $N_j$・原子間距離 $R_j$・デバイ・ワラー因子 $\sigma_j^2$・エネルギー原点シフト $\Delta E_0$ を同時精密化します。
-
-$$
-\chi(k) = \sum_j \frac{N_j S_0^2\, F_j(k)}{k R_j^2} \exp\!\left(-2 k^2 \sigma_j^2 - \frac{2 R_j}{\lambda(k)}\right) \sin\!\left(2 k R_j + \phi_j(k) - \frac{4}{3} C_{3,j} k^3\right)
-$$
-
-内蔵の後方散乱振幅・位相近似に加えて、`feff_table` に FEFF 計算から得た $(k, F(k), \phi(k), \lambda(k))$ テーブルを直接与えることも可能です。
-
-- `simulate_exafs_k(k_grid, shells)` — マルチシェル $\chi(k)$ の順計算
-- `fit_exafs_kspace(k, chi_obs, shells, k_min?, k_max?, k_weight?, flags?, share_delta_e0?)` — $k$ 空間非線形最小二乗フィッティング
-- `fit_exafs_rspace(k, chi_obs, shells, k_min?, k_max?, r_min?, r_max?, k_weight?, window?, flags?, share_delta_e0?)` — 窓付きフーリエ変換後の複素 $R$ 空間（実部＋虚部）フィッティング
+## クイックスタート
 
 ```moonbit
-// Fe K 端 EXAFS の 2 シェル（Fe-O + Fe-Fe）精密化
-let k_grid = Array::makei(241, fn(i) { i.to_double() * 0.05 })
-let init_shells = [
-  @xafs.ExafsShell::new("Fe-O", "O", 5.4, 2.03, sigma2=0.007, s02=0.85),
-  @xafs.ExafsShell::new("Fe-Fe", "Fe", 3.5, 2.90, sigma2=0.009, s02=0.85),
+// 1. 透過強度から mu(E) = ln(I0 / It) を構築して Athena 風正規化
+let spec = @xafs.XafsSpectrum::from_transmission(energy_ev, i0, it)
+let norm = @xafs.normalize_xafs(
+  spec,
+  pre_range=(-150.0, -30.0),
+  norm_range=(50.0, 300.0),
+  norm_order=2,
+)
+
+// 2. 真の AUTOBK 低 R B スプライン最小化により EXAFS chi(k) を抽出
+let exafs = @xafs.extract_exafs(norm, rbkg=1.0, k_step=0.05, k_weight_bkg=1.0)
+
+// 3. FEFF パステーブルを読み込み、複素 R 空間でマルチシェル精密化
+let feff_o = @xafs.parse_feff_dat(feff0001_text)
+let shells = [
+  @xafs.ExafsShell::from_feff_table("Fe-O", "O", feff_o, sigma2=0.006, s02=0.85, absorber="Fe"),
 ]
 let fit = @xafs.fit_exafs_rspace(
+  exafs.k,
+  exafs.chi,
+  shells,
+  k_min=2.5,
+  k_max=12.0,
+  r_min=1.0,
+  r_max=2.5,
+  k_weight=2.0,
+  window=@xafs.Hanning,
+  flags=@xafs.ExafsFitFlags::default(),
+  share_delta_e0=true,
+)
+println("R-factor = \{fit.r_factor}, Fe-O R = \{fit.shells[0].distance_r} A")
+```
+
+---
+
+## 定数とエラー
+
+### `E_TO_K2_CONST`
+
+```moonbit
+pub const E_TO_K2_CONST : Double = 0.2624682917
+```
+
+過剰光電子運動エネルギー $E - E_0$ ($\text{eV}$) と波数 $k$ ($\text{\AA}^{-1}$) を結びつける物理定数 $\dfrac{2 m_e}{\hbar^2} = 0.2624682917\;\text{\AA}^{-2}\,\text{eV}^{-1}$ です。
+
+$$
+k = \sqrt{\texttt{E\_TO\_K2\_CONST} \cdot (E - E_0)}
+$$
+
+### `XafsError`
+
+```moonbit
+#derive(Eq, Debug)
+pub(all) suberror XafsError {
+  InvalidSpectrum(String)
+  InvalidRange(String)
+  FitFailed(String)
+}
+```
+
+| バリアント | 説明 |
+| :--- | :--- |
+| `InvalidSpectrum(String)` | 不正なスペクトル（点数 5 未満・配列長不一致・透過 $I_0/I_t$ や蛍光 $I_0$ の非正値・データ行 2 未満の不正な `feffNNNN.dat`）で送出。 |
+| `InvalidRange(String)` | 指定されたエネルギー / $k$ / $R$ 範囲内の点数不足（`pre_range`, `norm_range`, `e_min..e_max`, `k_min..k_max`, `r_min..r_max`）、`rbkg <= 0`、`k_step <= 0`、空の `standards`/`shells`、または非正のエッジステップで送出。 |
+| `FitFailed(String)` | 多項式最小二乗・AUTOBK スプライン解法・XANES LCF・EXAFS 曲線フィットが失敗した場合に送出。 |
+
+---
+
+## 型リファレンス（完全一覧）
+
+### 列挙型（Enum）
+
+#### `FtWindow`
+
+EXAFS 順フーリエ変換 $k \to R$ に用いる窓関数 $W(k)$ を指定します。
+
+```moonbit
+#derive(Eq, Debug)
+pub(all) enum FtWindow {
+  Hanning
+  Sine
+  KaiserBessel
+  Tukey
+}
+```
+
+| バリアント | 台（サポート）と定義 |
+| :--- | :--- |
+| `Hanning` | `k_min`・`k_max` を中心に幅 $dk$ の $\sin^2$/$\cos^2$ シルを持つ Athena / Larch 標準 Hanning 窓（$[k_{\min} - dk/2,\; k_{\max} + dk/2]$）。 |
+| `Sine` | $dk$ のテーパ拡張を反映する Athena / Larch サイン窓（$[k_{\min} - dk/2,\; k_{\max} + dk/2]$ 上で $\sin(\pi (k - k_{\text{lo}})/(k_{\text{hi}} - k_{\text{lo}}))$）。 |
+| `KaiserBessel` | $[k_{\min}, k_{\max}]$ 上の厳密第 1 種変形ベッセル窓 $I_0(\beta\sqrt{1 - u^2}) / I_0(\beta)$（$\beta = \pi\,dk$、オーバーフロー安全な `bessel_i0` で評価）。 |
+| `Tukey` | $[k_{\min}, k_{\max}]$ に厳密に収まる内側テーパ幅 $\min(dk, (k_{\max}-k_{\min})/2)$ のコサインテーパ窓。 |
+
+### 構造体（Struct）
+
+#### `XafsSpectrum`
+
+昇順の光子エネルギー（$\text{eV}$）に整列された生の X 線吸収スペクトル。
+
+```moonbit
+#derive(Debug)
+pub struct XafsSpectrum {
+  energy : Array[Double]
+  mu : Array[Double]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `energy` | `Array[Double]` | $\text{eV}$ | 昇順の入射 X 線エネルギー $E$。 |
+| `mu` | `Array[Double]` | 無次元 | X 線吸収係数 $\mu(E)$。 |
+
+#### `NormalizedXafs`
+
+`normalize_xafs` が返す Athena 風の吸収端前後正規化・平坦化結果。
+
+```moonbit
+#derive(Debug)
+pub struct NormalizedXafs {
+  energy : Array[Double]
+  mu : Array[Double]
+  e0 : Double
+  edge_step : Double
+  pre_edge : Array[Double]
+  post_edge : Array[Double]
+  norm : Array[Double]
+  flat : Array[Double]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `energy` | `Array[Double]` | $\text{eV}$ | 光子エネルギー配列 $E$。 |
+| `mu` | `Array[Double]` | — | 元の吸収係数 $\mu(E)$。 |
+| `e0` | `Double` | $\text{eV}$ | 吸収端エネルギー $E_0$（指定値または `find_e0` の検出値）。 |
+| `edge_step` | `Double` | — | エッジジャンプ $\Delta\mu_0(E_0) = \mu_{\text{post}}(E_0) - \mu_{\text{pre}}(E_0)$。 |
+| `pre_edge` | `Array[Double]` | — | `energy` 上で評価された吸収端前の線形回帰直線。 |
+| `post_edge` | `Array[Double]` | — | `energy` 上で評価された吸収端後の `norm_order` 次回帰多項式。 |
+| `norm` | `Array[Double]` | — | 正規化吸収スペクトル $(\mu(E) - \mu_{\text{pre}}(E)) / \Delta\mu_0(E_0)$。 |
+| `flat` | `Array[Double]` | — | 吸収端後の多項式傾きを除去した Athena 平坦化スペクトル。 |
+
+#### `XanesStandard`
+
+XANES 線形結合フィッティング用の名前付き正規化標準スペクトル。
+
+```moonbit
+#derive(Debug)
+pub struct XanesStandard {
+  name : String
+  energy : Array[Double]
+  norm_mu : Array[Double]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `name` | `String` | — | 標準物質名（例: `"FeO"`, `"Fe2O3"`）。 |
+| `energy` | `Array[Double]` | $\text{eV}$ | 昇順のエネルギー軸。 |
+| `norm_mu` | `Array[Double]` | — | 正規化（または平坦化）済み吸収スペクトル。 |
+
+#### `XanesLcfResult`
+
+`fit_xanes_lcf` が返す XANES 線形結合フィッティング結果。
+
+```moonbit
+#derive(Debug)
+pub struct XanesLcfResult {
+  converged : Bool
+  standard_names : Array[String]
+  weights : Array[Double]
+  weight_esds : Array[Double]
+  energy_shift_ev : Double
+  energy : Array[Double]
+  y_obs : Array[Double]
+  y_calc : Array[Double]
+  residuals : Array[Double]
+  r_factor : Double
+  reduced_chi_sq : Double
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `converged` | `Bool` | 最適化の収束フラグ。 |
+| `standard_names` | `Array[String]` | 入力順の標準物質名配列。 |
+| `weights` | `Array[Double]` | 非負の最適成分重み $w_j \ge 0$（`constrain_sum_one = true` で $\sum w_j = 1$）。 |
+| `weight_esds` | `Array[Double]` | 物理重み表現における完全共分散 Gauss–Newton 標準不確かさ（$1\sigma$）。総和 1 拘束時の最終成分 $w_{M-1} = 1 - \sum_{k < M-1} w_k$ に対する非対角共分散項も厳密伝播。 |
+| `energy_shift_ev` | `Double` | 最適エネルギーシフト $\Delta E$（$\text{eV}$、`fit_energy_shift = false` 時は `0.0`）。 |
+| `energy` | `Array[Double]` | フィット対象区間 `[e_min, e_max]` のエネルギー軸。 |
+| `y_obs` | `Array[Double]` | 観測正規化 XANES 強度。 |
+| `y_calc` | `Array[Double]` | 計算モデル $\sum_j w_j S_j(E - \Delta E)$。 |
+| `residuals` | `Array[Double]` | 残差 $y_{\text{obs}} - y_{\text{calc}}$。 |
+| `r_factor` | `Double` | Athena XANES $R$ 因子：$\sum (y_{\text{obs}} - y_{\text{calc}})^2 / \sum y_{\text{obs}}^2$。 |
+| `reduced_chi_sq` | `Double` | 換算残差二乗和 $\chi^2_\nu$。 |
+
+#### `ExafsData`
+
+`extract_exafs` により等間隔 $k$ グリッド上へ抽出された EXAFS 振動 $\chi(k)$。
+
+```moonbit
+#derive(Debug)
+pub struct ExafsData {
+  k : Array[Double]
+  chi : Array[Double]
+  e0 : Double
+  edge_step : Double
+  rbkg : Double
+  bkg_k : Array[Double]
+  bkg_mu0 : Array[Double]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `k` | `Array[Double]` | $\text{\AA}^{-1}$ | `k_step` 刻みの等間隔波数グリッド $[0, k_{\max}]$。 |
+| `chi` | `Array[Double]` | 無次元 | 抽出された EXAFS 振動 $\chi(k) = (\mu(k) - \mu_0(k)) / \Delta\mu_0(E_0)$。 |
+| `e0` | `Double` | $\text{eV}$ | 吸収端エネルギー $E_0$。 |
+| `edge_step` | `Double` | — | エッジジャンプ $\Delta\mu_0(E_0)$。 |
+| `rbkg` | `Double` | $\text{\AA}$ | AUTOBK 低 $R$ カットオフ距離 $R_{\text{bkg}}$。 |
+| `bkg_k` | `Array[Double]` | $\text{\AA}^{-1}$ | 入力吸収端後データ点の波数配列。 |
+| `bkg_mu0` | `Array[Double]` | — | `bkg_k` 上で評価された AUTOBK 背景スプライン $\mu_0(k)$。 |
+
+#### `ExafsFtResult`
+
+`forward_ft_exafs` の戻り値および `ExafsFitResult` 内に含まれる複素 $R$ 空間フーリエ変換結果。
+
+```moonbit
+#derive(Debug)
+pub struct ExafsFtResult {
+  r : Array[Double]
+  chir_re : Array[Double]
+  chir_im : Array[Double]
+  chir_mag : Array[Double]
+  k : Array[Double]
+  k_window : Array[Double]
+  k_weight : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `r` | `Array[Double]` | $\text{\AA}$ | 位相補正前の動径距離グリッド $[0, r_{\max}]$（`r_step` 刻み）。 |
+| `chir_re` | `Array[Double]` | $\text{\AA}^{-(w+1)}$ | フーリエ変換の実部 $\operatorname{Re}[\tilde{\chi}(R)]$。 |
+| `chir_im` | `Array[Double]` | $\text{\AA}^{-(w+1)}$ | フーリエ変換の虚部 $\operatorname{Im}[\tilde{\chi}(R)]$。 |
+| `chir_mag` | `Array[Double]` | $\text{\AA}^{-(w+1)}$ | 振幅（動径構造関数）$\lvert\tilde{\chi}(R)\rvert = \sqrt{\operatorname{Re}^2 + \operatorname{Im}^2}$。 |
+| `k` | `Array[Double]` | $\text{\AA}^{-1}$ | 入力 $k$ グリッドのコピー。 |
+| `k_window` | `Array[Double]` | — | 各 $k$ 点での窓関数値 $W(k_i)$。 |
+| `k_weight` | `Double` | — | 適用した $k$ 重み指数 $w$。 |
+
+#### `ScatteringPathTable`
+
+`parse_feff_dat` が FEFF6/8/9/10 の `feffNNNN.dat` ファイルからパースした第一原理散乱パステーブル。
+
+```moonbit
+#derive(Debug)
+pub struct ScatteringPathTable {
+  k : Array[Double]
+  real_2phc : Array[Double]
+  mag_feff : Array[Double]
+  phase_feff : Array[Double]
+  red_factor : Array[Double]
+  lambda : Array[Double]
+  real_p : Array[Double]
+  reff : Double
+  degeneracy : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `k` | `Array[Double]` | $\text{\AA}^{-1}$ | 光電子波数グリッド（第 1 列）。 |
+| `real_2phc` | `Array[Double]` | $\text{rad}$ | 中心吸収原子の位相シフト `real[2*phc]`（第 2 列）。 |
+| `mag_feff` | `Array[Double]` | $\text{\AA}$ | 有効球面波後方散乱振幅 `mag[feff]`（第 3 列）。 |
+| `phase_feff` | `Array[Double]` | $\text{rad}$ | 散乱位相シフト `phase[feff]`（第 4 列）。 |
+| `red_factor` | `Array[Double]` | — | FEFF 振幅低減因子 `red_factor`（第 5 列）。 |
+| `lambda` | `Array[Double]` | $\text{\AA}$ | 光電子非弾性平均自由行程 $\lambda(k)$（第 6 列）。 |
+| `real_p` | `Array[Double]` | $\text{\AA}^{-1}$ | 複素光電子運動量の実部 `real[p]`（第 7 列）。 |
+| `reff` | `Double` | $\text{\AA}$ | ヘッダ記載の有効半パス長 `reff`（未記載時は `0.0`）。 |
+| `degeneracy` | `Double` | — | ヘッダ記載のパス縮重度 `deg`（未記載時は `1.0`）。 |
+
+#### `ExafsShell`
+
+EXAFS 順計算および Artemis 風マルチシェル精密化に用いる単一散乱配位殻モデル。
+
+```moonbit
+#derive(Debug)
+pub struct ExafsShell {
+  label : String
+  absorber : String
+  scatterer : String
+  coord_number : Double
+  distance_r : Double
+  sigma2 : Double
+  s02 : Double
+  delta_e0 : Double
+  c3 : Double
+  feff_table : (Array[Double], Array[Double], Array[Double], Array[Double])?
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `label` | `String` | — | シェル識別ラベル（例: `"Fe-O"`, `"Fe-Fe"`）。 |
+| `absorber` | `String` | — | 吸収原子の元素記号（例: `"Fe"`, `"Cu"`, `"Pt"`）。空文字列時は `label` の `-` より前から自動推定。 |
+| `scatterer` | `String` | — | 後方散乱原子の元素記号（例: `"O"`, `"Fe"`, `"Si"`）。 |
+| `coord_number` | `Double` | — | 配位数 / パス縮重度 $N$。 |
+| `distance_r` | `Double` | $\text{\AA}$ | 原子間距離 / 半パス長 $R$。 |
+| `sigma2` | `Double` | $\text{\AA}^2$ | 相対変位の平均二乗変位（EXAFS デバイ・ワラー因子 $\sigma^2$）。 |
+| `s02` | `Double` | — | 多体振幅低減因子 $S_0^2$（通常 `0.7..1.0`）。 |
+| `delta_e0` | `Double` | $\text{eV}$ | エネルギー原点シフト $\Delta E_0$。 |
+| `c3` | `Double` | $\text{\AA}^3$ | 非調和性を記述する第 3 キュムラント $C_3$（通常 `0.0`）。 |
+| `feff_table` | `(Array[Double], Array[Double], Array[Double], Array[Double])?` | — | 任意の FEFF テーブル `(k, F_eff(k), phi_total(k), lambda(k))`。`None` 時は `mckale_scattering_amp_phase` にフォールバック。 |
+
+#### `ExafsFitFlags`
+
+`fit_exafs_kspace` / `fit_exafs_rspace` で各 `ExafsShell` のどのパラメータを精密化するかを制御するフラグ集合。
+
+```moonbit
+#derive(Eq, Debug)
+pub struct ExafsFitFlags {
+  refine_coord_number : Bool
+  refine_distance_r : Bool
+  refine_sigma2 : Bool
+  refine_delta_e0 : Bool
+  refine_c3 : Bool
+}
+```
+
+| フィールド | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `refine_coord_number` | `Bool` | `true` | 配位数 $N_j$ を精密化。 |
+| `refine_distance_r` | `Bool` | `true` | 原子間距離 $R_j$ を精密化。 |
+| `refine_sigma2` | `Bool` | `true` | デバイ・ワラー因子 $\sigma_j^2$ を精密化。 |
+| `refine_delta_e0` | `Bool` | `true` | エネルギーシフト $\Delta E_0$ を精密化（`share_delta_e0 = true` で全シェル共有）。 |
+| `refine_c3` | `Bool` | `false` | 第 3 キュムラント $C_{3,j}$ を精密化。 |
+
+#### `ExafsFitResult`
+
+`fit_exafs_kspace` および `fit_exafs_rspace` が返すマルチシェル精密化結果。
+
+```moonbit
+#derive(Debug)
+pub struct ExafsFitResult {
+  converged : Bool
+  shells : Array[ExafsShell]
+  k : Array[Double]
+  chi_obs : Array[Double]
+  chi_calc : Array[Double]
+  ft_obs : ExafsFtResult
+  ft_calc : ExafsFtResult
+  r_factor : Double
+  reduced_chi_sq : Double
+  parameter_names : Array[String]
+  parameter_values : Array[Double]
+  parameter_esds : Array[Double]?
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `converged` | `Bool` | 収束フラグ。 |
+| `shells` | `Array[ExafsShell]` | 精密化済みパラメータが反映されたシェル配列。 |
+| `k` | `Array[Double]` | 入力波数グリッド（$\text{\AA}^{-1}$）。 |
+| `chi_obs` | `Array[Double]` | 観測 $\chi_{\text{obs}}(k)$。 |
+| `chi_calc` | `Array[Double]` | 最適モデル $\chi_{\text{calc}}(k)$。 |
+| `ft_obs` | `ExafsFtResult` | `chi_obs` の順フーリエ変換結果。 |
+| `ft_calc` | `ExafsFtResult` | `chi_calc` の順フーリエ変換結果。 |
+| `r_factor` | `Double` | フィット空間（$k$ 空間または複素 $R$ 空間）での EXAFS $R$ 因子 $\sum \lvert\text{obs} - \text{calc}\rvert^2 / \sum \lvert\text{obs}\rvert^2$。 |
+| `reduced_chi_sq` | `Double` | 換算カイ二乗 $\chi^2_\nu$。 |
+| `parameter_names` | `Array[String]` | 精密化された全自由パラメータ名。 |
+| `parameter_values` | `Array[Double]` | 最適自由パラメータ値。 |
+| `parameter_esds` | `Array[Double]?` | ヤコビアン共分散行列から算出された推定標準偏差（$1\sigma$）。 |
+
+---
+
+## 関数・メソッドリファレンス
+
+### 1. スペクトル構築・補間・Athena 風正規化
+
+#### `XafsSpectrum::new`
+
+```moonbit
+pub fn XafsSpectrum::new(
+  energy : Array[Double],
+  mu : Array[Double],
+) -> XafsSpectrum raise XafsError
+```
+
+光子エネルギー昇順にソート・検証された `XafsSpectrum` を作成します。点数 5 未満または配列長不一致で `InvalidSpectrum` を送出します。
+
+```moonbit
+let spec = @xafs.XafsSpectrum::new(energy_ev, mu_vals)
+```
+
+#### `XafsSpectrum::from_transmission`
+
+```moonbit
+pub fn XafsSpectrum::from_transmission(
+  energy : Array[Double],
+  i0 : Array[Double],
+  it : Array[Double],
+) -> XafsSpectrum raise XafsError
+```
+
+透過法スペクトル $\mu(E) = \ln(I_0(E) / I_t(E))$ を構築します。配列長不一致または `i0 <= 0.0` / `it <= 0.0` で `InvalidSpectrum` を送出します。
+
+```moonbit
+let spec_tr = @xafs.XafsSpectrum::from_transmission(energy_ev, i0_counts, it_counts)
+```
+
+#### `XafsSpectrum::from_fluorescence`
+
+```moonbit
+pub fn XafsSpectrum::from_fluorescence(
+  energy : Array[Double],
+  i0 : Array[Double],
+  i_fl : Array[Double],
+) -> XafsSpectrum raise XafsError
+```
+
+蛍光法スペクトル $\mu(E) = I_f(E) / I_0(E)$ を構築します。配列長不一致または `i0 <= 0.0` で `InvalidSpectrum` を送出します。
+
+```moonbit
+let spec_fl = @xafs.XafsSpectrum::from_fluorescence(energy_ev, i0_counts, ifl_counts)
+```
+
+#### `interp_linear`
+
+```moonbit
+pub fn interp_linear(
+  xs : Array[Double],
+  ys : Array[Double],
+  x : Double,
+) -> Double
+```
+
+昇順グリッド `xs` 上の `ys` を二分探索で線形補間します（範囲外は端点値へクランプ）。
+
+```moonbit
+let mu_at_7120 = @xafs.interp_linear(spec.energy, spec.mu, 7120.0)
+```
+
+#### `find_e0`
+
+```moonbit
+pub fn find_e0(spec : XafsSpectrum) -> Double
+```
+
+**5 点一般化 Savitzky–Golay 平滑化 1 次微分** $d\mu/dE$ の最大値から吸収端エネルギー $E_0$ ($\text{eV}$) を自動検出します。局所二次最小二乗フィッティングをスケーリング座標で行うため、放射光特有の不等間隔ステップスキャン（XANES 領域が密・EXAFS 領域が疎）でもノイズ増幅を抑えて高精度に検出できます。
+
+```moonbit
+let e0 = @xafs.find_e0(spec)
+println("Detected E0 = \{e0} eV")
+```
+
+#### `normalize_xafs`
+
+```moonbit
+pub fn normalize_xafs(
+  spec : XafsSpectrum,
+  e0~ : Double? = None,
+  pre_range~ : (Double, Double) = (-150.0, -30.0),
+  norm_range~ : (Double, Double) = (50.0, 300.0),
+  norm_order~ : Int32 = 2,
+) -> NormalizedXafs raise XafsError
+```
+
+`E0` 相対区間 `pre_range` の線形回帰および `norm_range` の `norm_order` 次多項式回帰からエッジステップ $\Delta\mu_0(E_0)$ を算出し、正規化スペクトル `norm` と平坦化スペクトル `flat` を返します。`e0` 省略時は `find_e0(spec)` を自動適用します。`InvalidRange` または `FitFailed` を送出することがあります。
+
+```moonbit
+let norm = @xafs.normalize_xafs(
+  spec,
+  e0=Some(7112.0),
+  pre_range=(-150.0, -30.0),
+  norm_range=(60.0, 350.0),
+  norm_order=2,
+)
+```
+
+---
+
+### 2. XANES 線形結合フィッティング（LCF）
+
+#### `XanesStandard::new`
+
+```moonbit
+pub fn XanesStandard::new(
+  name : String,
+  energy : Array[Double],
+  norm_mu : Array[Double],
+) -> XanesStandard
+```
+
+`fit_xanes_lcf` 用の標準スペクトルを生成します。
+
+```moonbit
+let std_fe2 = @xafs.XanesStandard::new("FeO", feo_energy, feo_norm_mu)
+let std_fe3 = @xafs.XanesStandard::new("Fe2O3", fe2o3_energy, fe2o3_norm_mu)
+```
+
+#### `fit_xanes_lcf`
+
+```moonbit
+pub fn fit_xanes_lcf(
+  energy : Array[Double],
+  norm_mu : Array[Double],
+  standards : Array[XanesStandard],
+  e_min~ : Double = -1.0e9,
+  e_max~ : Double = 1.0e9,
+  constrain_sum_one~ : Bool = true,
+  fit_energy_shift~ : Bool = false,
+) -> XanesLcfResult raise XafsError
+```
+
+区間 `[e_min, e_max]` の正規化 XANES スペクトルを標準スペクトルの非負線形結合でフィッティングします：
+
+$$
+\mu_{\text{calc}}(E) = \sum_{j=1}^{M} w_j \, S_j(E - \Delta E), \qquad w_j \ge 0
+$$
+
+- `constrain_sum_one = true`（$M > 1$）では**平滑ソフトマックス単体パラメータ化** $w_j = e^{z_j}/\sum_\ell e^{z_\ell}$（$z_{M-1}=0$）を用いて、境界での非滑らかさなしに $w_j \ge 0$ かつ $\sum_j w_j = 1$ を厳密保証します。
+- `weight_esds` は物理重み空間の**完全共分散 Gauss–Newton 法**で算出され、総和 1 拘束下の最終成分に対する全非対角共分散項 $\operatorname{Var}(w_{M-1}) = \mathbf{1}^\top \operatorname{Cov}(\mathbf{w}_{\text{free}})\mathbf{1}$ を正確に考慮します。
+- `InvalidRange` または `FitFailed` を送出することがあります。
+
+```moonbit
+let lcf = @xafs.fit_xanes_lcf(
+  norm.energy,
+  norm.norm,
+  [std_fe2, std_fe3],
+  e_min=7100.0,
+  e_max=7160.0,
+  constrain_sum_one=true,
+  fit_energy_shift=true,
+)
+for i = 0; i < lcf.weights.length(); i = i + 1 {
+  println("\{lcf.standard_names[i]}: \{lcf.weights[i]} +/- \{lcf.weight_esds[i]}")
+}
+```
+
+---
+
+### 3. AUTOBK EXAFS 抽出と窓付きフーリエ変換
+
+#### `extract_exafs`
+
+```moonbit
+pub fn extract_exafs(
+  norm : NormalizedXafs,
+  rbkg~ : Double = 1.0,
+  k_step~ : Double = 0.05,
+  k_weight_bkg~ : Double = 1.0,
+) -> ExafsData raise XafsError
+```
+
+**Newville の真の AUTOBK アルゴリズム**で $\chi(k) = (\mu(k) - \mu_0(k)) / \Delta\mu_0(E_0)$ を抽出します：
+- ナイキスト自由度 $M = \operatorname{clamp}(\lfloor 2 R_{\text{bkg}}\Delta k / \pi \rfloor + 1,\; 4,\; 18)$ に基づくクランプ付き一様 3 次 B スプライン基底を構成。
+- 低 $R$ 領域（$0 \le R \le R_{\text{bkg}}$）のフーリエ成分エネルギー $\int_0^{R_{\text{bkg}}} \lvert\tilde{\chi}(R)\rvert^2\,dR$ を Athena / Larch 準拠の緩やかな両端クランプ付き線形最小二乗問題として厳密最小化。
+- デフォルト刻み `k_step = 0.05` $\text{\AA}^{-1}$ の等間隔 $k$ グリッドへ再標本化して返却します。`InvalidRange` または `FitFailed` を送出します。
+
+```moonbit
+let exafs = @xafs.extract_exafs(norm, rbkg=1.0, k_step=0.05, k_weight_bkg=1.0)
+```
+
+#### `ExafsData::weighted_chi`
+
+```moonbit
+pub fn ExafsData::weighted_chi(self : ExafsData, kw : Double) -> Array[Double]
+```
+
+任意の $k$ 重み `kw`（代表的には `0.0`, `1.0`, `2.0`, `3.0`）に対して $k^{\text{kw}}\chi(k)$ を計算します。
+
+```moonbit
+let k2chi = exafs.weighted_chi(2.0)
+let k3chi = exafs.weighted_chi(3.0)
+```
+
+#### `bessel_i0`
+
+```moonbit
+pub fn bessel_i0(x : Double) -> Double
+```
+
+すべての実数 $x$ に対し精度 $\sim 10^{-15}$ で第 1 種変形ベッセル関数 $I_0(x)$ を評価します（$\lvert x \rvert \le 20$ はべき級数、$\lvert x \rvert > 20$ は 12 項 Hankel 漸近展開）。
+
+```moonbit
+let i0_val = @xafs.bessel_i0(3.141592653589793)
+```
+
+#### `eval_ft_window`
+
+```moonbit
+pub fn eval_ft_window(
+  k : Double,
+  k_min : Double,
+  k_max : Double,
+  dk : Double,
+  window : FtWindow,
+) -> Double
+```
+
+`Hanning`、`Sine`、厳密 $I_0$ `KaiserBessel`（オーバーフロー安全比 $I_0(\beta\sqrt{1-u^2})/I_0(\beta)$、$\beta = \pi\,dk$）、または `Tukey` の窓関数値 $W(k)$ を評価します。
+
+```moonbit
+let w_kb = @xafs.eval_ft_window(6.0, 2.5, 12.0, 1.0, @xafs.KaiserBessel)
+let w_tk = @xafs.eval_ft_window(6.0, 2.5, 12.0, 1.0, @xafs.Tukey)
+```
+
+#### `forward_ft_exafs`
+
+```moonbit
+pub fn forward_ft_exafs(
+  k : Array[Double],
+  chi : Array[Double],
+  k_min~ : Double = 2.5,
+  k_max~ : Double = 12.0,
+  dk~ : Double = 1.0,
+  k_weight~ : Double = 2.0,
+  window~ : FtWindow = Hanning,
+  r_max~ : Double = 6.0,
+  r_step~ : Double = 0.02,
+) -> ExafsFtResult raise XafsError
+```
+
+**Athena / Larch ユニタリ規格化** $1/\sqrt{\pi}$（離散 $\Delta k/\sqrt{\pi}$ スケーリング、Parseval の等式 $\int\lvert\tilde{\chi}(R)\rvert^2 dR = \int\lvert W(k)k^w\chi(k)\rvert^2 dk$ を満たす）による複素順フーリエ変換を計算します：
+
+$$
+\tilde{\chi}(R) = \frac{1}{\sqrt{\pi}} \int W(k)\, k^{w}\, \chi(k)\, e^{-2 i k R}\, dk
+$$
+
+`k.length() < 2` または配列長不一致で `InvalidRange` を送出します。
+
+```moonbit
+let ft = @xafs.forward_ft_exafs(
+  exafs.k,
+  exafs.chi,
+  k_min=2.5,
+  k_max=12.0,
+  dk=1.0,
+  k_weight=2.0,
+  window=@xafs.KaiserBessel,
+  r_max=6.0,
+  r_step=0.02,
+)
+```
+
+---
+
+### 4. FEFF 散乱パスパーサと McKale 表
+
+#### `parse_feff_dat`
+
+```moonbit
+pub fn parse_feff_dat(text : String) -> ScatteringPathTable raise XafsError
+```
+
+FEFF6/8/9/10 が出力する `feffNNNN.dat` ファイルをパースし、ヘッダの `deg`（`degeneracy`）・`reff` および 7 列データ `k, real[2*phc], mag[feff], phase[feff], red_factor, lambda, real[p]` を抽出します。有効データ行が 2 行未満の場合は `InvalidSpectrum` を送出します。
+
+```moonbit
+let path_table = @xafs.parse_feff_dat(feff0001_text)
+println("deg = \{path_table.degeneracy}, reff = \{path_table.reff} A")
+```
+
+#### `ScatteringPathTable::to_feff_table`
+
+```moonbit
+pub fn ScatteringPathTable::to_feff_table(
+  self : ScatteringPathTable,
+) -> (Array[Double], Array[Double], Array[Double], Array[Double])
+```
+
+FEFF の厳密規約 $F_{\text{eff}}(k) = \texttt{mag[feff]} \cdot \texttt{red\_factor}$、$\phi_{\text{total}}(k) = \texttt{real[2*phc]} + \texttt{phase[feff]}$ により 4 要素タプル `(k, F_eff, phi_total, lambda)` へ変換します。
+
+```moonbit
+let (ks, f_eff, phi_tot, lam) = path_table.to_feff_table()
+```
+
+#### `ScatteringPathTable::eval_at`
+
+```moonbit
+pub fn ScatteringPathTable::eval_at(
+  self : ScatteringPathTable,
+  k : Double,
+) -> (Double, Double, Double)
+```
+
+任意の波数 `k` ($\text{\AA}^{-1}$) における `(F_eff(k), phi_total(k), lambda(k))` を線形補間します。
+
+```moonbit
+let (f_at_6, phi_at_6, lam_at_6) = path_table.eval_at(6.0)
+```
+
+#### `mckale_scattering_amp_phase`
+
+```moonbit
+pub fn mckale_scattering_amp_phase(
+  absorber : String,
+  scatterer : String,
+  k : Double,
+) -> (Double, Double, Double)
+```
+
+McKale (1988) / Teo–Lee (1979) 近似表（27 元素：`C, N, O, F, Al, Si, P, S, Cl, Ti, V, Cr, Mn, Fe, Co, Ni, Cu, Zn, Zr, Nb, Mo, Ru, Rh, Pd, Ag, Pt, Au`）に基づき、後方散乱振幅 $F_b(k, Z_{\text{scat}})$ ($\text{\AA}$)、全位相シフト $\phi_c(k, Z_{\text{abs}}) + \phi_b(k, Z_{\text{scat}})$ ($\text{rad}$)、および普遍平均自由行程 $\lambda(k)$ ($\text{\AA}$) を評価します。
+
+<Aside type="caution" title="論文品質の EXAFS 精密化について">
+  `mckale_scattering_amp_phase` は定性モデリング・教育・簡易フィッティング向けの経験近似表です。**論文品質の EXAFS 構造精密化**には、必ず FEFF で計算した `feffNNNN.dat` を `parse_feff_dat` と `ExafsShell::from_feff_table` で読み込んで使用することを推奨します。
+</Aside>
+
+```moonbit
+let (amp, phase, mfp) = @xafs.mckale_scattering_amp_phase("Fe", "O", 6.0)
+```
+
+---
+
+### 5. Artemis 風マルチシェル EXAFS 順計算とフィッティング
+
+標準マルチシェル EXAFS 方程式（第 3 キュムラント $C_3$ 非調和補正対応）を評価します：
+
+$$
+\chi(k) = \sum_{j} \frac{S_0^2\, N_j\, F_j(k')}{k'\, R_j^2} \exp\!\left(-2 k'^2 \sigma_j^2 - \frac{2 R_j}{\lambda_j(k')}\right) \sin\!\left(2 k' R_j + \phi_j(k') - \frac{4}{3} C_{3,j} k'^3\right)
+$$
+
+ここで $k' = \sqrt{\max(0,\; k^2 - \texttt{E\_TO\_K2\_CONST}\cdot\Delta E_{0,j})}$ です。
+
+#### `ExafsShell::new`
+
+```moonbit
+pub fn ExafsShell::new(
+  label : String,
+  scatterer : String,
+  coord_number : Double,
+  distance_r : Double,
+  sigma2~ : Double = 0.005,
+  s02~ : Double = 0.85,
+  delta_e0~ : Double = 0.0,
+  c3~ : Double = 0.0,
+  absorber~ : String = "",
+  feff_table~ : (Array[Double], Array[Double], Array[Double], Array[Double])? = None,
+) -> ExafsShell
+```
+
+明示的な `feff_table` または内蔵 McKale 表（`feff_table = None`）を使用する `ExafsShell` を構築します。
+
+```moonbit
+let sh_fe_o = @xafs.ExafsShell::new(
+  "Fe-O",
+  "O",
+  6.0,
+  1.98,
+  sigma2=0.006,
+  s02=0.85,
+  absorber="Fe",
+)
+```
+
+#### `ExafsShell::from_feff_table`
+
+```moonbit
+pub fn ExafsShell::from_feff_table(
+  label : String,
+  scatterer : String,
+  table : ScatteringPathTable,
+  coord_number~ : Double? = None,
+  distance_r~ : Double? = None,
+  sigma2~ : Double = 0.005,
+  s02~ : Double = 0.85,
+  delta_e0~ : Double = 0.0,
+  c3~ : Double = 0.0,
+  absorber~ : String = "",
+) -> ExafsShell
+```
+
+パース済み `ScatteringPathTable` から直接 `ExafsShell` を構築します。`coord_number` 省略時は `table.degeneracy`、`distance_r` 省略時は `table.reff` が自動的に初期値になります。
+
+```moonbit
+let sh_feff = @xafs.ExafsShell::from_feff_table(
+  "Fe-O",
+  "O",
+  path_table,
+  sigma2=0.005,
+  s02=0.85,
+  absorber="Fe",
+)
+```
+
+#### `ExafsFitFlags::default`
+
+```moonbit
+pub fn ExafsFitFlags::default(
+  refine_coord_number~ : Bool = true,
+  refine_distance_r~ : Bool = true,
+  refine_sigma2~ : Bool = true,
+  refine_delta_e0~ : Bool = true,
+  refine_c3~ : Bool = false,
+) -> ExafsFitFlags
+```
+
+精密化するシェルパラメータを制御する `ExafsFitFlags` を構築します。
+
+```moonbit
+let flags = @xafs.ExafsFitFlags::default(
+  refine_coord_number=true,
+  refine_distance_r=true,
+  refine_sigma2=true,
+  refine_delta_e0=true,
+  refine_c3=false,
+)
+```
+
+#### `simulate_exafs_k`
+
+```moonbit
+pub fn simulate_exafs_k(
+  k_grid : Array[Double],
+  shells : Array[ExafsShell],
+) -> Array[Double]
+```
+
+`k_grid` 上でマルチシェル合計 EXAFS 振動 $\chi(k)$ を順計算します。
+
+```moonbit
+let k_grid = Array::makei(241, fn(i) { i.to_double() * 0.05 })
+let chi_sim = @xafs.simulate_exafs_k(k_grid, [sh_fe_o])
+```
+
+#### `fit_exafs_kspace`
+
+```moonbit
+pub fn fit_exafs_kspace(
+  k : Array[Double],
+  chi_obs : Array[Double],
+  initial_shells : Array[ExafsShell],
+  k_min~ : Double = 2.5,
+  k_max~ : Double = 12.0,
+  k_weight~ : Double = 2.0,
+  flags~ : ExafsFitFlags = ExafsFitFlags::default(),
+  share_delta_e0~ : Bool = true,
+) -> ExafsFitResult raise XafsError
+```
+
+区間 `[k_min, k_max]` において $k^{\text{k\_weight}}\chi(k)$ の残差を最小化する $k$ 空間マルチシェルフィッティングを実行し、比較用の `ft_obs` / `ft_calc` も同時に計算します。`InvalidRange` または `FitFailed` を送出します。
+
+```moonbit
+let fit_k = @xafs.fit_exafs_kspace(
   k_grid,
   chi_obs,
-  init_shells,
+  [sh_fe_o],
+  k_min=2.5,
+  k_max=11.5,
+  k_weight=2.0,
+  flags=flags,
+  share_delta_e0=true,
+)
+```
+
+#### `fit_exafs_rspace`
+
+```moonbit
+pub fn fit_exafs_rspace(
+  k : Array[Double],
+  chi_obs : Array[Double],
+  initial_shells : Array[ExafsShell],
+  k_min~ : Double = 2.5,
+  k_max~ : Double = 12.0,
+  r_min~ : Double = 1.0,
+  r_max~ : Double = 3.2,
+  k_weight~ : Double = 2.0,
+  window~ : FtWindow = Hanning,
+  flags~ : ExafsFitFlags = ExafsFitFlags::default(),
+  share_delta_e0~ : Bool = true,
+) -> ExafsFitResult raise XafsError
+```
+
+Artemis / IFEFFIT と同様に、窓付きフーリエ変換後の**複素 $R$ 空間（実部 $\operatorname{Re}[\tilde{\chi}(R)]$ と虚部 $\operatorname{Im}[\tilde{\chi}(R)]$ の同時最小二乗）**を `[r_min, r_max]` 上でフィッティングします。`InvalidRange` または `FitFailed` を送出します。
+
+```moonbit
+let fit_r = @xafs.fit_exafs_rspace(
+  k_grid,
+  chi_obs,
+  [sh_fe_o],
   k_min=2.5,
   k_max=11.5,
   r_min=1.0,
-  r_max=3.4,
+  r_max=3.0,
   k_weight=2.0,
   window=@xafs.Hanning,
-  flags=@xafs.ExafsFitFlags::default(
-    refine_coord_number=true,
-    refine_distance_r=true,
-    refine_sigma2=true,
-    refine_delta_e0=true,
-  ),
+  flags=flags,
   share_delta_e0=true,
 )
-println("R-factor = \{fit.r_factor}, Fe-O R = \{fit.shells[0].distance_r} Å")
+println("Converged = \{fit_r.converged}, R-factor = \{fit_r.r_factor}")
 ```
 
-<Aside type="note" title="位相シフトによる R 空間ピーク位置">
-  動径構造関数 $|\chi(R)|$ のピーク位置は、後方散乱位相シフト $\phi_j(k)$ の寄与により真の原子間距離 $R_j$ よりも約 $0.3\text{–}0.5\ \text{\AA}$ 短距離側に現れます。`fit_exafs_rspace` は位相関数込みでフィッティングするため、`fit.shells[j].distance_r` には位相補正済みの真の原子間距離が得られます。
+<Aside type="note" title="位相シフトによる R 空間ピーク位置と可視化">
+  動径構造関数 $\lvert\tilde{\chi}(R)\rvert$ のピーク位置は後方散乱位相シフト $\phi_j(k)$ により真の原子間距離 $R_j$ よりも約 $0.3\text{–}0.5\;\text{\AA}$ 短距離側に現れますが、`fit_exafs_rspace` は位相関数込みで精密化するため `fit.shells[j].distance_r` には位相補正済みの真の原子間距離が得られます。可視化には `@plot.render_xafs_norm_svg`、`@plot.render_exafs_k_svg`、`@plot.render_exafs_r_svg` を利用できます。
 </Aside>
