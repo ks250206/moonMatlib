@@ -148,7 +148,7 @@ moon check --target wasm --deny-warn
 moon check --target js --deny-warn
 moon check --target native --deny-warn
 
-# Run the full test suite (122 tests across all 11 packages; 105 on linear wasm)
+# Run the full test suite (131 tests across all 11 packages; 109 on linear wasm)
 moon test --target wasm-gc
 moon test --target wasm
 moon test --target js
