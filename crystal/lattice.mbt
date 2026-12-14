@@ -338,13 +338,11 @@ pub fn Lattice::sin_theta_over_lambda(
 }
 
 ///|
-/// Returns the real-space basis matrix as a `@linalg.Matrix` (3x3, rows = a, b, c).
-pub fn Lattice::to_linalg_matrix(self : Lattice) -> @linalg.Matrix {
-  let arr : Array[Double] = Array::make(9, 0.0)
-  for i = 0; i < 9; i = i + 1 {
-    arr[i] = self.matrix[i]
+/// Returns the real-space basis matrix as a `@matrix.Matrix` (3x3, rows = a, b, c).
+pub fn Lattice::to_linalg_matrix(self : Lattice) -> @matrix.Matrix {
+  @matrix.Matrix::from_fn(3, 3, fn(r, c) { self.matrix[r * 3 + c] }) catch {
+    _ => abort("unreachable")
   }
-  @linalg.Matrix::new(3, 3, arr)
 }
 
 ///|

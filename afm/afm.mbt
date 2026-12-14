@@ -666,13 +666,15 @@ fn solve_normal_equations(
   atb : Array[Double],
   p : Int32,
 ) -> Array[Double] raise AfmError {
-  let mat = @linalg.Matrix::new(p, p, ata)
-  let vec = @linalg.Vector::new(atb)
-  let sol = @linalg.lstsq(mat, vec) catch {
+  let mat = @matrix.Matrix::new(p, p, ata) catch {
+    _ =>
+      raise InvalidParameter("least-squares polynomial leveling matrix failed")
+  }
+  let sol = @linalg.lstsq(mat, atb) catch {
     _ =>
       raise InvalidParameter("least-squares polynomial leveling solve failed")
   }
-  Array::makei(p, fn(i) { sol.get(i) })
+  sol.x
 }
 
 // ============================================================================

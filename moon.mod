@@ -30,11 +30,7 @@ description = "Pure MoonBit materials science library: 230 space-group crystallo
 preferred_target = "wasm-gc"
 
 import {
-  "CXREN/CBAKD@0.1.0",
-  "qchen-fdii-cardc/nlopt4m@0.1.0",
-  "Qjoy127/moonspectralprep@0.2.0",
-  "Quietcatalpa/kdtree@0.2.0",
-  "yyyt0807/curvefit@0.2.1",
+  "ks250206/moonScienceCore@0.1.0",
   "moonbitlang/x@0.5.10",
   "riantr/moonbit_image@0.3.15",
 }

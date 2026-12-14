@@ -81,7 +81,7 @@ pub(all) suberror RamanError {
 | :--- | :--- |
 | `InvalidSpectrum(String)` | 配列長不一致、データ点数 2 未満、非有限値、非単調なラマンシフト軸、または 0 以下の波長指定。 |
 | `InvalidRange(String)` | 不正な切り出し範囲、ステップ幅、平滑化・ベースラインパラメータ、0 以下の FWHM や強度、物理範囲外入力。 |
-| `FitFailed(String)` | `@curvefit.solve` による非線形最小二乗波形分離（`fit_raman`）の初期化または求解失敗。 |
+| `FitFailed(String)` | `@fit.fit_array` による非線形最小二乗波形分離（`fit_raman`）の初期化または求解失敗。 |
 
 ---
 
@@ -195,7 +195,7 @@ pub(all) struct RamanFitResult {
 
 | フィールド | 型 | 単位 | 説明 |
 | :--- | :--- | :--- | :--- |
-| `converged` | `Bool` | — | `@curvefit.solve` が収束条件を満たしたか。 |
+| `converged` | `Bool` | — | `@fit.fit_array` が収束条件を満たしたか。 |
 | `peaks` | `Array[RamanPeakSpec]` | — | 精密化後の各ピーク仕様（`initial_peaks` と同順）。 |
 | `peak_esds` | `Array[RamanPeakEsd]` | — | 各ピークの 1-$\sigma$ パラメータ不確かさ。 |
 | `peak_areas` | `Array[Double]` | $\text{a.u.}\cdot\text{cm}^{-1}$ | 各ピークの積分面積（対称形状は解析面積、`BwfFano` はフィット区間上の数値台形積分）。 |
@@ -359,7 +359,7 @@ pub fn estimate_baseline_asls(
 ) -> Array[Double] raise RamanError
 ```
 
-**非対称最小二乗法（AsLS: Asymmetric Least Squares）**（`Qjoy127/moonspectralprep` 経由）により滑らかな蛍光バックグラウンドを推定します。`lam` が大きいほど滑らかに、`p` が小さいほどピーク下端に沿うベースラインになります。
+**非対称最小二乗法（AsLS: Asymmetric Least Squares）**（`ks250206/moonScienceCore/signal` 経由）により滑らかな蛍光バックグラウンドを推定します。`lam` が大きいほど滑らかに、`p` が小さいほどピーク下端に沿うベースラインになります。
 
 ```moonbit
 let bg = @raman.estimate_baseline_asls(
@@ -585,7 +585,7 @@ pub fn fit_raman(
 ) -> RamanFitResult raise RamanError
 ```
 
-`@curvefit.solve` を用いた制約付きマルチピーク非線形最小二乗波形分離を実行します。`subtract_baseline = true` を指定すると、フィッティング前にデフォルト設定の AsLS ベースライン除去（`subtract_baseline_asls`）を自動適用します。
+`@fit.fit_array` を用いた制約付きマルチピーク非線形最小二乗波形分離を実行します。`subtract_baseline = true` を指定すると、フィッティング前にデフォルト設定の AsLS ベースライン除去（`subtract_baseline_asls`）を自動適用します。
 
 ```moonbit
 let fit = @raman.fit_raman(

@@ -636,7 +636,7 @@ pub fn fit_reflectivity(
 ) -> ReflectivityFitResult raise XrrError
 ```
 
-境界付き Levenberg–Marquardt 非線形最小二乗法（`yyyt0807/curvefit`）を用いて、観測データ `(qz, r_obs)` に対して Parratt 多層膜モデルをフィッティングします。
+境界付き Levenberg–Marquardt 非線形最小二乗法（`ks250206/moonScienceCore/fit`）を用いて、観測データ `(qz, r_obs)` に対して Parratt 多層膜モデルをフィッティングします。
 
 - `log_fit=true`（デフォルト）では $\log_{10}(R)$ 空間で残差を最小化するため、全反射臨界角付近（$R \sim 1$）から高 $q_z$ 域（$R \sim 10^{-7}$）の Kiessig フリンジまで均等にフィッティングできます。
 - `refine_thickness`, `refine_sld`, `refine_roughness`, `refine_substrate_roughness`, `refine_scale`, `refine_background` の各フラグで精密化対象を個別に選択できます。

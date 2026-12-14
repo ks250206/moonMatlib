@@ -907,18 +907,9 @@ pub fn simulate_reflectivity(
 // ---------------------------------------------------------------------------
 
 ///|
-/// Error function `erf(x)` using Abramowitz & Stegun formula 7.1.26 (max error < 1.5e-7).
+/// Full-precision error function `erf(x)` via `ks250206/moonScienceCore/special::erf`.
 fn erf_approx(x : Double) -> Double {
-  let sign = if x < 0.0 { -1.0 } else { 1.0 }
-  let ax = x.abs()
-  let t = 1.0 / (1.0 + 0.3275911 * ax)
-  let poly = t *
-    (
-      0.254829592 +
-      t *
-      (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429)))
-    )
-  sign * (1.0 - poly * @math.exp(-ax * ax))
+  @special.erf(x)
 }
 
 ///|
@@ -997,7 +988,7 @@ pub fn compute_sld_profile(
 }
 
 // ---------------------------------------------------------------------------
-// Nonlinear least-squares multilayer reflectometry fitting via curvefit
+// Nonlinear least-squares multilayer reflectometry fitting via moonScienceCore/fit
 // ---------------------------------------------------------------------------
 
 ///|
@@ -1025,7 +1016,7 @@ pub struct ReflectivityFitResult {
 
 ///|
 /// Fits a Parratt multilayer reflectivity model to observed `(qz, r_obs)` data
-/// using Levenberg-Marquardt nonlinear least squares (`@curvefit.solve`).
+/// using Levenberg-Marquardt nonlinear least squares (`@fit.fit_array`).
 pub fn fit_reflectivity(
   qz : Array[Double],
   r_obs : Array[Double],
@@ -1061,7 +1052,7 @@ pub fn fit_reflectivity(
   let _ = build_media_stack(ambient, initial_layers, substrate)
 
   let n_layers = initial_layers.length()
-  let params : Array[@curvefit.Parameter] = []
+  let params : Array[@fit.Parameter] = []
   let init_vals : Array[Double] = []
   let init_names : Array[String] = []
   let add_param = fn(
@@ -1073,7 +1064,14 @@ pub fn fit_reflectivity(
     step_scale : Double,
   ) {
     params.push(
-      @curvefit.parameter(name, val, lower~, upper~, fixed~, scale=step_scale),
+      @fit.Parameter::new(
+        name,
+        val,
+        min=lower,
+        max=upper,
+        vary=!fixed,
+        scale=step_scale,
+      ),
     )
     init_vals.push(val)
     init_names.push(name)
@@ -1086,7 +1084,7 @@ pub fn fit_reflectivity(
   // 2 + 3*i + 1: layer_i sld_real
   // 2 + 3*i + 2: layer_i roughness
   // 2 + 3*n_layers: substrate roughness
-  // Bounds always admit the initial value (curvefit rejects out-of-bound initial
+  // Bounds always admit the initial value (solver clamps out-of-bound initial
   // values even for fixed parameters), e.g. count-scaled data with scale >> 10.
   add_param(
     "scale",
@@ -1193,48 +1191,48 @@ pub fn fit_reflectivity(
     })
   }
 
-  // Check if at least one parameter is free
-  let mut has_free = false
+  // Check if at least one parameter is free and enforce max_evaluations budget
+  let mut n_free = 0
   for par in params {
-    if !par.fixed {
-      has_free = true
-      break
+    if par.vary {
+      n_free += 1
     }
   }
 
-  let (final_vals, param_names, param_esds, iterations, converged) = if !has_free {
+  let (final_vals, param_names, param_esds, iterations, converged) = if n_free == 0 {
     (init_vals, init_names, None, 0, true)
   } else {
-    let base_opts = @curvefit.default_options()
-    let cf_opts : @curvefit.Options = {
-      ..base_opts,
-      max_iterations,
-      max_evaluations,
-      gradient_tolerance: 1.0e-8,
-      step_tolerance: 1.0e-8,
-      cost_tolerance: 1.0e-10,
-      difference_step: 1.0e-5,
+    let eval_per_iter = 2 * n_free + 1
+    let budget_iters = if max_evaluations > 0 {
+      let q = max_evaluations / eval_per_iter
+      if q < 1 { 1 } else { q }
+    } else {
+      0
     }
-    match @curvefit.solve(params, residual_fn, options=cf_opts) {
-      Ok(r) =>
-        (
-          r.values,
-          r.names,
-          r.standard_errors,
-          r.iterations,
-          r.termination.converged(),
-        )
-      Err(e) => {
-        let msg = match e {
-          @curvefit.InvalidParameter(m) => "invalid parameter: \{m}"
-          @curvefit.InvalidOptions(m) => "invalid options: \{m}"
-          @curvefit.InvalidData(m) => "invalid data: \{m}"
-          @curvefit.InvalidResidual(m) => "invalid residual: \{m}"
-          @curvefit.InvalidJacobian(m) => "invalid jacobian: \{m}"
-        }
-        raise FitFailed("curvefit solver error: \{msg}")
+    let eff_max_iter = if budget_iters < max_iterations {
+      budget_iters
+    } else {
+      max_iterations
+    }
+    let r = @fit.fit_array(
+      params,
+      residual_fn,
+      max_iter=eff_max_iter,
+      ftol=1.0e-10,
+      xtol=1.0e-8,
+      gtol=1.0e-8,
+    ) catch {
+      e => raise FitFailed("fit solver error: \{e}")
+    }
+    let esds = if r.converged {
+      match r.covariance {
+        Some(_) => Some(r.std_errors)
+        None => None
       }
+    } else {
+      None
     }
+    (r.values, init_names, esds, r.n_iter, r.converged)
   }
 
   let (final_scale, final_bg, final_layers, final_sub) = unpack(final_vals)

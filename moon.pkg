@@ -1,8 +1,9 @@
 import {
-  "CXREN/CBAKD" @linalg,
-  "qchen-fdii-cardc/nlopt4m/least_squares" @nlopt_ls,
-  "Qjoy127/moonspectralprep" @spectral,
-  "Quietcatalpa/kdtree",
-  "yyyt0807/curvefit/src" @curvefit,
+  "ks250206/moonScienceCore/matrix",
+  "ks250206/moonScienceCore/linalg",
+  "ks250206/moonScienceCore/signal",
+  "ks250206/moonScienceCore/spatial",
+  "ks250206/moonScienceCore/fit",
+  "ks250206/moonScienceCore/optimize",
   "moonbitlang/x/rational",
 } for "test"

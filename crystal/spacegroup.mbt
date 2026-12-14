@@ -1074,15 +1074,21 @@ pub fn SpaceGroup::site_position_constraint(
       }
     }
   }
-  let mat = @linalg.Matrix::new(3, 3, ata)
-  let (evals, evecs) = @linalg.eig_sym(mat) catch {
+  let mat = @matrix.Matrix::new(3, 3, ata) catch {
+    _ => raise InvalidSymOp("failed to build site-symmetry matrix")
+  }
+  let eig = @linalg.eigh(mat) catch {
     _ => raise InvalidSymOp("failed to compute site-symmetry eigensystem")
   }
   let dirs : Array[Vec3] = []
   for col = 0; col < 3; col = col + 1 {
-    if evals.get(col).abs() < 1.0e-8 {
+    if eig.eigenvalues[col].abs() < 1.0e-8 {
       dirs.push(
-        Vec3::new(evecs.get(0, col), evecs.get(1, col), evecs.get(2, col)),
+        Vec3::new(
+          eig.eigenvectors.unsafe_get(0, col),
+          eig.eigenvectors.unsafe_get(1, col),
+          eig.eigenvectors.unsafe_get(2, col),
+        ),
       )
     }
   }

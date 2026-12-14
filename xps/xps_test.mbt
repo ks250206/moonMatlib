@@ -607,3 +607,25 @@ test "XPS XY/CSV and VAMAS ISO 14976 (.vms) parsers: work function, inclusion li
   assert_true(approx(map_blocks[0].spectrum.binding_energy[1], 99.4, 1.0e-6))
   assert_true(approx(map_blocks[0].spectrum.intensity[1], 620.0, 1.0e-6))
 }
+
+///|
+test "XPS fit rejects negative weights" {
+  let be = @xps.binding_energy_grid(280.0, 290.0, 0.2)
+  let pk = [@xps.PeakSpec::singlet("C1s", 284.8, 1000.0, 1.2)]
+  let spec = @xps.simulate_xps(be, pk)
+  let bad_w = Array::make(be.length(), 1.0)
+  bad_w[0] = -1.0
+  let mut caught = false
+  let _ = try {
+    let _ = @xps.fit_xps(
+      spec,
+      pk,
+      options=@xps.XpsFitOptions::default(weights=Some(bad_w)),
+    )
+    ()
+  } catch {
+    @xps.FitFailed(_) => caught = true
+    _ => ()
+  }
+  assert_true(caught)
+}

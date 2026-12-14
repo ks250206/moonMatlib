@@ -9,7 +9,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 - **Package:** `ks250206/moonMatlib/crystal`
 - **Conventional alias:** `@crystal`
-- **Core dependencies:** `CXREN/CBAKD` (`@linalg`), `moonbitlang/x/rational`, `Quietcatalpa/kdtree`
+- **Core dependencies:** `ks250206/moonScienceCore` (`matrix`, `linalg`, `spatial`), `moonbitlang/x/rational`
 - **Public surface:** 23 structs/enums, 1 error type (`CrystalError`), 1 package constant (`spacegroup_table`), 130 functions and methods (plus `Add`, `Sub`, `Neg` trait implementations on `Vec3`)
 
 ### Target & OS Support
@@ -790,12 +790,12 @@ pub fn Lattice::b_vec(self : Lattice) -> Vec3
 pub fn Lattice::c_vec(self : Lattice) -> Vec3
 pub fn Lattice::frac_to_cart(self : Lattice, frac : Vec3) -> Vec3
 pub fn Lattice::cart_to_frac(self : Lattice, cart : Vec3) -> Vec3
-pub fn Lattice::to_linalg_matrix(self : Lattice) -> @CBAKD.Matrix
+pub fn Lattice::to_linalg_matrix(self : Lattice) -> @matrix.Matrix
 ```
 
 - `a_vec()`, `b_vec()`, `c_vec()` — Extract rows 0, 1, 2 of `self.matrix` as `Vec3` ($\text{\AA}$).
 - `frac_to_cart(frac)` / `cart_to_frac(cart)` — Exact conversion between fractional coordinates and Cartesian coordinates ($\text{\AA}$).
-- `to_linalg_matrix()` — Exports the $3\times 3$ row-vector basis matrix as a `@CBAKD.Matrix` (aliased `@linalg.Matrix`).
+- `to_linalg_matrix()` — Exports the $3\times 3$ row-vector basis matrix as a `@matrix.Matrix` (`ks250206/moonScienceCore/matrix`).
 
 #### Reciprocal Space & Interplanar Spacings
 
@@ -1282,7 +1282,7 @@ pub fn CrystalStructure::coordination_number(
   - **Orbit-level disorder merging:** Distinct asymmetric-unit entries landing on the same symmetry orbit position are merged into a single mixed-occupancy site with occupancy-weighted `b_iso` and blended/transformed `aniso_u`.
 - `validate_occupancies(tol~)` — Verifies that no expanded (or merged disordered) site has total occupancy exceeding `1.0 + 1e-3`; raises `InvalidStructure` if violated.
 - `num_sites(tol~)`, `unit_cell_composition(tol~)`, `unit_cell_molar_mass(tol~)`, `density_g_cm3(tol~)` — Conventional cell site count, stoichiometry map (element symbol to total occupancy), molar mass ($\text{g/mol}$), and theoretical crystallographic density $\rho = M_{\text{cell}} / (N_A V_{\text{cell}} \times 10^{-24})$ in $\text{g/cm}^3$.
-- `neighbors(site_index, radius, tol~)` / `coordination_number(site_index, radius, tol~)` — Finds all periodic neighbors within `radius` ($\text{\AA}$), sorted by ascending distance (using `Quietcatalpa/kdtree` periodic acceleration for orthogonal cells when `radius < min(a, b, c) / 2`, and exact reciprocal-bounded periodic image search for general triclinic cells).
+- `neighbors(site_index, radius, tol~)` / `coordination_number(site_index, radius, tol~)` — Finds all periodic neighbors within `radius` ($\text{\AA}$), sorted by ascending distance (using `ks250206/moonScienceCore/spatial` periodic acceleration for orthogonal cells when `radius < min(a, b, c) / 2`, and exact reciprocal-bounded periodic image search for general triclinic cells).
 
 ```moonbit
 let lat = @crystal.Lattice::cubic(4.212)

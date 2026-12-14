@@ -1,6 +1,8 @@
 import {
-  "CXREN/CBAKD" @linalg,
-  "yyyt0807/curvefit/src" @curvefit,
+  "ks250206/moonScienceCore/matrix",
+  "ks250206/moonScienceCore/linalg",
+  "ks250206/moonScienceCore/interpolate",
+  "ks250206/moonScienceCore/fit",
   "moonbitlang/core/math",
   "moonbitlang/core/string",
 }

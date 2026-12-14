@@ -2,7 +2,7 @@
 package "ks250206/moonMatlib/crystal"
 
 import {
-  "CXREN/CBAKD",
+  "ks250206/moonScienceCore/matrix",
   "moonbitlang/core/debug",
   "moonbitlang/x/rational",
 }
@@ -209,7 +209,7 @@ pub fn Lattice::reciprocal_length_sq(Self, Int32, Int32, Int32) -> Double
 pub fn Lattice::rhombohedral(Double, Double) -> Self raise CrystalError
 pub fn Lattice::sin_theta_over_lambda(Self, Int32, Int32, Int32) -> Double
 pub fn Lattice::tetragonal(Double, Double) -> Self raise CrystalError
-pub fn Lattice::to_linalg_matrix(Self) -> @CBAKD.Matrix
+pub fn Lattice::to_linalg_matrix(Self) -> @matrix.Matrix
 
 #derive(Eq, @debug.Debug)
 pub struct NeighborSite {

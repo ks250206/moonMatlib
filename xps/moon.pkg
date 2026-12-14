@@ -1,6 +1,8 @@
 import {
-  "Qjoy127/moonspectralprep" @spectral,
-  "yyyt0807/curvefit/src" @curvefit,
+  "ks250206/moonScienceCore/complex",
+  "ks250206/moonScienceCore/special",
+  "ks250206/moonScienceCore/signal",
+  "ks250206/moonScienceCore/fit",
   "moonbitlang/core/math",
   "moonbitlang/core/string",
 }

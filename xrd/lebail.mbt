@@ -75,14 +75,14 @@ fn eval_bg_grid(
 
 ///|
 fn push_lebail_lattice_params(
-  params : Array[@curvefit.Parameter],
+  params : Array[@fit.Parameter],
   mode : LatticeParamMode,
   lat : @crystal.Lattice,
   refine_lattice : Bool,
 ) -> Unit {
   let add_len = fn(name : String, val : Double) {
     params.push(
-      @curvefit.parameter(
+      xrd_param(
         name,
         val,
         lower=val * 0.75,
@@ -94,7 +94,7 @@ fn push_lebail_lattice_params(
   }
   let add_ang = fn(name : String, val : Double) {
     params.push(
-      @curvefit.parameter(
+      xrd_param(
         name,
         val,
         lower=30.0,
@@ -317,7 +317,17 @@ pub fn refine_lebail(
   }
   let indices = generate_reflection_indices(initial_lattice, space_group, d_min)
   let weights : Array[Double] = match options.weights {
-    Some(w) => w
+    Some(w) => {
+      if w.length() != n {
+        raise RefinementFailed("weights length must match two_theta length")
+      }
+      for wi in w {
+        if wi < 0.0 || wi.is_nan() || wi.is_inf() {
+          raise RefinementFailed("weights must be finite and non-negative")
+        }
+      }
+      w
+    }
     None =>
       Array::makei(n, fn(i) {
         let yi = if y_obs[i] > 1.0 { y_obs[i] } else { 1.0 }
@@ -358,10 +368,10 @@ pub fn refine_lebail(
       active_indices.push(indices[meta.0])
     }
     let fixed_intens = cur_intens
-    let params : Array[@curvefit.Parameter] = []
+    let params : Array[@fit.Parameter] = []
     let idx_zero = params.length()
     params.push(
-      @curvefit.parameter(
+      xrd_param(
         "zero_shift",
         cur_zero,
         lower=-2.0,
@@ -375,7 +385,7 @@ pub fn refine_lebail(
     let n_bg = bg_init.length()
     for k = 0; k < n_bg; k = k + 1 {
       params.push(
-        @curvefit.parameter(
+        xrd_param(
           "bg_\{k}",
           bg_init[k],
           fixed=!refine_background,
@@ -387,7 +397,7 @@ pub fn refine_lebail(
     push_lebail_lattice_params(params, lat_mode, cur_lat, refine_lattice)
     let idx_prof = params.length()
     params.push(
-      @curvefit.parameter(
+      xrd_param(
         "profile_u",
         cur_prof.u,
         lower=-0.5,
@@ -397,7 +407,7 @@ pub fn refine_lebail(
       ),
     )
     params.push(
-      @curvefit.parameter(
+      xrd_param(
         "profile_v",
         cur_prof.v,
         lower=-1.0,
@@ -407,7 +417,7 @@ pub fn refine_lebail(
       ),
     )
     params.push(
-      @curvefit.parameter(
+      xrd_param(
         "profile_w",
         cur_prof.w,
         lower=0.0,
@@ -422,7 +432,7 @@ pub fn refine_lebail(
       ThompsonCoxHastings => (0.0, 5.0, 0.0, 5.0)
     }
     params.push(
-      @curvefit.parameter(
+      xrd_param(
         "profile_eta0",
         cur_prof.eta0,
         lower=eta0_lo,
@@ -432,7 +442,7 @@ pub fn refine_lebail(
       ),
     )
     params.push(
-      @curvefit.parameter(
+      xrd_param(
         "profile_eta1",
         cur_prof.eta1,
         lower=eta1_lo,
@@ -442,7 +452,7 @@ pub fn refine_lebail(
       ),
     )
     params.push(
-      @curvefit.parameter(
+      xrd_param(
         "profile_asymmetry",
         cur_prof.asymmetry,
         lower=-0.5,
@@ -513,33 +523,35 @@ pub fn refine_lebail(
       }
     }
 
-    let base_opts = @curvefit.default_options()
-    let cf_opts : @curvefit.Options = {
-      ..base_opts,
+    let cf_opts : XrdFitOptions = {
       max_iterations: 20,
-      max_evaluations: 600,
+      max_evaluations: options.max_evaluations,
       gradient_tolerance: options.gradient_tolerance,
       step_tolerance: options.step_tolerance,
       cost_tolerance: options.cost_tolerance,
-      difference_step: options.difference_step,
     }
-    let fit = match
-      solve_free_parameters(params, residual_fn, weights, cf_opts) {
-      Ok(r) => r
-      Err(_) => raise RefinementFailed("Le Bail curvefit solver failed")
+    let fit = solve_free_parameters(params, residual_fn, weights, cf_opts) catch {
+      _ => raise RefinementFailed("Le Bail fit solver failed")
     }
     let (next_lat, next_prof, next_bg, next_zero) = unpack(fit.values)
     cur_lat = next_lat
     cur_prof = next_prof
     cur_bg = next_bg
     cur_zero = next_zero
-    converged = fit.termination.converged()
-    last_names = fit.names
+    converged = fit.converged
+    last_names = Array::makei(params.length(), fn(i) { params[i].name })
     last_values = fit.values
-    last_esds = fit.standard_errors
+    last_esds = if fit.converged {
+      match fit.covariance {
+        Some(_) => Some(fit.std_errors)
+        None => None
+      }
+    } else {
+      None
+    }
     last_free = 0
     for par in params {
-      if !par.fixed {
+      if par.vary {
         last_free += 1
       }
     }

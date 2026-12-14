@@ -17,81 +17,29 @@ const FOUR_LN2 : Double = 2.772588722239781
 const INV_SQRT_PI : Double = 0.5641895835477563
 
 ///|
-/// Weideman (1994) parameter `L = sqrt(32 / sqrt(2))`.
-const WEIDEMAN_L : Double = 4.756828460010884
-
-///|
-/// 32-term Weideman (1994) rational expansion coefficients for the Faddeeva function.
-let weideman_coeffs : FixedArray[Double] = [
-  2.57225340812457004e+00, 2.26353729990026897e+00, 1.82566962963248125e+00, 1.34554416923454490e+00,
-  9.01925489364799882e-01, 5.46013972063934316e-01, 2.95444510715087094e-01, 1.40607162268937713e-01,
-  5.73044035298370807e-02, 1.90061557848454563e-02, 4.51954110534926682e-03, 3.92591360700641199e-04,
-  -2.45329802700155445e-04, -1.30754492546174354e-04, -2.14096192016497230e-05, 6.82103194402033328e-06,
-  4.40153173142088742e-06, 4.25583313763863924e-07, -4.18407636975935586e-07, -1.48130789219754301e-07,
-  2.29304389585493692e-08, 2.37975568006931841e-08, 8.12488998152606610e-10, -3.20801538593933955e-09,
-  -5.23101916303704819e-10, 4.15374660701857022e-10, 1.16582592550670571e-10, -5.54422043200874420e-11,
-  -2.15434095212501838e-11, 8.03046964284243040e-12, 3.74072742836177963e-12, -1.30348375194693836e-12,
-]
-
-///|
-/// Evaluates the Faddeeva function `w(z) = exp(-z^2) * erfc(-i * z)` for `z = x + i * y` (`y >= 0`).
-/// Returns `(Re[w(z)], Im[w(z)])` accurate to ~1e-13 across the upper half-plane.
+/// Evaluates the Faddeeva function `w(z) = exp(-z^2) * erfc(-i * z)` via `ks250206/moonScienceCore/special::wofz`.
 pub fn faddeeva(x : Double, y : Double) -> (Double, Double) {
   let yy = if y < 0.0 { -y } else { y }
-  // iz = -yy + i*x
-  // denom = L - iz = (L + yy) - i*x
-  // num   = L + iz = (L - yy) + i*x
-  let dr = WEIDEMAN_L + yy
-  let di = -x
-  let d2 = dr * dr + di * di
-  // Z = num / denom
-  let nr = WEIDEMAN_L - yy
-  let ni = x
-  let zr = (nr * dr + ni * di) / d2
-  let zi = (ni * dr - nr * di) / d2
-  // Horner evaluation of p(Z) = sum_{j=0}^{31} a_j Z^j
-  let mut pr = 0.0
-  let mut pi = 0.0
-  for j = 31; j >= 0; j = j - 1 {
-    let npr = pr * zr - pi * zi + weideman_coeffs[j]
-    let npi = pr * zi + pi * zr
-    pr = npr
-    pi = npi
-  }
-  // denom^2 = (dr + i*di)^2
-  let d2r = dr * dr - di * di
-  let d2i = 2.0 * dr * di
-  let d4 = d2r * d2r + d2i * d2i
-  // term1 = 2 * p(Z) / denom^2
-  let t1r = 2.0 * (pr * d2r + pi * d2i) / d4
-  let t1i = 2.0 * (pi * d2r - pr * d2i) / d4
-  // term2 = 1 / (sqrt(pi) * denom)
-  let t2r = INV_SQRT_PI * dr / d2
-  let t2i = -INV_SQRT_PI * di / d2
-  (t1r + t2r, t1i + t2i)
+  let w = @special.wofz(@complex.Complex::new(x, yy))
+  (w.re, w.im)
 }
 
 ///|
-/// Scaled complementary error function `erfcx(x) = exp(x^2) * erfc(x)` for `x >= 0`.
+/// Scaled complementary error function `erfcx(x) = exp(x^2) * erfc(x)` via `@special.erfcx`.
 pub fn erfcx(x : Double) -> Double {
-  let (re, _) = faddeeva(0.0, x)
-  re
+  @special.erfcx(x)
 }
 
 ///|
-/// Complementary error function `erfc(x)`.
+/// Complementary error function `erfc(x)` via `@special.erfc`.
 pub fn erfc(x : Double) -> Double {
-  if x >= 0.0 {
-    @math.exp(-x * x) * erfcx(x)
-  } else {
-    2.0 - @math.exp(-x * x) * erfcx(-x)
-  }
+  @special.erfc(x)
 }
 
 ///|
-/// Error function `erf(x)`.
+/// Error function `erf(x)` via `@special.erf`.
 pub fn erf(x : Double) -> Double {
-  1.0 - erfc(x)
+  @special.erf(x)
 }
 
 ///|

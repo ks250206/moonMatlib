@@ -1,78 +1,70 @@
 ///|
-/// Maximum number of parameters accepted by a single `@curvefit.solve` call.
-const CURVEFIT_MAX_PARAMS : Int32 = 64
+fn xrd_param(
+  name : String,
+  initial : Double,
+  lower? : Double,
+  upper? : Double,
+  fixed? : Bool = false,
+  scale? : Double,
+) -> @fit.Parameter {
+  @fit.Parameter::new(name, initial, min?=lower, max?=upper, scale?, vary=!fixed)
+}
 
 ///|
-/// Wraps `@curvefit.solve` so that fixed parameters do not count against curvefit's
-/// 64-parameter limit. When the full parameter vector fits, curvefit is called directly.
-/// Otherwise only the free parameters are passed to the solver (fixed ones are held at
-/// their initial values inside the residual), and `values`, `names`, `standard_errors`
-/// and `covariance` are expanded back to the full parameter layout (fixed entries get 0
-/// ESD / covariance, matching curvefit's own convention).
+/// Internal solver options for XRD nonlinear least squares (Le Bail, Rietveld, Multiphase).
+priv struct XrdFitOptions {
+  max_iterations : Int32
+  max_evaluations : Int32
+  gradient_tolerance : Double
+  step_tolerance : Double
+  cost_tolerance : Double
+}
+
+///|
+/// Solves bounded nonlinear least squares for XRD refinement via `ks250206/moonScienceCore/fit::fit_array`
+/// (no parameter-count limit; fixed parameters are eliminated internally and expanded with 0 ESD).
+/// `weights` are precision weights (`1 / sigma_i^2`), converted to amplitude weights (`sqrt(w_i)`).
 fn solve_free_parameters(
-  params : Array[@curvefit.Parameter],
+  params : Array[@fit.Parameter],
   residual_fn : (Array[Double]) -> Array[Double],
   weights : Array[Double],
-  options : @curvefit.Options,
-) -> Result[@curvefit.FitResult, @curvefit.FitError] {
-  let n = params.length()
-  if n <= CURVEFIT_MAX_PARAMS {
-    return @curvefit.solve(params, residual_fn, weights~, options~)
-  }
-  let sub_idx : Array[Int32] = []
-  for i = 0; i < n; i = i + 1 {
-    if !params[i].fixed {
-      sub_idx.push(i)
+  options : XrdFitOptions,
+) -> @fit.ArrayFitResult raise XrdError {
+  let amp_weights = Array::makei(weights.length(), fn(i) {
+    let w = weights[i]
+    if w.is_nan() || w.is_inf() || w < 0.0 {
+      -1.0
+    } else {
+      w.sqrt()
+    }
+  })
+  for aw in amp_weights {
+    if aw < 0.0 {
+      raise RefinementFailed("weights must be finite and non-negative")
     }
   }
-  if sub_idx.is_empty() {
-    // All parameters fixed: keep one (fixed) entry so curvefit reports `AllFixed`.
-    sub_idx.push(0)
-  }
-  let base = Array::makei(n, fn(i) { params[i].initial })
-  let expand = fn(sub : Array[Double]) -> Array[Double] {
-    let full = base.copy()
-    for j = 0; j < sub_idx.length(); j = j + 1 {
-      full[sub_idx[j]] = sub[j]
+  let mut n_free = 0
+  for p in params {
+    if p.vary {
+      n_free += 1
     }
-    full
   }
-  let sub_params = Array::makei(sub_idx.length(), fn(j) { params[sub_idx[j]] })
-  let sub_residual = fn(sub : Array[Double]) -> Array[Double] {
-    residual_fn(expand(sub))
+  let eff_max_iter = if n_free > 0 && options.max_evaluations > 0 {
+    let q = options.max_evaluations / (2 * n_free + 1)
+    let budget = if q < 1 { 1 } else { q }
+    if budget < options.max_iterations { budget } else { options.max_iterations }
+  } else {
+    options.max_iterations
   }
-  match @curvefit.solve(sub_params, sub_residual, weights~, options~) {
-    Err(e) => Err(e)
-    Ok(fit) => {
-      let standard_errors = match fit.standard_errors {
-        Some(se) => {
-          let full = Array::make(n, 0.0)
-          for j = 0; j < sub_idx.length(); j = j + 1 {
-            full[sub_idx[j]] = se[j]
-          }
-          Some(full)
-        }
-        None => None
-      }
-      let covariance = match fit.covariance {
-        Some(cov) => {
-          let full = Array::makei(n, fn(_) { Array::make(n, 0.0) })
-          for j = 0; j < sub_idx.length(); j = j + 1 {
-            for k = 0; k < sub_idx.length(); k = k + 1 {
-              full[sub_idx[j]][sub_idx[k]] = cov[j][k]
-            }
-          }
-          Some(full)
-        }
-        None => None
-      }
-      Ok({
-        ..fit,
-        names: Array::makei(n, fn(i) { params[i].name }),
-        values: expand(fit.values),
-        standard_errors,
-        covariance,
-      })
-    }
+  @fit.fit_array(
+    params,
+    residual_fn,
+    weights=amp_weights,
+    max_iter=eff_max_iter,
+    ftol=options.cost_tolerance,
+    xtol=options.step_tolerance,
+    gtol=options.gradient_tolerance,
+  ) catch {
+    e => raise RefinementFailed("XRD fit solver error: \{e}")
   }
 }

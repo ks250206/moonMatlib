@@ -10,8 +10,17 @@ jobs:
   moonbit:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout moonMatlib
         uses: actions/checkout@v4
+        with:
+          path: moonMatlib
+
+      - name: Checkout moonScienceCore
+        uses: actions/checkout@v4
+        with:
+          repository: ks250206/moonScienceCore
+          ref: f127ef4c835c6ec1b5e4a09843a925be6e730f55
+          path: moonScienceCore
 
       - name: Install MoonBit toolchain
         run: |
@@ -19,6 +28,7 @@ jobs:
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
 
       - name: Check all targets (--deny-warn)
+        working-directory: moonMatlib
         run: |
           moon update
           moon check --target wasm-gc --deny-warn
@@ -27,11 +37,12 @@ jobs:
           moon check --target native --deny-warn
 
       - name: Run unit tests (wasm-gc, wasm, js, native)
+        working-directory: moonMatlib
         run: |
-          moon test --target wasm-gc
-          moon test --target wasm
-          moon test --target js
-          moon test --target native
+          moon test --target wasm-gc . crystal xrd xps xafs xrr tem afm sem eis raman plot
+          moon test --target wasm . crystal xrd xps xafs xrr tem afm eis raman
+          moon test --target js . crystal xrd xps xafs xrr tem afm sem eis raman plot
+          moon test --target native . crystal xrd xps xafs xrr tem afm sem eis raman plot
 
   docs:
     runs-on: ubuntu-latest

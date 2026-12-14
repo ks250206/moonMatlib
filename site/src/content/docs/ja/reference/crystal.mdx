@@ -9,7 +9,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 - **パッケージ:** `ks250206/moonMatlib/crystal`
 - **慣用エイリアス:** `@crystal`
-- **主な依存:** `CXREN/CBAKD`（`@linalg`）、`moonbitlang/x/rational`、`Quietcatalpa/kdtree`
+- **主な依存:** `ks250206/moonScienceCore`（`matrix`, `linalg`, `spatial`）、`moonbitlang/x/rational`
 - **公開 API 総数:** 23 構造体・列挙型、1 エラー型（`CrystalError`）、1 定数（`spacegroup_table`）、130 関数・メソッド（および `Vec3` に対する `Add` / `Sub` / `Neg` トレイト実装）
 
 ### 対応ターゲット・対応 OS
@@ -790,12 +790,12 @@ pub fn Lattice::b_vec(self : Lattice) -> Vec3
 pub fn Lattice::c_vec(self : Lattice) -> Vec3
 pub fn Lattice::frac_to_cart(self : Lattice, frac : Vec3) -> Vec3
 pub fn Lattice::cart_to_frac(self : Lattice, cart : Vec3) -> Vec3
-pub fn Lattice::to_linalg_matrix(self : Lattice) -> @CBAKD.Matrix
+pub fn Lattice::to_linalg_matrix(self : Lattice) -> @matrix.Matrix
 ```
 
 - `a_vec()`, `b_vec()`, `c_vec()` — `matrix` の第 0・1・2 行ベクトル（$\text{\AA}$）を返します。
 - `frac_to_cart(frac)` / `cart_to_frac(cart)` — 分率座標 $\Leftrightarrow$ 直交座標（$\text{\AA}$）の厳密変換。
-- `to_linalg_matrix()` — 行ベクトル基底行列 $M$ を `@CBAKD.Matrix`（`@linalg.Matrix`）として返します。
+- `to_linalg_matrix()` — 行ベクトル基底行列 $M$ を `@matrix.Matrix`（`ks250206/moonScienceCore/matrix`）として返します。
 
 #### 逆格子・面間隔・散乱変数
 
@@ -1282,7 +1282,7 @@ pub fn CrystalStructure::coordination_number(
   - **軌道レベル無秩序マージ:** 同一軌道位置に重なる別個の非対称単位エントリを 1 つの混合占有サイトへ自動統合し、`b_iso` および回転済み `aniso_u` を占有率加重ブレンドします。
 - `validate_occupancies(tol~)` — 展開（および無秩序マージ）後の全サイトで総占有率が `1.0 + 1e-3` を超えないことを検証し、超過時は `InvalidStructure` を送出します。
 - `num_sites(tol~)`, `unit_cell_composition(tol~)`, `unit_cell_molar_mass(tol~)`, `density_g_cm3(tol~)` — 慣用単位胞サイト数、元素別化学量論マップ、単位胞モル質量（$\text{g/mol}$）、および理論結晶密度 $\rho = M_{\text{cell}} / (N_A V_{\text{cell}} \times 10^{-24})$（$\text{g/cm}^3$）。
-- `neighbors(site_index, radius, tol~)` / `coordination_number(site_index, radius, tol~)` — 展開サイト `site_index` から半径 `radius`（$\text{\AA}$）以内の全周期近接サイトを距離昇順で返します（直交セルかつ `radius < min(a, b, c) / 2` では `Quietcatalpa/kdtree` による周期高速化、一般三斜晶では逆格子上界に基づく厳密周期像探索を使用）。
+- `neighbors(site_index, radius, tol~)` / `coordination_number(site_index, radius, tol~)` — 展開サイト `site_index` から半径 `radius`（$\text{\AA}$）以内の全周期近接サイトを距離昇順で返します（直交セルかつ `radius < min(a, b, c) / 2` では `ks250206/moonScienceCore/spatial` による周期高速化、一般三斜晶では逆格子上界に基づく厳密周期像探索を使用）。
 
 ```moonbit
 let lat = @crystal.Lattice::cubic(4.212)

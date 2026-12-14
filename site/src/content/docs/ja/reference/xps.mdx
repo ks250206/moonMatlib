@@ -642,7 +642,7 @@ pub fn XpsSpectrum::smooth_savgol(
 ) -> XpsSpectrum raise XpsError
 ```
 
-`Qjoy127/moonspectralprep` を用いた Savitzky–Golay 平滑化（`derivative = 0`）または物理座標 1 次・2 次微分（`derivative = 1, 2`）を実行します。窓幅・次数が不正な場合は `InvalidSpectrum` を送出します。
+`ks250206/moonScienceCore/signal` を用いた Savitzky–Golay 平滑化（`derivative = 0`）または物理座標 1 次・2 次微分（`derivative = 1, 2`）を実行します。窓幅・次数が不正な場合は `InvalidSpectrum` を送出します。
 
 ```moonbit
 let smoothed = spec.smooth_savgol(window=9, degree=3, derivative=0)
