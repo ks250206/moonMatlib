@@ -409,7 +409,7 @@ pub fn refine_multiphase_rietveld(
       @curvefit.parameter(
         "\{pfx}_w",
         ph.profile.w,
-        lower=1.0e-5,
+        lower=0.0,
         upper=5.0,
         fixed=!ph.refine_profile_w,
         scale=0.05,
@@ -461,7 +461,8 @@ pub fn refine_multiphase_rietveld(
           s.b_iso,
           lower=0.0,
           upper=20.0,
-          fixed=!ph.refine_b_iso,
+          // B_iso has no effect on sites whose Debye-Waller factor comes from `aniso_u`.
+          fixed=!ph.refine_b_iso || s.aniso_u is Some(_),
           scale=1.0,
         ),
       )
@@ -525,6 +526,7 @@ pub fn refine_multiphase_rietveld(
           base.occupancies,
           @crystal.Vec3::new(fx, fy, fz),
           b_iso=new_b,
+          aniso_u=base.aniso_u,
         ) catch {
           _ =>
             raise RefinementFailed("invalid site during multi-phase refinement")
@@ -609,8 +611,7 @@ pub fn refine_multiphase_rietveld(
     cost_tolerance: options.cost_tolerance,
     difference_step: options.difference_step,
   }
-  let fit = match
-    @curvefit.solve(params, residual_fn, weights~, options=cf_opts) {
+  let fit = match solve_free_parameters(params, residual_fn, weights, cf_opts) {
     Ok(r) => r
     Err(e) => {
       let msg = match e {

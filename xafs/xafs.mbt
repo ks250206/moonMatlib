@@ -637,13 +637,14 @@ pub fn fit_xanes_lcf(
   } else {
     m
   }
+  let std_names = unique_names(Array::makei(m, fn(j) { standards[j].name }))
   if use_softmax {
     // Smooth softmax simplex parameterization: z_{m-1} = 0 (gauge fixed),
     // w_j = exp(z_j) / sum_l exp(z_l) guarantees w_j >= 0 and sum(w_j) == 1 smoothly everywhere.
     for j = 0; j < m - 1; j = j + 1 {
       params.push(
         @curvefit.parameter(
-          "logit_\{standards[j].name}",
+          "logit_\{std_names[j]}",
           0.0,
           lower=-20.0,
           upper=20.0,
@@ -656,7 +657,7 @@ pub fn fit_xanes_lcf(
     for j = 0; j < m; j = j + 1 {
       params.push(
         @curvefit.parameter(
-          "w_\{standards[j].name}",
+          "w_\{std_names[j]}",
           init_w,
           lower=0.0,
           upper=2.0,
@@ -736,7 +737,10 @@ pub fn fit_xanes_lcf(
   } else {
     let fit = match @curvefit.solve(params, residual_fn, options=opts) {
       Ok(r) => r
-      Err(_) => raise FitFailed("XANES LCF curvefit failed")
+      Err(e) =>
+        raise FitFailed(
+          "XANES LCF curvefit failed: \{curvefit_error_message(e)}",
+        )
     }
     let w_fit = extract_weights(fit.values)
     let de_fit = fit.values[idx_de]

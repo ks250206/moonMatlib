@@ -1004,7 +1004,11 @@ pub fn surface_roughness(img : AfmImage) -> SurfaceRoughness {
   let sp_nm = if max_dz > 0.0 { max_dz } else { 0.0 }
   let sv_nm = if min_dz < 0.0 { -min_dz } else { 0.0 }
   let sz_nm = max_dz - min_dz
-  let (skewness, kurtosis) = if sq_nm > 1.0e-15 {
+  // Relative threshold: a constant height offset leaves O(eps * |mean|) rounding noise
+  // in `dz`, which must not be reported as a skewed/peaked surface.
+  let sq_floor = 1.0e-12 *
+    (if mean_nm.abs() > 1.0 { mean_nm.abs() } else { 1.0 })
+  let (skewness, kurtosis) = if sq_nm > sq_floor {
     let sq2 = sq_nm * sq_nm
     let ssk = sum_cube / (nd * sq2 * sq_nm)
     let sku = sum_quad / (nd * sq2 * sq2)
@@ -1105,8 +1109,10 @@ pub fn extract_line_profile(
   for i = 0; i < samples; i = i + 1 {
     let t = i.to_double() / (samples - 1).to_double()
     distance_nm[i] = t * length_nm
-    let cx_px = (x0_nm + t * dlx) / dx
-    let cy_px = (y0_nm + t * dly) / dy
+    // Pixel (i, j) covers [i*dx, (i+1)*dx) x [j*dy, (j+1)*dy); its center sits at
+    // ((i + 0.5) * dx, (j + 0.5) * dy), so convert physical nm to pixel-center indices.
+    let cx_px = (x0_nm + t * dlx) / dx - 0.5
+    let cy_px = (y0_nm + t * dly) / dy - 0.5
     let mut acc = 0.0
     for s = 0; s < strip_width_px; s = s + 1 {
       let off = s.to_double() - half
@@ -1364,8 +1370,9 @@ pub fn detect_grains(
           equiv_diameter_nm,
           max_height_nm: max_z,
           mean_height_nm: sum_z / count_px.to_double(),
-          centroid_x_nm: sum_x / count_px.to_double() * dx,
-          centroid_y_nm: sum_y / count_px.to_double() * dy,
+          // Pixel centers sit at (i + 0.5) * dx (cell convention, dx = width / nx).
+          centroid_x_nm: (sum_x / count_px.to_double() + 0.5) * dx,
+          centroid_y_nm: (sum_y / count_px.to_double() + 0.5) * dy,
         })
         next_id += 1
         covered_pixels += count_px
@@ -1420,22 +1427,37 @@ pub fn height_height_correlation(
   if max_lag_px < 1 {
     raise InvalidParameter("max_lag_px must be >= 1, got \{max_lag_px}")
   }
-  let max_dim = if img.nx > img.ny { img.nx } else { img.ny }
+  let dx = img.dx_nm()
+  let dy = img.dy_nm()
+  // With non-square pixels the same pixel lag means different physical distances along
+  // X and Y, so only one direction (the fast-scan X axis when possible) is used.
+  let square = (dx - dy).abs() <= 1.0e-9 * (if dx > dy { dx } else { dy })
+  let use_x = square || img.nx >= 2
+  let use_y = square || !use_x
+  let max_dim = if square {
+    if img.nx > img.ny {
+      img.nx
+    } else {
+      img.ny
+    }
+  } else if use_x {
+    img.nx
+  } else {
+    img.ny
+  }
   let max_lag = if max_lag_px < max_dim - 1 { max_lag_px } else { max_dim - 1 }
   if max_lag < 1 {
     raise InvalidParameter(
       "image too small to compute height-height correlation",
     )
   }
-  let dx = img.dx_nm()
-  let dy = img.dy_nm()
   let r_nm : Array[Double] = Array::make(max_lag, 0.0)
   let h_r : Array[Double] = Array::make(max_lag, 0.0)
   for lag = 1; lag <= max_lag; lag = lag + 1 {
     let mut sum_sq = 0.0
     let mut count_x = 0
     let mut count_y = 0
-    if lag < img.nx {
+    if use_x && lag < img.nx {
       for y = 0; y < img.ny; y = y + 1 {
         let off = y * img.nx
         for x = 0; x < img.nx - lag; x = x + 1 {
@@ -1445,7 +1467,7 @@ pub fn height_height_correlation(
       }
       count_x = (img.nx - lag) * img.ny
     }
-    if lag < img.ny {
+    if use_y && lag < img.ny {
       for y = 0; y < img.ny - lag; y = y + 1 {
         let off0 = y * img.nx
         let off1 = (y + lag) * img.nx

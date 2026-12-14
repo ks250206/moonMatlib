@@ -701,14 +701,20 @@ pub fn CrystalStructure::from_cif_block(
       }
     }
   }
-  // Validate _atom_site_symmetry_multiplicity when present, snapping rounded special positions
+  // Validate _atom_site_symmetry_multiplicity when present, snapping rounded special positions.
+  // SHELXL-97 writes the site-symmetry order |G| / multiplicity under this tag instead of
+  // the Wyckoff multiplicity, so both conventions are accepted.
+  let sg_order = sg.order()
+  let mult_ok = fn(m_actual : Int32, m_cif : Int32) -> Bool {
+    m_actual == m_cif || m_actual * m_cif == sg_order
+  }
   for i = 0; i < sites.length(); i = i + 1 {
     match site_cif_mults[i] {
       Some(m_cif) => {
         let s = sites[i]
         let snapped = snap_frac_to_symmetry(sg, lattice, s.frac, cart_tol)
         let m_actual = orbit_multiplicity_cart(sg, lattice, snapped, cart_tol)
-        if m_actual == m_cif {
+        if mult_ok(m_actual, m_cif) {
           sites[i] = {
             label: s.label,
             occupancies: s.occupancies,
@@ -727,7 +733,7 @@ pub fn CrystalStructure::from_cif_block(
           let m_wide = orbit_multiplicity_cart(
             sg, lattice, snapped_wide, wide_tol,
           )
-          if m_wide == m_cif {
+          if mult_ok(m_wide, m_cif) {
             sites[i] = {
               label: s.label,
               occupancies: s.occupancies,
@@ -752,6 +758,8 @@ pub fn CrystalStructure::from_cif_block(
 
 ///|
 /// Parses the first crystal structure block from CIF 1.1 text.
+/// Blocks without a unit cell and an atom-site loop (e.g. the `data_global` publication
+/// block of IUCr CIFs) are skipped.
 pub fn CrystalStructure::from_cif(
   input : String,
 ) -> CrystalStructure raise CrystalError {
@@ -759,20 +767,39 @@ pub fn CrystalStructure::from_cif(
   if blocks.is_empty() {
     raise InvalidCif("CIF contains no data blocks")
   }
+  for b in blocks {
+    if cif_block_has_structure(b) {
+      return CrystalStructure::from_cif_block(b)
+    }
+  }
+  // No block looks like a structure: report the first block's missing tags.
   CrystalStructure::from_cif_block(blocks[0])
 }
 
 ///|
-/// Parses all data blocks from CIF 1.1 text into crystal structures.
+/// Parses all structure data blocks from CIF 1.1 text into crystal structures,
+/// skipping blocks that carry no unit cell / atom-site loop (e.g. `data_global`).
 pub fn parse_cif_structures(
   input : String,
 ) -> Array[CrystalStructure] raise CrystalError {
   let blocks = parse_cif(input)
   let out : Array[CrystalStructure] = []
   for b in blocks {
-    out.push(CrystalStructure::from_cif_block(b))
+    if cif_block_has_structure(b) {
+      out.push(CrystalStructure::from_cif_block(b))
+    }
+  }
+  if out.is_empty() && !blocks.is_empty() {
+    // Surface the parse error of the first block instead of silently returning nothing.
+    out.push(CrystalStructure::from_cif_block(blocks[0]))
   }
   out
+}
+
+///|
+fn cif_block_has_structure(block : CifBlock) -> Bool {
+  cif_get_tag(block, ["_cell_length_a"]) is Some(_) &&
+  cif_find_loop_col(block, ["_atom_site_fract_x"]) is Some(_)
 }
 
 ///|

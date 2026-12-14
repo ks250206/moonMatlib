@@ -200,6 +200,7 @@ pub fn lookup_neutron_scattering_length_fm(symbol : String) -> Double? {
   match symbol {
     "H" => Some(-3.7390)
     "D" | "2H" => Some(6.671)
+    "T" | "3H" => Some(4.792)
     "B" => Some(5.30)
     "C" => Some(6.6460)
     "N" => Some(9.36)
@@ -257,15 +258,30 @@ pub fn neutron_sld_from_structure(
   if vol <= 0.0 || vol.is_nan() || vol.is_inf() {
     raise InvalidLayer("crystal structure has invalid unit-cell volume")
   }
-  let comp = structure.unit_cell_composition()
   let mut sum_bc = 0.0
-  for sym, count in comp {
-    match lookup_neutron_scattering_length_fm(sym) {
-      Some(bc) => sum_bc += count * bc
-      None =>
-        raise InvalidLayer(
-          "no built-in neutron coherent scattering length for element '\{sym}'",
-        )
+  for site in structure.expanded_sites() {
+    for o in site.occupancies {
+      let el = o.species.element
+      // Hydrogen isotopes share `symbol = "H"` in the element table but have very
+      // different scattering lengths; distinguish D/T by atomic weight.
+      let sym = if el.z == 1 {
+        if el.atomic_weight > 2.5 {
+          "T"
+        } else if el.atomic_weight > 1.5 {
+          "D"
+        } else {
+          "H"
+        }
+      } else {
+        el.symbol
+      }
+      match lookup_neutron_scattering_length_fm(sym) {
+        Some(bc) => sum_bc += o.occupancy * bc
+        None =>
+          raise InvalidLayer(
+            "no built-in neutron coherent scattering length for element '\{sym}'",
+          )
+      }
     }
   }
   // b_c [fm] = b_c * 1e-5 [A]; dividing by V [A^3] gives 1e-5 A^-2 = 10 * 1e-6 A^-2
@@ -707,7 +723,6 @@ fn parratt_single_qz(qz : Double, media : Array[Layer]) -> Double {
   let kz0 = 0.5 * qz.max(0.0)
   let kz0_sq = kz0 * kz0
   let rho0 = media[0].sld_real
-  let beta0 = media[0].sld_imag
   let four_pi_1e6 = 4.0 * PI * 1.0e-6
 
   // Compute complex wavevectors k_{z,j} with Im(k_{z,j}) >= 0
@@ -716,7 +731,10 @@ fn parratt_single_qz(qz : Double, media : Array[Layer]) -> Double {
       { re: kz0, im: 0.0, }
     } else {
       let re_sq = kz0_sq - four_pi_1e6 * (media[j].sld_real - rho0)
-      let im_sq = four_pi_1e6 * (media[j].sld_imag - beta0)
+      // Absorption is not referenced to the ambient (kz0 is taken as real, as in refnx):
+      // subtracting beta0 would make Im(kz^2) < 0 below a more absorbing ambient and
+      // select the growing (Re kz < 0) branch, producing R >> 1.
+      let im_sq = four_pi_1e6 * media[j].sld_imag
       c_sqrt_upper({ re: re_sq, im: im_sq, })
     }
   })
@@ -1068,12 +1086,21 @@ pub fn fit_reflectivity(
   // 2 + 3*i + 1: layer_i sld_real
   // 2 + 3*i + 2: layer_i roughness
   // 2 + 3*n_layers: substrate roughness
-  add_param("scale", scale, 1.0e-4, 10.0, !refine_scale, 0.1)
+  // Bounds always admit the initial value (curvefit rejects out-of-bound initial
+  // values even for fixed parameters), e.g. count-scaled data with scale >> 10.
+  add_param(
+    "scale",
+    scale,
+    (scale * 1.0e-3).min(1.0e-4),
+    (scale * 1.0e3).max(10.0),
+    !refine_scale,
+    (scale * 0.1).max(0.1),
+  )
   add_param(
     "background",
     background,
     0.0,
-    0.1,
+    (background * 100.0).max(0.1),
     !refine_background,
     background.max(1.0e-7),
   )
@@ -1084,7 +1111,7 @@ pub fn fit_reflectivity(
     add_param(
       "layer_\{i}_thickness",
       l.thickness_angstrom,
-      0.1,
+      l.thickness_angstrom.min(0.1),
       max_d,
       !refine_thickness,
       (l.thickness_angstrom * 0.1).max(1.0),
@@ -1092,8 +1119,8 @@ pub fn fit_reflectivity(
     add_param(
       "layer_\{i}_sld_real",
       l.sld_real,
-      -50.0,
-      300.0,
+      l.sld_real.min(-50.0),
+      l.sld_real.max(300.0),
       !refine_sld,
       (l.sld_real.abs() * 0.1).max(0.5),
     )

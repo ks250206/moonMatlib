@@ -110,7 +110,8 @@ pub struct CrystalPlotConfig {
   unit_cell_box : UnitCellBox
   show_axes_triad : Bool
   show_legend : Bool
-  /// Draw ORTEP-style 50% probability thermal ellipsoid wireframe rings for sites with `aniso_u`.
+  /// Draw ORTEP-style 50% probability thermal ellipsoid wireframe rings for sites with `aniso_u`
+  /// (oriented along the principal axes of `U_cart`; drawn 2.5x enlarged for visibility).
   show_ellipsoids : Bool
   /// Optional custom element hex colors overriding the VESTA/CPK defaults.
   element_colors : Map[String, String]
@@ -863,29 +864,24 @@ pub fn render_crystal_structure_svg(
     if config.show_ellipsoids {
       match at.aniso_u {
         Some(u) => {
-          let res_u : (Double, Double, Double)? = Some(u.principal_u(lat)) catch {
+          let res_axes : Array[(Double, @crystal.Vec3)]? = Some(
+            u.principal_axes(lat),
+          ) catch {
             _ => None
           }
-          match res_u {
-            Some((u0, u1, u2)) => {
-              // 50% probability ellipsoid semi-axes = 1.5382 * sqrt(U_i) (scaled x3 for visibility)
+          match res_axes {
+            Some(axes) => {
+              // 50% probability ellipsoid semi-axes = 1.5382 * sqrt(U_i) along the Cartesian
+              // eigenvectors e_i of U_cart, drawn 2.5x larger for visibility next to atoms.
               let k50 = 1.5382 * 2.5
-              let r0 = (if u0 > 0.0 { u0.sqrt() } else { 0.02 }) * k50
-              let r1 = (if u1 > 0.0 { u1.sqrt() } else { 0.02 }) * k50
-              let r2 = (if u2 > 0.0 { u2.sqrt() } else { 0.02 }) * k50
+              let semi = Array::makei(3, fn(i) {
+                let (ui, ei) = axes[i]
+                ei.scale((if ui > 0.0 { ui.sqrt() } else { 0.02 }) * k50)
+              })
               let axes_pairs : Array[(@crystal.Vec3, @crystal.Vec3)] = [
-                (
-                  @crystal.Vec3::new(r0, 0.0, 0.0),
-                  @crystal.Vec3::new(0.0, r1, 0.0),
-                ),
-                (
-                  @crystal.Vec3::new(r0, 0.0, 0.0),
-                  @crystal.Vec3::new(0.0, 0.0, r2),
-                ),
-                (
-                  @crystal.Vec3::new(0.0, r1, 0.0),
-                  @crystal.Vec3::new(0.0, 0.0, r2),
-                ),
+                (semi[0], semi[1]),
+                (semi[0], semi[2]),
+                (semi[1], semi[2]),
               ]
               for pair in axes_pairs {
                 let pts : Array[(Double, Double)] = []

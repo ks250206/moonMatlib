@@ -281,7 +281,7 @@ pub fn two_theta_grid(
       "invalid 2theta grid: start=\{start}, stop=\{stop}, step=\{step}",
     )
   }
-  let n = ((stop - start) / step).floor().to_int() + 1
+  let n = ((stop - start) / step + 1.0e-9).floor().to_int() + 1
   let grid : Array[Double] = Array::make(n, 0.0)
   for i = 0; i < n; i = i + 1 {
     grid[i] = start + i.to_double() * step

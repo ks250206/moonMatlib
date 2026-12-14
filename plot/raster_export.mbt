@@ -95,8 +95,9 @@ fn RasterCanvas::fill_rect(
   let (cx0, cy0, cx1, cy1) = self.clip_bounds()
   let mut ix0 = x.floor().to_int()
   let mut iy0 = y.floor().to_int()
-  let mut ix1 = (x + w).ceil().to_int()
-  let mut iy1 = (y + h).ceil().to_int()
+  // Inclusive last pixel: a rect covering [x, x + w) ends at ceil(x + w) - 1.
+  let mut ix1 = (x + w).ceil().to_int() - 1
+  let mut iy1 = (y + h).ceil().to_int() - 1
   if ix0 < cx0 {
     ix0 = cx0
   }

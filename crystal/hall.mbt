@@ -68,16 +68,18 @@ fn hall_rotation_matrix(
     (4, 'y') => [0, 0, 1, 0, 1, 0, -1, 0, 0]
     (4, 'z') => [0, -1, 0, 1, 0, 0, 0, 0, 1]
     (6, 'z') => [1, -1, 0, 1, 0, 0, 0, 0, 1]
+    // Hall (1981): the 2' / 2" direction depends only on the preceding axis:
+    // x -> b-c / b+c, y -> a-c / a+c, z -> a-b / a+b.
     (2, '\'') =>
       if (prev_axis == 'z' && (prev_order == 3 || prev_order == 6)) ||
         (prev_axis == '*' && prev_order == 3) {
         [0, -1, 0, -1, 0, 0, 0, 0, -1]
       } else if prev_axis == 'z' && (prev_order == 2 || prev_order == 4) {
-        [0, 1, 0, 1, 0, 0, 0, 0, -1]
+        [0, -1, 0, -1, 0, 0, 0, 0, -1]
       } else if prev_axis == 'x' && (prev_order == 2 || prev_order == 4) {
-        [-1, 0, 0, 0, 0, 1, 0, 1, 0]
+        [-1, 0, 0, 0, 0, -1, 0, -1, 0]
       } else if prev_axis == 'y' && (prev_order == 2 || prev_order == 4) {
-        [0, 0, 1, 0, -1, 0, 1, 0, 0]
+        [0, 0, -1, 0, -1, 0, -1, 0, 0]
       } else {
         raise InvalidHallSymbol("invalid prime axis in Hall symbol '\{hall}'")
       }
@@ -85,11 +87,11 @@ fn hall_rotation_matrix(
       if prev_axis == 'z' && (prev_order == 3 || prev_order == 6) {
         [0, 1, 0, 1, 0, 0, 0, 0, -1]
       } else if prev_axis == 'z' && (prev_order == 2 || prev_order == 4) {
-        [0, -1, 0, -1, 0, 0, 0, 0, -1]
+        [0, 1, 0, 1, 0, 0, 0, 0, -1]
       } else if prev_axis == 'x' && (prev_order == 2 || prev_order == 4) {
-        [-1, 0, 0, 0, 0, -1, 0, -1, 0]
+        [-1, 0, 0, 0, 0, 1, 0, 1, 0]
       } else if prev_axis == 'y' && (prev_order == 2 || prev_order == 4) {
-        [0, 0, -1, 0, -1, 0, -1, 0, 0]
+        [0, 0, 1, 0, -1, 0, 1, 0, 0]
       } else {
         raise InvalidHallSymbol(
           "invalid double-prime axis in Hall symbol '\{hall}'",

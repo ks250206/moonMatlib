@@ -401,7 +401,9 @@ fn parse_decimal_to_rational(s : String) -> @rational.Rational[Int64]? {
     let d = dens[i]
     let scaled = v * d.to_double()
     let nearest = scaled.round()
-    if (scaled - nearest).abs() < 1.0e-3 {
+    // Compare in fractional-coordinate space so the tolerance does not shrink with `d`
+    // (0.667 must snap to 2/3 just like 0.333 snaps to 1/3).
+    if (v - nearest / d.to_double()).abs() < 1.0e-3 {
       return Some(rat(nearest.to_int64(), d))
     }
   }
@@ -458,6 +460,9 @@ fn parse_xyz_component(
     let term_buf = StringBuilder()
     for k = start; k < i; k = k + 1 {
       term_buf.write_char(chars[k])
+    }
+    if i == start {
+      raise InvalidSymOp("empty term in xyz component '\{expr}'")
     }
     let term = term_buf.to_string()
     let tchars = term.to_array()

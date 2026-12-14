@@ -535,7 +535,10 @@ fn parse_css_rules(css : String) -> CssRules {
     frame_sw: extract_css_value(css, ".axis-frame", "stroke-width")
     .bind(parse_f64_opt)
     .unwrap_or(0.75),
-    text_color: extract_css_value(css, "text {", "fill").unwrap_or("#1A1A1A"),
+    text_color: match extract_css_value(css, "text:not([fill]) {", "fill") {
+      Some(c) => c
+      None => extract_css_value(css, "text {", "fill").unwrap_or("#1A1A1A")
+    },
     tick_font: extract_css_value(css, ".tick-label", "font-size")
     .bind(parse_f64_opt)
     .unwrap_or(7.0),

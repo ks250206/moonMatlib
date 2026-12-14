@@ -320,9 +320,14 @@ pub fn parse_vamas(text : String) -> Array[VamasBlock] raise XpsError {
     if has_p(12) {
       idx += 1
     }
-    // Param 13: sputtering ion info if technique includes SIMS/ISS/SNMS/FABMS
+    // Param 13: sputtering ion info for depth-profile modes (MAPDP/MAPSVDP/SDP/SDPSV)
+    // or SIMS/ISS/SNMS/FABMS techniques (ISO 14976; same rule as xylib).
     if has_p(13) &&
       (
+        exp_mode == "mapdp" ||
+        exp_mode == "mapsvdp" ||
+        exp_mode == "sdp" ||
+        exp_mode == "sdpsv" ||
         contains_substr(technique, "sims") ||
         contains_substr(technique, "iss") ||
         contains_substr(technique, "snms") ||
@@ -447,7 +452,7 @@ pub fn parse_vamas(text : String) -> Array[VamasBlock] raise XpsError {
         technique == "xps" ||
         technique == "ups" ||
         contains_substr(technique, "aes") ||
-        technique == "edp" ||
+        technique == "edx" ||
         technique == "els" ||
         technique == "xrf"
       ) {
