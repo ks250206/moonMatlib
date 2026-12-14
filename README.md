@@ -141,13 +141,11 @@ moon run examples/pub_figure --target native -- figure
 
 ## Development
 
-`moonMatlib` builds on [`ks250206/moonScienceCore`](https://github.com/ks250206/moonScienceCore). Until `moonScienceCore@0.1.0` is published on mooncakes.io, `moon.work` resolves it from a sibling checkout at `../moonScienceCore`:
+`moonMatlib` depends on [`ks250206/moonScienceCore`](https://mooncakes.io/docs/ks250206/moonScienceCore) from mooncakes.io — no sibling checkout is required:
 
 ```bash
-# Clone both repositories as siblings
-git clone https://github.com/ks250206/moonScienceCore
-git clone https://github.com/ks250206/moonMatlib
-cd moonMatlib
+# Sync dependencies from mooncakes.io
+moon update
 
 # Type-check all targets with zero warnings
 moon check --target wasm-gc --deny-warn
@@ -155,11 +153,11 @@ moon check --target wasm --deny-warn
 moon check --target js --deny-warn
 moon check --target native --deny-warn
 
-# Run the full moonMatlib test suite (133 tests across all 11 packages; 111 on linear wasm)
-moon test --target wasm-gc . crystal xrd xps xafs xrr tem afm sem eis raman plot
-moon test --target wasm . crystal xrd xps xafs xrr tem afm eis raman
-moon test --target js . crystal xrd xps xafs xrr tem afm sem eis raman plot
-moon test --target native . crystal xrd xps xafs xrr tem afm sem eis raman plot
+# Run the full test suite (133 tests across all 11 packages; 111 on linear wasm)
+moon test --target wasm-gc
+moon test --target wasm
+moon test --target js
+moon test --target native
 ```
 
 ## License
