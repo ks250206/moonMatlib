@@ -1979,10 +1979,11 @@ fn match_ops_with_origin_shifts(
 
 ///|
 /// Preference rank for ITC Hall settings (lower is better):
-/// prefers modern standard ITC Vol. A settings (`""`, `"2"`, `"H"`, `"b1"`).
+/// prefers modern standard ITC Vol. A settings (`""`, `"2"`, `"H"`, `"b1"`, and unique
+/// axis `"b"` for the monoclinic groups 3, 4, 6, 10, 11 that have no cell choice).
 fn setting_preference_rank(entry : SpaceGroupEntry) -> Int32 {
   let c = entry.choice
-  if c == "" || c == "2" || c == "H" || c == "b1" {
+  if c == "" || c == "2" || c == "H" || c == "b1" || c == "b" {
     0
   } else if c == "1" {
     1
@@ -2188,12 +2189,24 @@ pub fn detect_space_group(
       x_p.y + best_origin.y,
       x_p.z + best_origin.z,
     ).wrap_unit()
+    // ADPs follow the basis change: h_std = P^T h, so beta_std = P^-1 beta P^-T.
+    let aniso_std = match s.aniso_u {
+      Some(u) => {
+        let bm = beta_sym_to_mat3(u.to_beta(structure.lattice))
+        let out = dbl_mat3_mul(
+          dbl_mat3_mul(p_inv, bm),
+          dbl_mat3_transpose(p_inv),
+        )
+        Some(AnisoU::from_beta(mat3_to_beta_sym(out), best_lat))
+      }
+      None => None
+    }
     std_sites.push({
       label: s.label,
       occupancies: s.occupancies,
       frac: x_std,
       b_iso: s.b_iso,
-      aniso_u: s.aniso_u,
+      aniso_u: aniso_std,
     })
   }
   // Group standardized sites into symmetry orbits of `best_sg`

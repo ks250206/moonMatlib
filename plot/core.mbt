@@ -293,12 +293,17 @@ pub fn fmt_tick(v : Double, step : Double) -> String {
   let abs_step = step.abs()
   let decimals = if abs_step >= 1.0 - 1.0e-9 {
     0
-  } else if abs_step >= 0.1 - 1.0e-9 {
-    1
-  } else if abs_step >= 0.01 - 1.0e-9 {
-    2
   } else {
-    3
+    // Enough decimals to resolve the step (0.1 -> 1, 0.02 -> 2, 2e-4 -> 4), capped at
+    // fmt_fixed's maximum of 6.
+    let d = (-@math.log10(abs_step) - 1.0e-9).ceil().to_int()
+    if d > 6 {
+      6
+    } else if d < 1 {
+      1
+    } else {
+      d
+    }
   }
   let s = fmt_fixed(clean, decimals)
   if decimals == 0 {
@@ -376,6 +381,11 @@ pub fn compute_nice_ticks(
   let cnt = if target_count < 2 { 2 } else { target_count }
   let range = nice_number(span, false)
   let step = nice_number(range / (cnt - 1).to_double(), true)
+  // A step below the floating-point resolution of the values cannot advance `t += step`.
+  let mag = if lo.abs() > hi.abs() { lo.abs() } else { hi.abs() }
+  if step <= mag * 1.0e-13 {
+    return { major: [lo], minor: [], step, }
+  }
   let first = (lo / step).ceil() * step
   let major : Array[Double] = []
   let mut t = first
@@ -393,7 +403,9 @@ pub fn compute_nice_ticks(
     let m_first = (lo / sub).ceil() * sub
     let mut mt = m_first
     let m_eps = sub * 1.0e-4
-    while mt <= hi + m_eps && minor.length() < 160 {
+    let mut n_iter = 0
+    while mt <= hi + m_eps && minor.length() < 160 && n_iter < 1024 {
+      n_iter += 1
       let mut is_maj = false
       for mj in major {
         if (mt - mj).abs() < m_eps {
@@ -511,9 +523,11 @@ pub fn svg_begin(buf : StringBuilder, style : PlotStyle) -> Unit {
     "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"\{w_mm}mm\" height=\"\{h_mm}mm\" viewBox=\"0 0 \{w_pt} \{h_pt}\">\n",
   )
   buf.write_string("<style>\n")
-  buf.write_string(
-    "  text { font-family: \{style.font_family}; fill: \{style.palette.text}; }\n",
-  )
+  buf.write_string("  text { font-family: \{style.font_family}; }\n")
+  // Default text color only for <text> without an explicit `fill` attribute: a plain
+  // `text { fill }` rule would override per-element presentation attributes in browsers
+  // (e.g. white SAED/AFM annotations would render dark).
+  buf.write_string("  text:not([fill]) { fill: \{style.palette.text}; }\n")
   buf.write_string(
     "  .axis-frame { fill: none; stroke: \{style.palette.frame}; stroke-width: \{fmt_fixed(style.frame_stroke_pt, 2)}; shape-rendering: crispEdges; }\n",
   )

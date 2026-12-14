@@ -224,7 +224,7 @@ pub fn extract_exafs(
     raw_chi[i] = (raw_mu[i] - s) / norm.edge_step
   }
   // Resample onto uniform k grid [0, k_max] with spacing k_step
-  let n_grid = (k_max / k_step).floor().to_int() + 1
+  let n_grid = (k_max / k_step + 1.0e-9).floor().to_int() + 1
   let k_grid : Array[Double] = Array::makei(n_grid, fn(i) {
     i.to_double() * k_step
   })
@@ -444,7 +444,7 @@ pub fn forward_ft_exafs(
   let wchi : Array[Double] = Array::makei(nk, fn(i) {
     win[i] * @math.pow(k[i], k_weight) * chi[i]
   })
-  let nr = (r_max / r_step).floor().to_int() + 1
+  let nr = (r_max / r_step + 1.0e-9).floor().to_int() + 1
   let r_arr : Array[Double] = Array::makei(nr, fn(j) { j.to_double() * r_step })
   let re_arr : Array[Double] = Array::make(nr, 0.0)
   let im_arr : Array[Double] = Array::make(nr, 0.0)
@@ -1326,23 +1326,26 @@ pub fn fit_exafs_kspace(
       ),
     )
   }
+  let sh_names = unique_names(
+    Array::makei(n_sh, fn(s) { initial_shells[s].label }),
+  )
   let sh_offsets : Array[Int32] = []
   for s = 0; s < n_sh; s = s + 1 {
     let sh = initial_shells[s]
     sh_offsets.push(params.length())
     params.push(
       @curvefit.parameter(
-        "\{sh.label}_N",
+        "\{sh_names[s]}_N",
         sh.coord_number,
-        lower=0.1,
-        upper=24.0,
+        lower=bound_lo(0.1, sh.coord_number),
+        upper=bound_hi(24.0, sh.coord_number),
         fixed=!flags.refine_coord_number,
         scale=1.0,
       ),
     )
     params.push(
       @curvefit.parameter(
-        "\{sh.label}_R",
+        "\{sh_names[s]}_R",
         sh.distance_r,
         lower=sh.distance_r - 0.6,
         upper=sh.distance_r + 0.6,
@@ -1352,20 +1355,20 @@ pub fn fit_exafs_kspace(
     )
     params.push(
       @curvefit.parameter(
-        "\{sh.label}_sigma2",
+        "\{sh_names[s]}_sigma2",
         sh.sigma2,
-        lower=0.0005,
-        upper=0.05,
+        lower=bound_lo(0.0005, sh.sigma2),
+        upper=bound_hi(0.05, sh.sigma2),
         fixed=!flags.refine_sigma2,
         scale=0.002,
       ),
     )
     params.push(
       @curvefit.parameter(
-        "\{sh.label}_C3",
+        "\{sh_names[s]}_C3",
         sh.c3,
-        lower=-0.01,
-        upper=0.01,
+        lower=bound_lo(-0.01, sh.c3),
+        upper=bound_hi(0.01, sh.c3),
         fixed=!flags.refine_c3,
         scale=0.0005,
       ),
@@ -1373,10 +1376,10 @@ pub fn fit_exafs_kspace(
     if !share_delta_e0 {
       params.push(
         @curvefit.parameter(
-          "\{sh.label}_dE0",
+          "\{sh_names[s]}_dE0",
           sh.delta_e0,
-          lower=-15.0,
-          upper=15.0,
+          lower=bound_lo(-15.0, sh.delta_e0),
+          upper=bound_hi(15.0, sh.delta_e0),
           fixed=!flags.refine_delta_e0,
           scale=1.0,
         ),
@@ -1416,7 +1419,10 @@ pub fn fit_exafs_kspace(
 
   let fit = match @curvefit.solve(params, residual_fn) {
     Ok(r) => r
-    Err(_) => raise FitFailed("EXAFS k-space curvefit failed")
+    Err(e) =>
+      raise FitFailed(
+        "EXAFS k-space curvefit failed: \{curvefit_error_message(e)}",
+      )
   }
   let final_shells = unpack(fit.values)
   let chi_calc = simulate_exafs_k(k, final_shells)
@@ -1510,23 +1516,26 @@ pub fn fit_exafs_rspace(
       ),
     )
   }
+  let sh_names = unique_names(
+    Array::makei(n_sh, fn(s) { initial_shells[s].label }),
+  )
   let sh_offsets : Array[Int32] = []
   for s = 0; s < n_sh; s = s + 1 {
     let sh = initial_shells[s]
     sh_offsets.push(params.length())
     params.push(
       @curvefit.parameter(
-        "\{sh.label}_N",
+        "\{sh_names[s]}_N",
         sh.coord_number,
-        lower=0.1,
-        upper=24.0,
+        lower=bound_lo(0.1, sh.coord_number),
+        upper=bound_hi(24.0, sh.coord_number),
         fixed=!flags.refine_coord_number,
         scale=1.0,
       ),
     )
     params.push(
       @curvefit.parameter(
-        "\{sh.label}_R",
+        "\{sh_names[s]}_R",
         sh.distance_r,
         lower=sh.distance_r - 0.6,
         upper=sh.distance_r + 0.6,
@@ -1536,20 +1545,20 @@ pub fn fit_exafs_rspace(
     )
     params.push(
       @curvefit.parameter(
-        "\{sh.label}_sigma2",
+        "\{sh_names[s]}_sigma2",
         sh.sigma2,
-        lower=0.0005,
-        upper=0.05,
+        lower=bound_lo(0.0005, sh.sigma2),
+        upper=bound_hi(0.05, sh.sigma2),
         fixed=!flags.refine_sigma2,
         scale=0.002,
       ),
     )
     params.push(
       @curvefit.parameter(
-        "\{sh.label}_C3",
+        "\{sh_names[s]}_C3",
         sh.c3,
-        lower=-0.01,
-        upper=0.01,
+        lower=bound_lo(-0.01, sh.c3),
+        upper=bound_hi(0.01, sh.c3),
         fixed=!flags.refine_c3,
         scale=0.0005,
       ),
@@ -1557,10 +1566,10 @@ pub fn fit_exafs_rspace(
     if !share_delta_e0 {
       params.push(
         @curvefit.parameter(
-          "\{sh.label}_dE0",
+          "\{sh_names[s]}_dE0",
           sh.delta_e0,
-          lower=-15.0,
-          upper=15.0,
+          lower=bound_lo(-15.0, sh.delta_e0),
+          upper=bound_hi(15.0, sh.delta_e0),
           fixed=!flags.refine_delta_e0,
           scale=1.0,
         ),
@@ -1613,10 +1622,15 @@ pub fn fit_exafs_rspace(
   }
   let fit = match @curvefit.solve(params, residual_fn) {
     Ok(r) => r
-    Err(_) => raise FitFailed("EXAFS R-space curvefit failed")
+    Err(e) =>
+      raise FitFailed(
+        "EXAFS R-space curvefit failed: \{curvefit_error_message(e)}",
+      )
   }
   let final_shells = unpack(fit.values)
   let chi_calc = simulate_exafs_k(k, final_shells)
+  // Reported FTs must cover the whole fit window [r_min, r_max] (default FT stops at 6 A).
+  let r_out = if r_max + 2.0 > 6.0 { r_max + 2.0 } else { 6.0 }
   let ft_obs_fine = forward_ft_exafs(
     k,
     chi_obs,
@@ -1624,6 +1638,7 @@ pub fn fit_exafs_rspace(
     k_max~,
     k_weight~,
     window~,
+    r_max=r_out,
   )
   let ft_calc_fine = forward_ft_exafs(
     k,
@@ -1632,6 +1647,7 @@ pub fn fit_exafs_rspace(
     k_max~,
     k_weight~,
     window~,
+    r_max=r_out,
   )
   let mut ss_res = 0.0
   let mut ss_obs = 0.0
@@ -1665,5 +1681,54 @@ pub fn fit_exafs_rspace(
     parameter_names: fit.names,
     parameter_values: fit.values,
     parameter_esds: fit.standard_errors,
+  }
+}
+
+///|
+/// Lower parameter bound that always admits the initial value (curvefit rejects
+/// out-of-bound initial values even for fixed parameters).
+fn bound_lo(default : Double, initial : Double) -> Double {
+  if initial < default {
+    initial
+  } else {
+    default
+  }
+}
+
+///|
+/// Upper parameter bound that always admits the initial value.
+fn bound_hi(default : Double, initial : Double) -> Double {
+  if initial > default {
+    initial
+  } else {
+    default
+  }
+}
+
+///|
+/// Makes user-supplied labels unique for curvefit parameter names: the first occurrence
+/// keeps its label, later duplicates get a `#<index>` suffix.
+fn unique_names(labels : Array[String]) -> Array[String] {
+  let seen : Map[String, Bool] = Map([])
+  let out : Array[String] = []
+  for i = 0; i < labels.length(); i = i + 1 {
+    let mut name = labels[i]
+    if seen.contains(name) {
+      name = "\{labels[i]}#\{i}"
+    }
+    seen[name] = true
+    out.push(name)
+  }
+  out
+}
+
+///|
+fn curvefit_error_message(e : @curvefit.FitError) -> String {
+  match e {
+    @curvefit.InvalidParameter(m) => "invalid parameter: \{m}"
+    @curvefit.InvalidOptions(m) => "invalid options: \{m}"
+    @curvefit.InvalidData(m) => "invalid data: \{m}"
+    @curvefit.InvalidResidual(m) => "invalid residual: \{m}"
+    @curvefit.InvalidJacobian(m) => "invalid jacobian: \{m}"
   }
 }

@@ -67,6 +67,7 @@ pub fn AnisoU::from_beta(FixedArray[Double], Lattice) -> Self
 pub fn AnisoU::from_iso(Double, Lattice) -> Self
 pub fn AnisoU::is_positive_definite(Self, Lattice) -> Bool raise CrystalError
 pub fn AnisoU::new(Double, Double, Double, Double, Double, Double) -> Self
+pub fn AnisoU::principal_axes(Self, Lattice) -> Array[(Double, Vec3)] raise CrystalError
 pub fn AnisoU::principal_u(Self, Lattice) -> (Double, Double, Double) raise CrystalError
 pub fn AnisoU::to_beta(Self, Lattice) -> FixedArray[Double]
 pub fn AnisoU::transform(Self, SymOp, Lattice) -> Self

@@ -56,7 +56,7 @@ pub fn render_eis_nyquist_svg(
   }
   let x_lo = if x_min > 0.0 { 0.0 } else { x_min * 1.05 }
   let y_lo = if y_min > 0.0 { 0.0 } else { y_min * 1.05 }
-  let x_hi = x_max * 1.12
+  let mut x_hi = x_max * 1.12
   let mut y_hi = y_max * 1.15
   let top_m = if config.title.is_empty() { 10.0 } else { 18.0 }
   let rect : PlotRect = {
@@ -71,6 +71,9 @@ pub fn render_eis_nyquist_svg(
     let target_y_span = x_span * (rect.h / rect.w)
     if y_lo + target_y_span > y_hi {
       y_hi = y_lo + target_y_span
+    } else {
+      // Y range dominates: widen X instead so both axes keep the same Ohm/pt scale.
+      x_hi = x_lo + (y_hi - y_lo) * (rect.w / rect.h)
     }
   }
   let amap : AxisMap = {

@@ -145,7 +145,7 @@ pub fn shift_grid(
     stop.is_nan() {
     raise InvalidRange("shift_grid requires step > 0 and stop > start")
   }
-  let n = ((stop - start) / step).floor().to_int() + 1
+  let n = ((stop - start) / step + 1.0e-9).floor().to_int() + 1
   if n < 2 {
     raise InvalidRange("shift_grid produced fewer than 2 points")
   }

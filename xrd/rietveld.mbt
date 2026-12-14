@@ -815,7 +815,7 @@ pub fn refine_rietveld(
     @curvefit.parameter(
       "profile_w",
       initial_profile.w,
-      lower=1.0e-5,
+      lower=0.0,
       upper=5.0,
       fixed=!flags.refine_profile_w,
       scale=0.05,
@@ -897,7 +897,10 @@ pub fn refine_rietveld(
         site.b_iso,
         lower=0.0,
         upper=20.0,
-        fixed=!flags.refine_b_iso || flags.refine_aniso_u,
+        // B_iso has no effect on sites whose Debye-Waller factor comes from `aniso_u`.
+        fixed=!flags.refine_b_iso ||
+          flags.refine_aniso_u ||
+          site.aniso_u is Some(_),
         scale=1.0,
       ),
     )
@@ -1146,8 +1149,7 @@ pub fn refine_rietveld(
     cost_tolerance: options.cost_tolerance,
     difference_step: options.difference_step,
   }
-  let fit = match
-    @curvefit.solve(params, residual_fn, weights~, options=cf_opts) {
+  let fit = match solve_free_parameters(params, residual_fn, weights, cf_opts) {
     Ok(r) => r
     Err(e) => {
       let msg = match e {

@@ -1184,6 +1184,7 @@ test "F-01: 3-digit CIF special-position snapping (ZnO P6_3mc), close distinct s
   assert_eq(close_distinct.num_sites(), 2)
 
   // 4. Contradicting _atom_site_symmetry_multiplicity raises InvalidCif
+  //    (2b in P6_3mc has multiplicity 2 and site-symmetry order 6; 4 matches neither)
   let bad_mult_cif =
     #|data_BadMult
     #|_cell_length_a 3.249
@@ -1200,7 +1201,7 @@ test "F-01: 3-digit CIF special-position snapping (ZnO P6_3mc), close distinct s
     #|  _atom_site_fract_x
     #|  _atom_site_fract_y
     #|  _atom_site_fract_z
-    #|  Zn1 Zn2+ 6 0.333333333 0.666666667 0.0
+    #|  Zn1 Zn2+ 4 0.333333333 0.666666667 0.0
     #|
   let mut caught_bad_mult = false
   let _ : @crystal.CrystalStructure? = Some(

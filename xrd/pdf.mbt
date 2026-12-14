@@ -146,7 +146,7 @@ pub fn simulate_pdf(
   let r_out : Array[Double] = []
   let g_out : Array[Double] = []
   let rdf_out : Array[Double] = []
-  let n_out = ((config.r_max - config.r_min) / dr).floor().to_int() + 1
+  let n_out = ((config.r_max - config.r_min) / dr + 1.0e-9).floor().to_int() + 1
   for m = 0; m < n_out; m = m + 1 {
     let rm = config.r_min + m.to_double() * dr
     r_out.push(rm)

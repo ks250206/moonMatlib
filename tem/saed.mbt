@@ -54,7 +54,10 @@ pub fn electron_form_factor(
     }
     return mb_const * sum_ab
   }
-  let z = element.z.to_double()
+  // Use the fitted f_X(0) = c + sum a_i (neutral atom: ~Z) instead of the integer Z so the
+  // numerator vanishes exactly at s = 0; otherwise a tiny fit mismatch (e.g. 0.03 e for Au)
+  // diverges as 1/s^2 and disagrees with the analytic s -> 0 branch above.
+  let z = coeffs.eval(0.0)
   let fx = coeffs.eval(s)
   let diff = z - fx
   if diff <= 0.0 {
