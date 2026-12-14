@@ -1163,6 +1163,7 @@ pub fn refine_rietveld(
 
   let cf_opts : XrdFitOptions = {
     max_iterations: options.max_iterations,
+    max_evaluations: options.max_evaluations,
     gradient_tolerance: options.gradient_tolerance,
     step_tolerance: options.step_tolerance,
     cost_tolerance: options.cost_tolerance,

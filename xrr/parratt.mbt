@@ -1191,23 +1191,33 @@ pub fn fit_reflectivity(
     })
   }
 
-  // Check if at least one parameter is free
-  let mut has_free = false
+  // Check if at least one parameter is free and enforce max_evaluations budget
+  let mut n_free = 0
   for par in params {
     if par.vary {
-      has_free = true
-      break
+      n_free += 1
     }
   }
 
-  let _ = max_evaluations
-  let (final_vals, param_names, param_esds, iterations, converged) = if !has_free {
+  let (final_vals, param_names, param_esds, iterations, converged) = if n_free == 0 {
     (init_vals, init_names, None, 0, true)
   } else {
+    let eval_per_iter = 2 * n_free + 1
+    let budget_iters = if max_evaluations > 0 {
+      let q = max_evaluations / eval_per_iter
+      if q < 1 { 1 } else { q }
+    } else {
+      0
+    }
+    let eff_max_iter = if budget_iters < max_iterations {
+      budget_iters
+    } else {
+      max_iterations
+    }
     let r = @fit.fit_array(
       params,
       residual_fn,
-      max_iter=max_iterations,
+      max_iter=eff_max_iter,
       ftol=1.0e-10,
       xtol=1.0e-8,
       gtol=1.0e-8,

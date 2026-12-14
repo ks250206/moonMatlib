@@ -516,12 +516,24 @@ pub fn fit_xps(
   if n < free_check {
     raise FitFailed("underdetermined fit: fewer data points than free parameters")
   }
+  let eval_per_iter = 2 * free_check + 1
+  let budget_iters = if options.max_evaluations > 0 {
+    let q = options.max_evaluations / eval_per_iter
+    if q < 1 { 1 } else { q }
+  } else {
+    0
+  }
+  let eff_max_iter = if budget_iters < options.max_iterations {
+    budget_iters
+  } else {
+    options.max_iterations
+  }
   let amp_weights = Array::makei(n, fn(i) { weights[i].sqrt() })
   let fit = @fit.fit_array(
     params,
     residual_fn,
     weights=amp_weights,
-    max_iter=options.max_iterations,
+    max_iter=eff_max_iter,
     ftol=options.cost_tolerance,
     xtol=options.step_tolerance,
     gtol=options.gradient_tolerance,

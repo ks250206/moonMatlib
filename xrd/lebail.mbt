@@ -525,6 +525,7 @@ pub fn refine_lebail(
 
     let cf_opts : XrdFitOptions = {
       max_iterations: 20,
+      max_evaluations: options.max_evaluations,
       gradient_tolerance: options.gradient_tolerance,
       step_tolerance: options.step_tolerance,
       cost_tolerance: options.cost_tolerance,

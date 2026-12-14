@@ -14,6 +14,7 @@ fn xrd_param(
 /// Internal solver options for XRD nonlinear least squares (Le Bail, Rietveld, Multiphase).
 priv struct XrdFitOptions {
   max_iterations : Int32
+  max_evaluations : Int32
   gradient_tolerance : Double
   step_tolerance : Double
   cost_tolerance : Double
@@ -42,11 +43,24 @@ fn solve_free_parameters(
       raise RefinementFailed("weights must be finite and non-negative")
     }
   }
+  let mut n_free = 0
+  for p in params {
+    if p.vary {
+      n_free += 1
+    }
+  }
+  let eff_max_iter = if n_free > 0 && options.max_evaluations > 0 {
+    let q = options.max_evaluations / (2 * n_free + 1)
+    let budget = if q < 1 { 1 } else { q }
+    if budget < options.max_iterations { budget } else { options.max_iterations }
+  } else {
+    options.max_iterations
+  }
   @fit.fit_array(
     params,
     residual_fn,
     weights=amp_weights,
-    max_iter=options.max_iterations,
+    max_iter=eff_max_iter,
     ftol=options.cost_tolerance,
     xtol=options.step_tolerance,
     gtol=options.gradient_tolerance,
