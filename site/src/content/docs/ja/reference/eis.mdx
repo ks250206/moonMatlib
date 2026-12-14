@@ -262,7 +262,7 @@ pub(all) struct KramersKronigResult {
 | `rel_residual_im` | `Array[Double]` | 無次元 | モジュラス正規化虚部残差 $(Z''_{\text{obs}} - Z''_{\text{KK}}) / \lvert Z_{\text{obs}} \rvert$。 |
 | `mean_abs_residual_pct` | `Double` | $\%$ | 実部・虚部を通じた平均絶対相対残差率。 |
 | `max_abs_residual_pct` | `Double` | $\%$ | 全周波数点中の最大絶対相対残差率。 |
-| `is_valid` | `Bool` | — | `max_abs_residual_pct <= validity_threshold_pct` のとき `true`。 |
+| `is_valid` | `Bool` | — | `mean_abs_residual_pct <= validity_threshold_pct` のとき `true`（局所的な外れ値スパイクを含めて全周波数点の最大残差を厳格に判定したい場合は `max_abs_residual_pct` を別途確認してください）。 |
 
 ### `DrtResult`
 
@@ -607,6 +607,7 @@ $$
   に基づいて最適な Voigt 素子数 $M$ を自動決定します。
 - **固定次数（`num_rc > 0`）**: 指定した Voigt 素子数で評価します。
 - `include_inductance` / `include_capacitance`: 高周波誘導尾（`l_series`）および低周波ブロッキング容量尾（`c_series`）を因果モデルに含めます。
+- `validity_threshold_pct`: `is_valid = true` と判定するための **平均** 絶対相対残差率（`mean_abs_residual_pct`、%）の上限。全周波数点の最大残差に対する厳格な上限が必要な場合は `max_abs_residual_pct` を別途確認してください。
 
 ```moonbit
 let kk = @eis.kramers_kronig_check(

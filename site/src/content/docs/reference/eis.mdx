@@ -262,7 +262,7 @@ pub(all) struct KramersKronigResult {
 | `rel_residual_im` | `Array[Double]` | dimensionless | Modulus-normalized imaginary residuals $(Z''_{\text{obs}} - Z''_{\text{KK}}) / \lvert Z_{\text{obs}} \rvert$. |
 | `mean_abs_residual_pct` | `Double` | $\%$ | Mean absolute relative residual percentage across real and imaginary channels. |
 | `max_abs_residual_pct` | `Double` | $\%$ | Maximum absolute relative residual percentage across all frequencies. |
-| `is_valid` | `Bool` | — | `true` when `max_abs_residual_pct <= validity_threshold_pct`. |
+| `is_valid` | `Bool` | — | `true` when `mean_abs_residual_pct <= validity_threshold_pct` (to enforce a strict per-frequency upper bound, inspect `max_abs_residual_pct` separately). |
 
 ### `DrtResult`
 
@@ -608,7 +608,7 @@ $$
 - **Fixed order (`num_rc > 0`)**: Evaluates with exactly `num_rc` Voigt elements.
 - `include_inductance`: Includes the causal $j\omega L$ term (`l_series`).
 - `include_capacitance`: Includes the causal $1 / (j\omega C)$ term (`c_series`).
-- `validity_threshold_pct`: Maximum allowed absolute relative residual (%) for `is_valid = true`.
+- `validity_threshold_pct`: Maximum allowed **mean** absolute relative residual (`mean_abs_residual_pct`, in %) for `is_valid = true`. Check `max_abs_residual_pct` separately when a strict per-frequency peak-residual bound is required.
 
 ```moonbit
 // Automatic Lin-KK with Schönleber mu-criterion and causal series L/C terms
