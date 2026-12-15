@@ -14,7 +14,7 @@ export default defineConfig({
     starlight({
       title: 'moonMatlib',
       description:
-        'Pure MoonBit materials science library for crystallography, XRD/Rietveld/RSM/PDF, XPS, XAFS, XRR/NRR, TEM, AFM, SEM, EIS, Raman, and Nature/ACS publication plotting.',
+        'Pure MoonBit materials science library (v0.2.0): composition & descriptors, N-D phase diagrams/Pourbaix/Ellingham, crystallography, XRD/Rietveld/RSM/PDF, XRR/NRR, TEM, XPS, XAFS, Raman, optics/TMM, EIS, electrochemistry, TGA/DSC, elasticity/tensile, BET/BJH sorption, AFM, SEM, Bayesian discovery, and Nature/ACS publication plotting.',
       defaultLocale: 'root',
       locales: {
         root: {
@@ -57,6 +57,27 @@ export default defineConfig({
           ],
         },
         {
+          label: 'Composition, Thermodynamics & Discovery',
+          translations: { ja: '組成・熱力学・材料探索' },
+          items: [
+            {
+              label: 'composition — Formulas, Stoichiometry & Descriptors',
+              translations: { ja: 'composition — 化学組成・酸化数・記述子' },
+              slug: 'reference/composition',
+            },
+            {
+              label: 'thermo — N-D Phase Diagrams, Pourbaix & Ellingham',
+              translations: { ja: 'thermo — 相図・Pourbaix・Ellingham 図' },
+              slug: 'reference/thermo',
+            },
+            {
+              label: 'discovery — Featurizers, GP Bayesian Opt & Pareto',
+              translations: { ja: 'discovery — 記述子・ベイズ最適化・パレート探索' },
+              slug: 'reference/discovery',
+            },
+          ],
+        },
+        {
           label: 'Diffraction & Structure',
           translations: { ja: '結晶構造・回折' },
           items: [
@@ -83,8 +104,8 @@ export default defineConfig({
           ],
         },
         {
-          label: 'Spectroscopy & Electrochemistry',
-          translations: { ja: '分光・電気化学' },
+          label: 'Spectroscopy & Optics',
+          translations: { ja: '分光・光学' },
           items: [
             {
               label: 'xps — X-ray Photoelectron Spectroscopy',
@@ -102,9 +123,40 @@ export default defineConfig({
               slug: 'reference/raman',
             },
             {
+              label: 'optics — Tauc Bandgap, TMM & Kramers–Kronig',
+              translations: { ja: 'optics — Tauc 光学バンドギャップ・TMM・KK変換' },
+              slug: 'reference/optics',
+            },
+          ],
+        },
+        {
+          label: 'Electrochemistry, Thermal, Mechanics & Sorption',
+          translations: { ja: '電気化学・熱分析・力学・吸着' },
+          items: [
+            {
               label: 'eis — Impedance, CNLS, Lin-KK & DRT',
               translations: { ja: 'eis — 電気化学インピーダンス（EIS / DRT）' },
               slug: 'reference/eis',
+            },
+            {
+              label: 'electrochem — Battery Cycling, dQ/dV, CV, GITT & Tafel',
+              translations: { ja: 'electrochem — 充放電・dQ/dV・CV・GITT・Tafel' },
+              slug: 'reference/electrochem',
+            },
+            {
+              label: 'thermal — TGA/DTG, DSC, Tg & Kissinger/FWO/KAS',
+              translations: { ja: 'thermal — TGA/DTG・DSC・Tg・熱分解速度論' },
+              slug: 'reference/thermal',
+            },
+            {
+              label: 'mechanics — Elastic Tensors, VRH, Debye & Tensile',
+              translations: { ja: 'mechanics — 弾性テンソル・VRH・Debye・引張試験' },
+              slug: 'reference/mechanics',
+            },
+            {
+              label: 'sorption — BET, BJH, t-Plot, DR & Gas Isotherms',
+              translations: { ja: 'sorption — BET・BJH・t-プロット・吸着等温線' },
+              slug: 'reference/sorption',
             },
           ],
         },

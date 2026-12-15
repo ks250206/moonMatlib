@@ -1,6 +1,6 @@
 ---
 title: plot — Nature / ACS Figures & Multi-Format Export
-description: Complete API reference for ks250206/moonMatlib/plot covering Nature/ACS journal presets, NPG/Okabe-Ito palettes, VESTA-style 3D crystal rendering with polyhedra & ORTEP ellipsoids, domain plotters for all 10 characterization packages, multi-panel figure composition, and pure-MoonBit SVG/PDF/EPS/PNG/TIFF/JPEG/BMP export.
+description: Complete API reference for ks250206/moonMatlib/plot (v0.2.0) covering Nature/ACS journal presets, NPG/Okabe-Ito palettes, VESTA-style 3D crystal rendering with polyhedra & ORTEP ellipsoids, domain plotters across all 18 characterization & materials-design packages (including 14 v0.2.0 plotters and 30 FigurePanel variants), multi-panel figure composition, and pure-MoonBit SVG/PDF/EPS/PNG/TIFF/JPEG/BMP export.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -100,6 +100,22 @@ Error raised by `export_pdf`, `export_eps`, `rasterize_svg`, `export_png`, `expo
 | --- | --- |
 | `InvalidSvg(msg)` | Input SVG is malformed, missing a valid `<svg>` header, or lacks a parseable `viewBox` / physical dimensions. |
 | `EncodeFailed(msg)` | Underlying image encoder (`riantr/moonbit_image`) or vector serializer failed to produce the requested format. |
+
+### `PlotError` *(new in v0.2.0)*
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) suberror PlotError {
+  InvalidInput(String)
+}
+pub impl Show for PlotError
+```
+
+Error raised by `render_binary_hull_svg`, `render_ternary_phase_svg`, `render_pourbaix_svg`, and `compose_figure_svg` (when composing any panel that validates input dimensions).
+
+| Variant | Cause |
+| --- | --- |
+| `InvalidInput(msg)` | Wrong element count for a phase diagram (e.g., non-binary passed to `render_binary_hull_svg` or non-ternary passed to `render_ternary_phase_svg`), empty `PhaseDiagram.entries`, or degenerate Pourbaix grid (`nx_ph < 2` or `ny_e < 2`). |
 
 ---
 
@@ -613,10 +629,21 @@ pub(all) enum FigurePanel {
   EisNyquistPanel(@eis.EisSpectrum, @eis.EisSpectrum?, EisPlotConfig)
   EisDrtPanel(@eis.DrtResult, EisPlotConfig)
   RamanPanel(@raman.RamanSpectrum, @raman.RamanFitResult, RamanPlotConfig)
+  BinaryHullPanel(@thermo.PhaseDiagram, String)
+  TernaryPhasePanel(@thermo.PhaseDiagram, String)
+  PourbaixPanel(@thermo.PourbaixGrid, String)
+  DqdvPanel(@electrochem.DifferentialCapacity, String)
+  TafelPanel(Array[Double], Array[Double], @electrochem.TafelResult, String)
+  TaucPanel(@optics.TaucResult, String)
+  TgaPanel(@thermal.TgaCurve, @thermal.TgaAnalysis, String)
+  StressStrainPanel(@mechanics.StressStrainCurve, @mechanics.TensileProperties, String)
+  ElasticPolarPanel(Array[Double], Array[Double], String, String)
+  BjhPanel(@sorption.BjhResult, String)
+  ParetoPanel(Array[Array[Double]], @discovery.ParetoResult, String, String, String)
 }
 ```
 
-Heterogeneous panel descriptor passed to `compose_figure_svg`. Every characterization domain in `moonMatlib` has a dedicated variant:
+Heterogeneous panel descriptor passed to `compose_figure_svg`. Every characterization and materials-design domain in `moonMatlib` has a dedicated variant (**30 variants total**: 19 from v0.1.0 + 11 added in v0.2.0):
 
 | Variant | Standalone Equivalent | Panel Content |
 | --- | --- | --- |
@@ -639,6 +666,17 @@ Heterogeneous panel descriptor passed to `compose_figure_svg`. Every characteriz
 | `EisNyquistPanel` | `render_eis_nyquist_svg` | EIS Nyquist ($-Z''$ vs. $Z'$) with optional fit |
 | `EisDrtPanel` | `render_eis_drt_svg` | EIS DRT spectrum $\gamma(\ln\tau)$ |
 | `RamanPanel` | `render_raman_svg` | Raman deconvolution fit &amp; peak bands |
+| `BinaryHullPanel` | `render_binary_hull_svg` | Binary convex hull formation energy vs. composition (2nd arg is `title`; may raise `PlotError`) |
+| `TernaryPhasePanel` | `render_ternary_phase_svg` | Equilateral Gibbs ternary phase diagram with tie-lines (2nd arg is `title`; may raise `PlotError`) |
+| `PourbaixPanel` | `render_pourbaix_svg` | Aqueous $E$–pH Pourbaix diagram with water stability lines (2nd arg is `title`; may raise `PlotError`) |
+| `DqdvPanel` | `render_dqdv_svg` | Battery differential capacity $dQ/dV$ vs. voltage (2nd arg is `title`) |
+| `TafelPanel` | `render_tafel_svg` | Electrocatalysis Tafel plot $\eta$ vs. $\log_{10}\lvert j \rvert$ (args: `eta_v, j_ma, fit, title`) |
+| `TaucPanel` | `render_tauc_svg` | Optical Tauc plot with tangent extrapolation &amp; $E_g$ readout (2nd arg is `title`) |
+| `TgaPanel` | `render_tga_svg` | Dual-axis TGA mass % + DTG curve with step annotations (3rd arg is `title`) |
+| `StressStrainPanel` | `render_stress_strain_svg` | Engineering stress–strain curve with 0.2% offset &amp; UTS markers (3rd arg is `title`) |
+| `ElasticPolarPanel` | `render_elastic_polar_svg` | 2D polar plot of directional Young's modulus (args: `angles_deg, young_gpa, plane_label, title`) |
+| `BjhPanel` | `render_bjh_svg` | BJH mesopore size distribution $dV/d\log D$ vs. $D$ (2nd arg is `title`) |
+| `ParetoPanel` | `render_pareto_svg` | 2D Pareto frontier scatter plot with hypervolume readout (args: `objectives, pareto, x_label, y_label, title`) |
 
 #### `ExportFormat`
 
@@ -786,14 +824,18 @@ pub fn sample_colormap_hex(cmap : ColorMap, t_in : Double) -> String
 
 Samples `cmap` at normalized value `t_in` (clamped to `[0.0, 1.0]`) and returns a `#RRGGBB` hex string.
 
-#### `render_sci_text` & `xml_escape`
+#### `render_sci_text`, `v02_species_markup`, `v02_species_markup_with_charge` & `xml_escape`
 
 ```moonbit
 pub fn render_sci_text(s : String) -> String
+pub fn v02_species_markup(name : String) -> String
+pub fn v02_species_markup_with_charge(name : String, charge : Int32) -> String
 pub fn xml_escape(s : String) -> String
 ```
 
 - `render_sci_text`: Converts compact scientific markup into SVG `<tspan>` elements (`_{sub}` → subscript, `^{sup}` → superscript, `*{ital}` → italic) while XML-escaping plain text.
+- `v02_species_markup` *(new in v0.2.0)*: Converts a plain chemical species string (e.g. `"Fe2+"`, `"Fe2O3"`, `"HFeO2-"`, `"SO42-"`, `"Fe-oxide"`) into compact scientific markup (`"Fe^{2+}"`, `"Fe_{2}O_{3}"`, `"HFeO_{2}^{-}"`, `"SO_{4}^{2-}"`, `"Fe-oxide"`) ready for `render_sci_text`. Existing `_{` / `^{` markup and mid-string hyphens are preserved verbatim.
+- `v02_species_markup_with_charge` *(new in v0.2.0)*: Formats a chemical species string using an explicit integer formal `charge` (stripping trailing charge suffixes such as `2-`, `3+`, `^2-`, `++`, `--` before subscripting formula digits and appending `^{...}`), removing any ambiguity for polyatomic ions in Pourbaix diagrams.
 - `xml_escape`: Escapes `&`, `<`, `>`, `"`, and `'` for safe embedding in SVG text nodes and XML attributes.
 
 #### `fmt_fixed` & `fmt_tick`
@@ -1330,6 +1372,156 @@ let hist_svg = @plot.render_sem_histogram_svg(stats, preset=@plot.NatureSingle, 
 
 ---
 
+### v0.2.0 Domain Plotters (Thermo, Electrochem, Optics, Thermal, Mechanics, Sorption & Discovery)
+
+Fourteen dedicated publication SVG plotters cover all new v0.2.0 packages using consistent `JournalPreset` styling and chemical-species markup (`v02_species_markup` / `v02_species_markup_with_charge`).
+
+#### Thermodynamics Plotters (`thermo`)
+
+```moonbit
+pub fn render_binary_hull_svg(
+  pd : @thermo.PhaseDiagram,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String raise PlotError
+
+pub fn render_ternary_phase_svg(
+  pd : @thermo.PhaseDiagram,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String raise PlotError
+
+pub fn render_pourbaix_svg(
+  grid : @thermo.PourbaixGrid,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+  show_water_lines~ : Bool = true,
+) -> String raise PlotError
+```
+
+- `render_binary_hull_svg`: Renders a binary formation-energy convex hull ($\Delta H_f$ in eV/atom vs. atomic fraction $x_B$) with stable hull segments, filled markers for on-hull phases, open markers for unstable entries, and chemical-formula labels. Raises `PlotError::InvalidInput` unless `pd.elements.length() == 2` and `pd.entries` is non-empty.
+- `render_ternary_phase_svg`: Renders an equilateral Gibbs simplex phase diagram with stable triangular facets/tie-lines, stable and unstable phase markers, and corner element labels. Raises `PlotError::InvalidInput` unless `pd.elements.length() == 3` and `pd.entries` is non-empty.
+- `render_pourbaix_svg`: Renders a 2D aqueous $E$ (V vs. SHE) vs. pH stability map with shaded dominance regions, phase boundaries, auto-positioned species labels (via `v02_species_markup_with_charge`), and optional dashed HER/OER water stability lines (`show_water_lines=true`). Raises `PlotError::InvalidInput` if `grid.nx_ph < 2` or `grid.ny_e < 2`.
+
+#### Electrochemistry Plotters (`electrochem`)
+
+```moonbit
+pub fn render_dqdv_svg(
+  dqdv : @electrochem.DifferentialCapacity,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String
+
+pub fn render_cv_svg(
+  scans : Array[(String, @electrochem.CvScan)],
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String
+
+pub fn render_tafel_svg(
+  overpotential_v : Array[Double],
+  current_density_ma_cm2 : Array[Double],
+  fit : @electrochem.TafelResult,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String
+```
+
+- `render_dqdv_svg`: Plots battery differential capacity $dQ/dV$ vs. cell voltage $V$ with zero baseline and highlighted redox peak positions.
+- `render_cv_svg`: Overlays one or more labeled cyclic voltammograms `(label, CvScan)` ($j$ vs. $E$) using categorical series colors and legend.
+- `render_tafel_svg`: Plots electrocatalytic overpotential $\eta$ vs. $\log_{10}\lvert j \rvert$ with the fitted linear Tafel tangent, Tafel slope badge ($\text{mV/dec}$), and exchange current density $j_0$.
+
+#### Optics & Thermal Analysis Plotters (`optics`, `thermal`)
+
+```moonbit
+pub fn render_tauc_svg(
+  res : @optics.TaucResult,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String
+
+pub fn render_tga_svg(
+  curve : @thermal.TgaCurve,
+  analysis : @thermal.TgaAnalysis,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String
+
+pub fn render_dsc_svg(
+  curve : @thermal.DscCurve,
+  peak? : @thermal.DscPeakResult,
+  tg? : @thermal.GlassTransitionResult,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String
+```
+
+- `render_tauc_svg`: Plots $(\alpha h\nu)^{1/\gamma}$ vs. photon energy $h\nu$ ($\text{eV}$), the linear tangent extrapolation to the energy axis, and an optical bandgap $E_g$ / $R^2$ readout badge.
+- `render_tga_svg`: Renders a dual-axis thermogravimetric plot with mass % on the left axis, derivative DTG ($-dm/dT$) on the right axis, and mass-loss step annotations from `analysis`.
+- `render_dsc_svg`: Plots DSC heat flow ($\text{mW/mg}$) vs. temperature ($^\circ\text{C}$) with optional shaded peak enthalpy integration (`peak=Some(...)`) and glass-transition inflection/tangent construction (`tg=Some(...)`).
+
+#### Mechanics, Sorption & Discovery Plotters (`mechanics`, `sorption`, `discovery`)
+
+```moonbit
+pub fn render_stress_strain_svg(
+  curve : @mechanics.StressStrainCurve,
+  props : @mechanics.TensileProperties,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String
+
+pub fn render_elastic_polar_svg(
+  angles_deg : Array[Double],
+  young_gpa : Array[Double],
+  plane_label~ : String = "(001)",
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String
+
+pub fn render_isotherm_svg(
+  iso : @sorption.Isotherm,
+  bet? : @sorption.BetResult,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String
+
+pub fn render_bjh_svg(
+  bjh : @sorption.BjhResult,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String
+
+pub fn render_pareto_svg(
+  objectives : Array[Array[Double]],
+  pareto : @discovery.ParetoResult,
+  x_label~ : String = "Objective 1",
+  y_label~ : String = "Objective 2",
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String
+```
+
+- `render_stress_strain_svg`: Plots engineering stress ($\text{MPa}$) vs. strain with the elastic slope line, 0.2% offset yield point, ultimate tensile strength (UTS), fracture marker, and summary badge ($E, \sigma_y, \sigma_{\text{UTS}}$).
+- `render_elastic_polar_svg`: Renders a 2D polar diagram of directional Young's modulus $E(\theta)$ ($\text{GPa}$) in a crystal plane (`plane_label`, default `"(001)"`) with concentric modulus rings and min/max readout.
+- `render_isotherm_svg`: Plots gas physisorption uptake vs. relative pressure $P/P_0$, highlighting the Rouquerol BET linear window and $S_{\text{BET}}$ / $C$ badge when `bet` is supplied.
+- `render_bjh_svg`: Plots BJH mesopore size distribution $dV/d\log D$ ($\text{cm}^3\,\text{g}^{-1}$) vs. pore diameter $D$ ($\text{nm}$, log scale) with peak pore diameter and cumulative pore volume annotations.
+- `render_pareto_svg`: Plots a 2D multi-objective scatter cloud distinguishing dominated candidates from the connected non-dominated Pareto front, with hypervolume readout when available.
+
+```moonbit
+let hull_svg = @plot.render_binary_hull_svg(binary_pd, title="Li–O Convex Hull")
+let pbx_svg = @plot.render_pourbaix_svg(fe_pourbaix, title="Fe–H_{2}O Pourbaix", show_water_lines=true)
+let tauc_svg = @plot.render_tauc_svg(tauc_res, title="ZnO Direct Tauc")
+let tga_svg = @plot.render_tga_svg(tga_curve, tga_res, title="CaC_{2}O_{4}·H_{2}O TGA/DTG")
+let dsc_svg = @plot.render_dsc_svg(dsc_curve, peak=Some(melt_pk), tg=Some(tg_res), title="PET DSC")
+let ss_svg = @plot.render_stress_strain_svg(ss_curve, tensile_props, title="316L Tensile")
+let polar_svg = @plot.render_elastic_polar_svg(angles, e_gpa, plane_label="(001)", title="Cu (001) Young's Modulus")
+let iso_svg = @plot.render_isotherm_svg(n2_iso, bet=Some(bet_res), title="MCM-41 N_{2} 77 K")
+let bjh_svg = @plot.render_bjh_svg(bjh_res, title="BJH Pore Distribution")
+let pareto_svg = @plot.render_pareto_svg(objs, pareto_res, x_label="Bandgap (eV)", y_label="Stability (eV/atom)", title="Pareto Front")
+```
+
+---
+
 ### Multi-Panel Figure Composition
 
 #### `compose_figure_svg`
@@ -1341,10 +1533,10 @@ pub fn compose_figure_svg(
   preset~ : JournalPreset = NatureDouble,
   palette~ : Palette? = None,
   gap_mm~ : Double = 3.5,
-) -> String
+) -> String raise PlotError
 ```
 
-Arranges any heterogeneous `Array[FigurePanel]` into a publication grid of `cols` columns with physical `gap_mm` spacing and bold panel labels (`a, b, c, ...` for Nature/Presentation/Custom; `(a), (b), (c), ...` for ACS presets). Strips each sub-panel's outer `<svg>` wrapper and embeds it cleanly into a single self-contained vector SVG.
+Arranges any heterogeneous `Array[FigurePanel]` (from all 30 variants) into a publication grid of `cols` columns with physical `gap_mm` spacing and bold panel labels (`a, b, c, ...` for Nature/Presentation/Custom; `(a), (b), (c), ...` for ACS presets). Strips each sub-panel's outer `<svg>` wrapper and embeds it cleanly into a single self-contained vector SVG. Raises `PlotError` if any embedded `BinaryHullPanel`, `TernaryPhasePanel`, or `PourbaixPanel` receives invalid diagram input.
 
 ```moonbit
 let grid_svg = @plot.compose_figure_svg(

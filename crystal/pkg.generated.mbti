@@ -2,6 +2,7 @@
 package "ks250206/moonMatlib/crystal"
 
 import {
+  "ks250206/moonMatlib/composition",
   "ks250206/moonScienceCore/matrix",
   "moonbitlang/core/debug",
   "moonbitlang/x/rational",
@@ -129,6 +130,7 @@ pub struct CrystalStructure {
 }
 pub fn CrystalStructure::bond_valence_sum(Self, Int32, cutoff? : Double) -> BvsResult raise CrystalError
 pub fn CrystalStructure::bvs_report(Self, cutoff? : Double) -> Array[BvsResult] raise CrystalError
+pub fn CrystalStructure::composition(Self, tol? : Double) -> @composition.Composition raise CrystalError
 pub fn CrystalStructure::compute_bonds(Self, cutoff? : Double, min_dist? : Double) -> Array[BondInfo] raise CrystalError
 pub fn CrystalStructure::coordination_number(Self, Int32, Double, tol? : Double) -> Int32 raise CrystalError
 pub fn CrystalStructure::coordination_polyhedron(Self, Int32, cutoff? : Double, ligand_element? : String) -> PolyhedronMetrics raise CrystalError

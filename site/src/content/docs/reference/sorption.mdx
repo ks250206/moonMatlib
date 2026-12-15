@@ -1,0 +1,881 @@
+---
+title: sorption — Gas Physisorption & Porosity Analysis
+description: Exhaustive API reference for ks250206/moonMatlib/sorption covering single-branch isotherm construction and hysteresis branch splitting, BET specific surface area with ISO 9277 / Rouquerol auto-selection, Langmuir, Freundlich, and nonlinear Sips fits, Harkins-Jura and Halsey t-plot analysis, O(n) BJH mesopore size distributions, Dubinin-Radushkevich micropore analysis, and Gurvich total pore volume.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**Package:** `ks250206/moonMatlib/sorption`
+
+The `sorption` package provides pure-MoonBit gas physisorption and textural porosity analysis: validated single-branch `Isotherm` construction (with transducer-jitter tolerance and mixed-loop rejection), adsorption/desorption hysteresis splitting, **BET specific surface area** with automated 4-criterion **ISO 9277 / Rouquerol (2007)** linear-region selection, **Langmuir**, **Freundlich**, and bounded Levenberg–Marquardt **Sips** isotherm fitting, **Harkins–Jura** and **Halsey** $t$-plot micropore/external-area separation, $O(n)$ **BJH (Barrett–Joyner–Halenda)** mesopore size distributions with exact cylindrical film-thinning correction, **Dubinin–Radushkevich (DR)** micropore volume & characteristic energy analysis, and **Gurvich** total pore volume estimation.
+
+## Target & OS Support
+
+| Target | Status | Notes |
+| --- | --- | --- |
+| `wasm-gc` | ✅ Supported | Browser / Node.js / Wasmtime |
+| `wasm` (linear) | ✅ Supported | Pure MoonBit |
+| `js` | ✅ Supported | Browser / Node.js / Deno / Bun |
+| `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — pure MoonBit, zero external C FFI |
+
+## Quick Start
+
+```moonbit
+fn main {
+  // 1. Parse a 2-column N2 @ 77 K adsorption isotherm table in cm^3 (STP) / g
+  let raw_csv =
+    #|# p/p0, quantity_cm3_stp_g
+    #|0.02, 62.5
+    #|0.05, 78.4
+    #|0.10, 91.2
+    #|0.15, 100.8
+    #|0.20, 109.5
+    #|0.25, 118.2
+    #|0.30, 127.4
+    #|0.40, 146.0
+    #|0.50, 168.5
+    #|0.60, 212.0
+    #|0.70, 278.0
+    #|0.80, 310.0
+    #|0.90, 326.0
+    #|0.99, 338.0
+  let iso = @sorption.parse_isotherm_xy(
+    raw_csv,
+    adsorbate=@sorption.Nitrogen77K,
+    is_cm3_stp_g=true,
+    branch=@sorption.Adsorption,
+  ) catch {
+    _ => return
+  }
+
+  // 2. BET specific surface area with automatic 4-criterion ISO 9277 / Rouquerol selection
+  let bet = @sorption.fit_bet(iso, auto_rouquerol=true) catch { _ => return }
+
+  // 3. t-plot micropore volume and external surface area (Harkins-Jura thickness)
+  let tplot = @sorption.analyze_t_plot(
+    iso,
+    t_min_nm=0.35,
+    t_max_nm=0.55,
+    model=@sorption.HarkinsJura,
+  ) catch {
+    _ => return
+  }
+
+  // 4. BJH mesopore size distribution and Gurvich total pore volume
+  let bjh = @sorption.bjh_pore_distribution(
+    iso,
+    p_min=0.35,
+    p_max=0.99,
+    model=@sorption.HarkinsJura,
+  ) catch {
+    _ => return
+  }
+  let v_total = @sorption.total_pore_volume_gurvich(iso, p_ref=0.99) catch {
+    _ => return
+  }
+  println(
+    "S_BET = \{bet.surface_area_m2_g} m^2/g (C = \{bet.c_constant}, Rouquerol = \{bet.rouquerol_passed})",
+  )
+  println(
+    "V_micro = \{tplot.micropore_volume_cm3_g} cm^3/g, S_ext = \{tplot.external_surface_area_m2_g} m^2/g",
+  )
+  println(
+    "V_tot(Gurvich) = \{v_total} cm^3/g, d_mean(BJH) = \{bjh.mean_pore_diameter_nm} nm",
+  )
+}
+```
+
+---
+
+## Errors
+
+### `SorptionError`
+
+```moonbit
+pub(all) suberror SorptionError {
+  InvalidIsotherm(String)
+  InvalidParameter(String)
+  FitFailed(String)
+}
+```
+
+| Variant | When Raised |
+| --- | --- |
+| `InvalidIsotherm(String)` | Array length mismatch, fewer than 2 points (or fewer than 3 for `split_isotherm_branches`), non-finite or out-of-range relative pressure $p/p_0 \notin [0, 1]$, negative/non-finite adsorbed quantity, mixed non-monotonic adsorption+desorption loops passed to a single-branch constructor, or fewer than 2 strictly interior positive points ($0 < p/p_0 < 1$, $n > 0$). |
+| `InvalidParameter(String)` | Non-positive or non-finite custom adsorbate property (`sigma_m`, `V_L`, `gamma`, `T`), negative/non-finite `monotonic_tol`, invalid pressure/thickness bounds (e.g., `p_min >= p_max`, `p_max >= 1.0`, `t_min_nm >= t_max_nm`), out-of-range `rel_pressure` or `p_ref` outside $(0, 1)$, or non-positive `beta_affinity`. |
+| `FitFailed(String)` | Insufficient data points inside the requested fitting window, degenerate linear regression, non-positive physical parameter estimates (e.g., $n_m \le 0$, $b \le 0$, or non-negative DR slope), `p_ref` outside the isotherm pressure range, or failure of the nonlinear Sips Levenberg–Marquardt solver to converge. |
+
+---
+
+## Constants
+
+### `AVOGADRO`
+
+```moonbit
+pub const AVOGADRO : Double = 6.02214076e23
+```
+
+Avogadro constant $N_A = 6.02214076 \times 10^{23}\;\text{mol}^{-1}$ (CODATA 2018 exact definition), used to convert monolayer capacity $n_m$ ($\text{mmol/g}$) into specific surface area ($\text{m}^2/\text{g}$).
+
+### `GAS_CONSTANT`
+
+```moonbit
+pub const GAS_CONSTANT : Double = 8.31446261815324
+```
+
+Universal molar gas constant $R = 8.31446261815324\;\text{J/(mol}\cdot\text{K)}$ (CODATA 2018 exact), used in the Kelvin equation (`kelvin_radius_nm`, `bjh_pore_distribution`) and Dubinin–Radushkevich characteristic energy calculation (`fit_dubinin_radushkevich`).
+
+### `STP_MOLAR_VOL_CM3`
+
+```moonbit
+pub const STP_MOLAR_VOL_CM3 : Double = 22414.0
+```
+
+Ideal gas molar volume at standard temperature and pressure ($273.15\;\text{K}$, $1\;\text{atm}$), $V_{\text{STP}} = 22414.0\;\text{cm}^3\;\text{(STP)/mol}$, used to convert between $\text{cm}^3\;\text{(STP)/g}$ and $\text{mmol/g}$ ($1\;\text{mmol/g} = 22.414\;\text{cm}^3\;\text{(STP)/g}$).
+
+---
+
+## Types Reference
+
+### `Adsorbate`
+
+Physical properties of the probe gas used for surface area, liquid-volume conversion, Kelvin core radius, and DR energy calculations.
+
+```moonbit
+pub(all) enum Adsorbate {
+  Nitrogen77K
+  Argon87K
+  CarbonDioxide273K
+  Custom(Double, Double, Double, Double)
+}
+```
+
+| Variant | $\sigma_m$ ($\text{nm}^2$) | $V_L$ ($\text{cm}^3/\text{mol}$) | $\gamma$ ($\text{N/m}$) | $T$ ($\text{K}$) | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `Nitrogen77K` | `0.162` | `34.68` | `0.00885` | `77.35` | Standard $\text{N}_2$ physisorption at liquid-nitrogen boiling point. |
+| `Argon87K` | `0.142` | `28.60` | `0.01253` | `87.30` | IUPAC-recommended $\text{Ar}$ at $87.3\;\text{K}$ (no quadrupole moment). |
+| `CarbonDioxide273K` | `0.170` | `47.40` | `0.00450` | `273.15` | Ultramicropore characterization with $\text{CO}_2$ at $0^\circ\text{C}$. |
+| `Custom(sigma_m, v_l, gamma, temp_k)` | user | user | user | user | Custom adsorbate parameters; all four must be finite and strictly positive when validated. |
+
+### `IsothermBranch`
+
+Measurement branch direction of a single-branch gas physisorption isotherm.
+
+```moonbit
+pub(all) enum IsothermBranch {
+  Adsorption
+  Desorption
+}
+```
+
+| Variant | Description |
+| --- | --- |
+| `Adsorption` | Adsorption branch measured with increasing relative pressure $p/p_0$. |
+| `Desorption` | Desorption branch measured with decreasing relative pressure $p/p_0$ (stored internally normalized in ascending $p/p_0$ order). |
+
+### `Isotherm`
+
+Validated single-branch physisorption isotherm storing ascending relative pressures $p/p_0$, adsorbed quantities in $\text{mmol/g}$, adsorbate properties, and measurement branch tag.
+
+```moonbit
+pub(all) struct Isotherm {
+  rel_pressure : Array[Double]
+  quantity_mmol_g : Array[Double]
+  adsorbate : Adsorbate
+  branch : IsothermBranch
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `rel_pressure` | `Array[Double]` | dimensionless | Relative pressure $p/p_0 \in [0, 1]$, normalized to ascending order. |
+| `quantity_mmol_g` | `Array[Double]` | $\text{mmol/g}$ | Adsorbed gas quantity per gram of adsorbent. |
+| `adsorbate` | `Adsorbate` | — | Probe gas physical parameters. |
+| `branch` | `IsothermBranch` | — | Whether the curve originated from `Adsorption` or `Desorption`. |
+
+### `ThicknessModel`
+
+Statistical multilayer film-thickness correlation $t(p/p_0)$ used by `statistical_thickness_nm`, `analyze_t_plot`, and `bjh_pore_distribution`.
+
+```moonbit
+pub(all) enum ThicknessModel {
+  HarkinsJura
+  Halsey
+}
+```
+
+| Variant | Correlation ($t$ in $\text{nm}$, $x = p/p_0 \in (0, 1)$) | Notes |
+| --- | --- | --- |
+| `HarkinsJura` | $t(x) = 0.1 \sqrt{\dfrac{13.99}{0.034 - \log_{10}(x)}}$ | Harkins & Jura (1944); standard for oxide, zeolite, and carbon $\text{N}_2$ $t$-plots and BJH analysis. |
+| `Halsey` | $t(x) = 0.354 \left(\dfrac{-5.0}{\ln(x)}\right)^{1/3}$ | Halsey (1948); alternative power-law multilayer thickness curve. |
+
+### `BetResult`
+
+Result of BET specific surface area regression and ISO 9277 / Rouquerol (2007) consistency evaluation.
+
+```moonbit
+pub(all) struct BetResult {
+  surface_area_m2_g : Double
+  monolayer_mmol_g : Double
+  c_constant : Double
+  p_min : Double
+  p_max : Double
+  r_squared : Double
+  rouquerol_passed : Bool
+  p_nm : Double
+  bet_x : Array[Double]
+  bet_y : Array[Double]
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `surface_area_m2_g` | `Double` | $\text{m}^2/\text{g}$ | BET specific surface area $S_{\text{BET}} = n_m \times 10^{-3} N_A \sigma_m \times 10^{-18}$. |
+| `monolayer_mmol_g` | `Double` | $\text{mmol/g}$ | Monolayer adsorption capacity $n_m = 1 / (\text{intercept} + \text{slope})$. |
+| `c_constant` | `Double` | dimensionless | Dimensionless BET energetics constant $C = 1 + \text{slope} / \text{intercept}$. |
+| `p_min` | `Double` | dimensionless | Lower $p/p_0$ endpoint of the fitted BET window. |
+| `p_max` | `Double` | dimensionless | Upper $p/p_0$ endpoint of the fitted BET window. |
+| `r_squared` | `Double` | dimensionless | Linear regression coefficient of determination $R^2$ on the BET transform. |
+| `rouquerol_passed` | `Bool` | — | `true` if all four ISO 9277 / Rouquerol consistency criteria are simultaneously satisfied. |
+| `p_nm` | `Double` | dimensionless | Relative pressure corresponding to monolayer coverage $n = n_m$ interpolated from the isotherm. |
+| `bet_x` | `Array[Double]` | dimensionless | Relative pressures $x = p/p_0$ included in the selected BET linear window. |
+| `bet_y` | `Array[Double]` | $\text{g/mmol}$ | Transformed BET ordinates $y = x / \bigl[n(1 - x)\bigr]$ for the selected window. |
+
+### `LangmuirResult`
+
+Result of linearized Langmuir monolayer adsorption analysis.
+
+```moonbit
+pub(all) struct LangmuirResult {
+  surface_area_m2_g : Double
+  monolayer_mmol_g : Double
+  b_constant : Double
+  r_squared : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `surface_area_m2_g` | `Double` | $\text{m}^2/\text{g}$ | Langmuir monolayer specific surface area $S_L$. |
+| `monolayer_mmol_g` | `Double` | $\text{mmol/g}$ | Saturation monolayer capacity $n_m$. |
+| `b_constant` | `Double` | dimensionless | Langmuir adsorption affinity constant $b$. |
+| `r_squared` | `Double` | dimensionless | Coefficient of determination $R^2$ of the linearized fit $x/n$ vs $x$. |
+
+### `FreundlichResult`
+
+Result of empirical Freundlich power-law isotherm regression.
+
+```moonbit
+pub struct FreundlichResult {
+  k_f : Double
+  n_inv : Double
+  r_squared : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `k_f` | `Double` | $\text{mmol/g}$ | Freundlich capacity prefactor $K_F$ in $n = K_F (p/p_0)^{1/n_F}$. |
+| `n_inv` | `Double` | dimensionless | Heterogeneity exponent $1/n_F$ (values $0 < 1/n_F < 1$ indicate favorable adsorption on heterogeneous surfaces). |
+| `r_squared` | `Double` | dimensionless | Coefficient of determination $R^2$ in $\ln n$ vs $\ln(p/p_0)$ coordinates. |
+
+### `SipsResult`
+
+Result of nonlinear Sips (Langmuir–Freundlich) isotherm fitting via bounded Levenberg–Marquardt optimization.
+
+```moonbit
+pub struct SipsResult {
+  q_max_mmol_g : Double
+  k_s : Double
+  n_s : Double
+  r_squared : Double
+  converged : Bool
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `q_max_mmol_g` | `Double` | $\text{mmol/g}$ | Asymptotic saturation capacity $q_{\max}$. |
+| `k_s` | `Double` | dimensionless | Affinity constant $K_s$. |
+| `n_s` | `Double` | dimensionless | Heterogeneity exponent $n_s$ ($n_s = 1$ recovers the Langmuir isotherm). |
+| `r_squared` | `Double` | dimensionless | Nonlinear coefficient of determination $R^2 = 1 - \text{SS}_{\text{res}} / \text{SS}_{\text{tot}}$. |
+| `converged` | `Bool` | — | Whether the bounded Levenberg–Marquardt solver (`@fit.fit_array`) met convergence criteria. |
+
+### `TPlotResult`
+
+Result of Lippens & de Boer $t$-plot micropore volume and external surface area separation.
+
+```moonbit
+pub(all) struct TPlotResult {
+  t_nm : Array[Double]
+  liquid_vol_cm3_g : Array[Double]
+  micropore_volume_cm3_g : Double
+  external_surface_area_m2_g : Double
+  r_squared : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `t_nm` | `Array[Double]` | $\text{nm}$ | Statistical film thickness $t(p/p_0)$ for all strictly positive interior isotherm points. |
+| `liquid_vol_cm3_g` | `Array[Double]` | $\text{cm}^3/\text{g}$ | Adsorbed liquid volume $V_{\text{liq}} = n \times 10^{-3} V_L$ aligned with `t_nm`. |
+| `micropore_volume_cm3_g` | `Double` | $\text{cm}^3/\text{g}$ | Intercept $V_{\text{micro}}$ of the linear fit $V_{\text{liq}}(t)$ over `[t_min_nm, t_max_nm]`. |
+| `external_surface_area_m2_g` | `Double` | $\text{m}^2/\text{g}$ | External (meso + macro) surface area $S_{\text{ext}} = 1000 \times (\mathrm{d}V_{\text{liq}}/\mathrm{d}t)$. |
+| `r_squared` | `Double` | dimensionless | Linear regression $R^2$ over the fitted $t$-range. |
+
+### `BjhResult`
+
+Result of BJH (Barrett–Joyner–Halenda) mesopore size distribution analysis. All array fields are sorted by **ascending** `pore_diameter_nm`.
+
+```moonbit
+pub(all) struct BjhResult {
+  pore_diameter_nm : Array[Double]
+  dv_dd_cm3_g_nm : Array[Double]
+  dv_dlogd_cm3_g : Array[Double]
+  cumulative_volume_cm3_g : Array[Double]
+  total_pore_volume_cm3_g : Double
+  mean_pore_diameter_nm : Double
+  total_pore_area_m2_g : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `pore_diameter_nm` | `Array[Double]` | $\text{nm}$ | Mean cylindrical pore diameter $\bar{d}_p = 2\bar{r}_p$ for each step, ascending. |
+| `dv_dd_cm3_g_nm` | `Array[Double]` | $\text{cm}^3/(\text{g}\cdot\text{nm})$ | Differential pore volume distribution $\mathrm{d}V_p / \mathrm{d}d$. |
+| `dv_dlogd_cm3_g` | `Array[Double]` | $\text{cm}^3/\text{g}$ | Log-differential pore volume distribution $\mathrm{d}V_p / \mathrm{d}(\log_{10} d)$. |
+| `cumulative_volume_cm3_g` | `Array[Double]` | $\text{cm}^3/\text{g}$ | Cumulative BJH pore volume integrated from smallest to largest diameter. |
+| `total_pore_volume_cm3_g` | `Double` | $\text{cm}^3/\text{g}$ | Sum of all non-negative BJH step pore volumes $V_{p,\text{tot}}$. |
+| `mean_pore_diameter_nm` | `Double` | $\text{nm}$ | Hydraulic mean cylindrical pore diameter $4000\,V_{p,\text{tot}} / A_{p,\text{tot}}$ (`0.0` if $A_{p,\text{tot}} = 0$). |
+| `total_pore_area_m2_g` | `Double` | $\text{m}^2/\text{g}$ | Cumulative cylindrical pore wall area $A_{p,\text{tot}} = \sum_i 2000\,V_{p,i} / \bar{r}_{p,i}$. |
+
+### `DrResult`
+
+Result of Dubinin–Radushkevich (DR) micropore volume and characteristic adsorption energy analysis.
+
+```moonbit
+pub(all) struct DrResult {
+  micropore_volume_cm3_g : Double
+  characteristic_energy_kj_mol : Double
+  r_squared : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `micropore_volume_cm3_g` | `Double` | $\text{cm}^3/\text{g}$ | DR micropore volume $V_0 = \exp(\text{intercept})$. |
+| `characteristic_energy_kj_mol` | `Double` | $\text{kJ/mol}$ | Characteristic adsorption energy $E_0$ relative to the reference vapor via affinity coefficient $\beta$. |
+| `r_squared` | `Double` | dimensionless | Coefficient of determination $R^2$ of $\ln V_{\text{liq}}$ vs $\ln^2(p_0/p)$. |
+
+---
+
+## Functions & Methods Reference
+
+### Adsorbate Property Accessors
+
+#### `Adsorbate::cross_section_nm2`
+
+```moonbit
+pub fn Adsorbate::cross_section_nm2(self : Adsorbate) -> Double
+```
+
+Returns the molecular cross-sectional area $\sigma_m$ in $\text{nm}^2$ (`0.162` for `Nitrogen77K`, `0.142` for `Argon87K`, `0.170` for `CarbonDioxide273K`, or the first tuple field of `Custom`).
+
+```moonbit
+let sigma_n2 = @sorption.Nitrogen77K.cross_section_nm2() // 0.162 nm^2
+```
+
+#### `Adsorbate::liquid_molar_vol_cm3_mol`
+
+```moonbit
+pub fn Adsorbate::liquid_molar_vol_cm3_mol(self : Adsorbate) -> Double
+```
+
+Returns the liquid adsorbate molar volume $V_L$ in $\text{cm}^3/\text{mol}$ (`34.68` for `Nitrogen77K`, `28.60` for `Argon87K`, `47.40` for `CarbonDioxide273K`, or the second field of `Custom`).
+
+```moonbit
+let vl_ar = @sorption.Argon87K.liquid_molar_vol_cm3_mol() // 28.60 cm^3/mol
+```
+
+#### `Adsorbate::surface_tension_n_m`
+
+```moonbit
+pub fn Adsorbate::surface_tension_n_m(self : Adsorbate) -> Double
+```
+
+Returns the liquid surface tension $\gamma$ in $\text{N/m}$ (`0.00885` for `Nitrogen77K`, `0.01253` for `Argon87K`, `0.00450` for `CarbonDioxide273K`, or the third field of `Custom`).
+
+```moonbit
+let gamma_n2 = @sorption.Nitrogen77K.surface_tension_n_m() // 0.00885 N/m
+```
+
+#### `Adsorbate::temperature_k`
+
+```moonbit
+pub fn Adsorbate::temperature_k(self : Adsorbate) -> Double
+```
+
+Returns the measurement temperature $T$ in $\text{K}$ (`77.35` for `Nitrogen77K`, `87.30` for `Argon87K`, `273.15` for `CarbonDioxide273K`, or the fourth field of `Custom`).
+
+```moonbit
+let t_co2 = @sorption.CarbonDioxide273K.temperature_k() // 273.15 K
+```
+
+---
+
+### Isotherm Construction, Parsing & Hysteresis Splitting
+
+#### `Isotherm::new`
+
+```moonbit
+pub fn Isotherm::new(
+  rel_pressure : Array[Double],
+  quantity_mmol_g : Array[Double],
+  adsorbate~ : Adsorbate = Nitrogen77K,
+  branch? : IsothermBranch,
+  monotonic_tol~ : Double = 1.0e-4,
+) -> Isotherm raise SorptionError
+```
+
+Constructs a validated **single-branch** `Isotherm` from relative pressures $p/p_0 \in [0, 1]$ and adsorbed quantities in $\text{mmol/g}$.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `rel_pressure` | `Array[Double]` | required | Relative pressure sequence $p/p_0 \in [0, 1]$ (at least 2 points). |
+| `quantity_mmol_g` | `Array[Double]` | required | Non-negative adsorbed quantities ($\text{mmol/g}$), same length as `rel_pressure`. |
+| `adsorbate` | `Adsorbate` | `Nitrogen77K` | Probe gas physical parameters. |
+| `branch` | `IsothermBranch?` | `None` | Optional explicit branch (`Adsorption` or `Desorption`). When omitted, auto-inferred from monotonicity. |
+| `monotonic_tol` | `Double` | `1.0e-4` | Pressure-transducer jitter tolerance ($\ge 0$). Small reversals within `monotonic_tol` are tolerated cleanly before sorting into ascending $p/p_0$ order. |
+
+<Aside type="caution" title="Single-Branch Monotonicity & Transducer Jitter">
+  To prevent mixed adsorption + desorption hysteresis loops from being silently interleaved during sorting, `Isotherm::new` tracks running extrema (`run_max`, `run_min`) across the input sequence:
+  - **Auto-inference (`branch` omitted):** non-decreasing sequences (allowing jitter $p_i \ge \text{run\_max} - \text{monotonic\_tol}$) are tagged `Adsorption`; non-increasing sequences (allowing $p_i \le \text{run\_min} + \text{monotonic\_tol}$) are tagged `Desorption` and normalized to ascending $p/p_0$. Any reversal exceeding `monotonic_tol` in both directions raises `InvalidIsotherm`.
+  - **Explicit `branch`:** `Adsorption` rejects decreases exceeding `monotonic_tol`; `Desorption` rejects increases exceeding `monotonic_tol`.
+  - For full hysteresis loops, separate the branches first with `split_isotherm_branches`.
+</Aside>
+
+```moonbit
+let iso = @sorption.Isotherm::new(
+  [0.05, 0.10, 0.20, 0.30],
+  [3.5, 4.1, 4.9, 5.7],
+  adsorbate=@sorption.Nitrogen77K,
+  branch=@sorption.Adsorption,
+  monotonic_tol=1.0e-4,
+)
+```
+
+#### `Isotherm::from_cm3_stp_g`
+
+```moonbit
+pub fn Isotherm::from_cm3_stp_g(
+  rel_pressure : Array[Double],
+  quantity_cm3_stp_g : Array[Double],
+  adsorbate~ : Adsorbate = Nitrogen77K,
+  branch? : IsothermBranch,
+  monotonic_tol~ : Double = 1.0e-4,
+) -> Isotherm raise SorptionError
+```
+
+Constructs a validated `Isotherm` from adsorbed volumes in $\text{cm}^3\;\text{(STP)/g}$, converting to $\text{mmol/g}$ via:
+
+$$
+n\;(\text{mmol/g}) = V_{\text{STP}}\;(\text{cm}^3/\text{g}) \times \frac{1000.0}{\texttt{STP\_MOLAR\_VOL\_CM3}}
+$$
+
+Applies the same branch detection, `monotonic_tol` validation, and ascending normalization as `Isotherm::new`.
+
+```moonbit
+// Descending desorption branch in cm^3 (STP) / g -> auto-tagged Desorption & sorted ascending
+let des = @sorption.Isotherm::from_cm3_stp_g(
+  [0.99, 0.80, 0.50, 0.10],
+  [224.14, 195.0, 128.0, 22.414],
+)
+```
+
+#### `split_isotherm_branches`
+
+```moonbit
+pub fn split_isotherm_branches(
+  p_rel : Array[Double],
+  uptake : Array[Double],
+  adsorbate~ : Adsorbate = Nitrogen77K,
+  monotonic_tol~ : Double = 1.0e-4,
+) -> (Isotherm, Isotherm) raise SorptionError
+```
+
+Splits a full adsorption + desorption hysteresis loop (`p_rel` rising to a maximum $p/p_0$ and then falling, in $\text{mmol/g}$) into a validated `(adsorption, desorption)` pair.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `p_rel` | `Array[Double]` | required | Full hysteresis loop relative pressure sequence ($\ge 3$ points, $p/p_0 \in [0, 1]$). |
+| `uptake` | `Array[Double]` | required | Corresponding non-negative adsorbed quantities in $\text{mmol/g}$. |
+| `adsorbate` | `Adsorbate` | `Nitrogen77K` | Adsorbate attached to both output isotherms. |
+| `monotonic_tol` | `Double` | `1.0e-4` | Transducer jitter tolerance forwarded to `Isotherm::new` for each branch. |
+
+Edge cases:
+- The peak pressure point closes the `Adsorption` branch and starts the `Desorption` branch; if consecutive points share the peak pressure (within $10^{-12}$), `peak_first` closes adsorption and `peak_last` opens desorption cleanly.
+- Raises `InvalidIsotherm` if fewer than 3 points are supplied, if the peak occurs at the very first or very last index, or if either half violates branch monotonicity beyond `monotonic_tol`.
+
+```moonbit
+let p_loop = [0.05, 0.20, 0.50, 0.80, 0.99, 0.80, 0.50, 0.20]
+let q_loop = [3.2, 4.6, 7.1, 12.4, 15.0, 13.8, 9.5, 4.7]
+let (ads, des) = @sorption.split_isotherm_branches(p_loop, q_loop)
+```
+
+#### `parse_isotherm_xy`
+
+```moonbit
+pub fn parse_isotherm_xy(
+  text : String,
+  adsorbate~ : Adsorbate = Nitrogen77K,
+  is_cm3_stp_g~ : Bool = false,
+  branch? : IsothermBranch,
+  monotonic_tol~ : Double = 1.0e-4,
+) -> Isotherm raise SorptionError
+```
+
+Parses a 2-column `(p/p0, quantity)` CSV, TSV, semicolon-delimited, or whitespace-delimited single-branch isotherm text table. Automatically skips blank lines, comment lines starting with `#`, `!`, `;`, or `//`, and non-numeric header rows.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `text` | `String` | required | Two-column tabular text (extra columns after the first two are ignored). |
+| `adsorbate` | `Adsorbate` | `Nitrogen77K` | Probe gas properties. |
+| `is_cm3_stp_g` | `Bool` | `false` | When `true`, interprets column 2 as $\text{cm}^3\;\text{(STP)/g}$ and converts via `Isotherm::from_cm3_stp_g`; otherwise interprets directly as $\text{mmol/g}$. |
+| `branch` | `IsothermBranch?` | `None` | Optional explicit branch override. |
+| `monotonic_tol` | `Double` | `1.0e-4` | Monotonicity jitter tolerance forwarded to `Isotherm::new`. |
+
+```moonbit
+let iso = @sorption.parse_isotherm_xy(
+  "p/p0, n_mmol_g\n0.05, 3.1\n0.15, 4.2\n0.30, 5.4\n",
+  adsorbate=@sorption.Argon87K,
+  is_cm3_stp_g=false,
+)
+```
+
+#### `Isotherm::length`
+
+```moonbit
+pub fn Isotherm::length(self : Isotherm) -> Int32
+```
+
+Returns the number of $(p/p_0, n)$ points stored in the isotherm.
+
+```moonbit
+let n_pts = iso.length()
+```
+
+#### `Isotherm::quantity_cm3_stp_g`
+
+```moonbit
+pub fn Isotherm::quantity_cm3_stp_g(self : Isotherm) -> Array[Double]
+```
+
+Converts `self.quantity_mmol_g` into $\text{cm}^3\;\text{(STP)/g}$ by multiplying by `STP_MOLAR_VOL_CM3 / 1000.0` ($22.414$).
+
+```moonbit
+let v_stp = iso.quantity_cm3_stp_g()
+```
+
+#### `Isotherm::liquid_volume_cm3_g`
+
+```moonbit
+pub fn Isotherm::liquid_volume_cm3_g(self : Isotherm) -> Array[Double]
+```
+
+Converts `self.quantity_mmol_g` into equivalent liquid adsorbate volume ($\text{cm}^3/\text{g}$):
+
+$$
+V_{\text{liq}, i} = n_i \times 10^{-3} \, V_L
+$$
+
+```moonbit
+let v_liq = iso.liquid_volume_cm3_g()
+```
+
+---
+
+### Surface Area & Adsorption Isotherm Models
+
+#### `fit_bet`
+
+```moonbit
+pub fn fit_bet(
+  iso : Isotherm,
+  p_min~ : Double = 0.05,
+  p_max~ : Double = 0.30,
+  auto_rouquerol~ : Bool = true,
+) -> BetResult raise SorptionError
+```
+
+Fits the linearized Brunauer–Emmett–Teller (BET) equation over relative pressure $x = p/p_0$:
+
+$$
+\frac{x}{n(1 - x)} = \frac{1}{n_m C} + \frac{C - 1}{n_m C}\,x, \qquad S_{\text{BET}} = n_m \times 10^{-3} N_A \left(\sigma_m \times 10^{-18}\right)
+$$
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `iso` | `Isotherm` | required | Single-branch isotherm containing at least 2 points with $0 < p/p_0 < 1$ and $n > 0$. |
+| `p_min` | `Double` | `0.05` | Lower $p/p_0$ bound for fixed-window regression (`0 < p_min < p_max < 1`). |
+| `p_max` | `Double` | `0.30` | Upper $p/p_0$ bound for fixed-window regression and initial cap for Rouquerol auto-selection. |
+| `auto_rouquerol` | `Bool` | `true` | Enables automated 4-criterion ISO 9277 / Rouquerol (2007) window search. |
+
+<Aside type="note" title="ISO 9277 / Rouquerol (2007) 4-Criterion Auto-Selection">
+  When `auto_rouquerol = true`, `fit_bet` searches all contiguous windows in $O(n^2)$ time with zero inner-loop heap allocations via online Welford/Chan OLS updates and $O(1)$ prefix-count checks, selecting the highest-scoring window (`R^2 - 0.02 * eps4 + 1e-5 * count`) that passes all four consistency criteria:
+  1. **Positive energetics:** $C > 0$ and $n_m > 0$.
+  2. **Monotonic Rouquerol transform:** $n(1 - x)$ strictly increases across the entire selected window.
+  3. **Monolayer pressure inside window:** $p(n_m)$ (interpolated on the isotherm at $n = n_m$) lies within $[x_{\text{start}}, x_{\text{end}}]$.
+  4. **Self-consistent monolayer pressure:** $1 / (\sqrt{C} + 1)$ agrees with $p(n_m)$ within $20\%$.
+
+  The search explores down to arbitrarily low $p/p_0$ (crucial for microporous MOFs, zeolites, and activated carbons where $n(1-x)$ peaks below `0.05`), first capped at `p_max` (and then `0.55` if `p_max < 0.55`), preferring $\ge 4$, then $\ge 3$, then $\ge 2$ points. If no window passes all four criteria, it falls back to the fixed window `[p_min, p_max]` with `rouquerol_passed = false`.
+</Aside>
+
+```moonbit
+let bet_auto = @sorption.fit_bet(iso, auto_rouquerol=true)
+let bet_fixed = @sorption.fit_bet(iso, p_min=0.05, p_max=0.30, auto_rouquerol=false)
+```
+
+#### `fit_langmuir`
+
+```moonbit
+pub fn fit_langmuir(
+  iso : Isotherm,
+  p_min~ : Double = 0.05,
+  p_max~ : Double = 0.35,
+) -> LangmuirResult raise SorptionError
+```
+
+Fits the linearized Type-I Langmuir monolayer adsorption model over $p_{\min} \le p/p_0 \le p_{\max}$:
+
+$$
+\frac{x}{n} = \frac{1}{n_m b} + \frac{1}{n_m}\,x \implies n_m = \frac{1}{\text{slope}}, \quad b = \frac{\text{slope}}{\text{intercept}}
+$$
+
+and computes $S_L = n_m \times 10^{-3} N_A (\sigma_m \times 10^{-18})$. Raises `InvalidParameter` if `p_min >= p_max` or bounds are outside $(0, 1)$, and `FitFailed` if fewer than 2 points fall in the window or if slope or intercept is non-positive.
+
+```moonbit
+let lang = @sorption.fit_langmuir(iso, p_min=0.05, p_max=0.35)
+println("S_Langmuir = \{lang.surface_area_m2_g} m^2/g, b = \{lang.b_constant}")
+```
+
+#### `fit_freundlich`
+
+```moonbit
+pub fn fit_freundlich(
+  iso : Isotherm,
+  p_min~ : Double = 0.01,
+  p_max~ : Double = 0.80,
+) -> FreundlichResult raise SorptionError
+```
+
+Fits the empirical Freundlich power-law isotherm over $p_{\min} \le p/p_0 \le p_{\max}$ via ordinary least squares on the log–log transformation:
+
+$$
+n = K_F \left(\frac{p}{p_0}\right)^{1/n_F} \iff \ln n = \ln K_F + \frac{1}{n_F} \ln\!\left(\frac{p}{p_0}\right)
+$$
+
+Returns `FreundlichResult` with `k_f`, `n_inv` ($= 1/n_F$), and log–log `r_squared`. Raises `FitFailed` if fewer than 2 points lie within `[p_min, p_max]` or the regression is degenerate.
+
+```moonbit
+let fr = @sorption.fit_freundlich(iso, p_min=0.01, p_max=0.80)
+println("K_F = \{fr.k_f}, 1/n_F = \{fr.n_inv}, R^2 = \{fr.r_squared}")
+```
+
+#### `fit_sips`
+
+```moonbit
+pub fn fit_sips(
+  iso : Isotherm,
+  p_min~ : Double = 0.001,
+  p_max~ : Double = 0.90,
+) -> SipsResult raise SorptionError
+```
+
+Fits the 3-parameter nonlinear **Sips (Langmuir–Freundlich)** isotherm over $p_{\min} \le p/p_0 \le p_{\max}$ using multi-start bounded Levenberg–Marquardt nonlinear least squares (`@fit.fit_array`):
+
+$$
+q(x) = q_{\max}\,\frac{(K_s\,x)^{n_s}}{1 + (K_s\,x)^{n_s}}
+$$
+
+Implementation details & edge cases:
+- Requires at least **3** interior points in `[p_min, p_max]` (otherwise raises `FitFailed`).
+- Automatically initializes `q_max` and `k_s` from `fit_langmuir` (falling back to the half-uptake pressure point) and runs multi-start optimization across heterogeneity seeds $n_s \in \{1.0, 0.6, 1.8\}$ within physical bounds ($q_{\max} \in [10^{-9}, 10^6 q_{\max,\text{obs}}]$, $K_s \in [10^{-9}, 10^9]$, $n_s \in [0.05, 10.0]$), returning the lowest-$\chi^2$ fit.
+
+```moonbit
+let sips = @sorption.fit_sips(iso, p_min=0.001, p_max=0.90)
+println("q_max = \{sips.q_max_mmol_g} mmol/g, K_s = \{sips.k_s}, n_s = \{sips.n_s}")
+```
+
+---
+
+### Porosity, Thickness, t-Plot, BJH, DR & Gurvich Analysis
+
+#### `statistical_thickness_nm`
+
+```moonbit
+pub fn statistical_thickness_nm(
+  rel_pressure : Double,
+  model~ : ThicknessModel = HarkinsJura,
+) -> Double raise SorptionError
+```
+
+Computes the adsorbed multilayer statistical thickness $t$ ($\text{nm}$) at relative pressure `rel_pressure` ($0 < p/p_0 < 1$) using either `HarkinsJura` (default) or `Halsey`. Raises `InvalidParameter` if `rel_pressure` is outside $(0, 1)$ or non-finite.
+
+```moonbit
+let t_hj = @sorption.statistical_thickness_nm(0.50, model=@sorption.HarkinsJura)
+let t_hs = @sorption.statistical_thickness_nm(0.50, model=@sorption.Halsey)
+```
+
+#### `analyze_t_plot`
+
+```moonbit
+pub fn analyze_t_plot(
+  iso : Isotherm,
+  t_min_nm~ : Double = 0.35,
+  t_max_nm~ : Double = 0.50,
+  model~ : ThicknessModel = HarkinsJura,
+) -> TPlotResult raise SorptionError
+```
+
+Performs Lippens & de Boer **$t$-plot** analysis by regressing adsorbed liquid volume $V_{\text{liq}} = n \times 10^{-3} V_L$ ($\text{cm}^3/\text{g}$) against statistical thickness $t(p/p_0)$ ($\text{nm}$) over `t_min_nm <= t <= t_max_nm`:
+
+$$
+V_{\text{liq}}(t) = V_{\text{micro}} + 10^{-3}\,S_{\text{ext}}\,t
+$$
+
+where the intercept yields micropore volume $V_{\text{micro}}$ ($\text{cm}^3/\text{g}$) and `1000.0 * slope` yields external (non-microporous) surface area $S_{\text{ext}}$ ($\text{m}^2/\text{g}$). Raises `InvalidParameter` if `t_min_nm <= 0.0` or `t_min_nm >= t_max_nm`, and `FitFailed` if fewer than 2 points fall in the $t$-range.
+
+```moonbit
+let tp = @sorption.analyze_t_plot(
+  iso,
+  t_min_nm=0.35,
+  t_max_nm=0.50,
+  model=@sorption.HarkinsJura,
+)
+```
+
+#### `kelvin_radius_nm`
+
+```moonbit
+pub fn kelvin_radius_nm(
+  rel_pressure : Double,
+  adsorbate~ : Adsorbate = Nitrogen77K,
+) -> Double raise SorptionError
+```
+
+Computes the cylindrical Kelvin core radius $r_K$ ($\text{nm}$) for a hemispherical meniscus at relative pressure `rel_pressure` ($0 < p/p_0 < 1$):
+
+$$
+r_K\;(\text{nm}) = -\frac{2\,\gamma\,V_L \times 10^3}{R\,T\,\ln(p / p_0)}
+$$
+
+Raises `InvalidParameter` if `rel_pressure` is outside $(0, 1)$ or any adsorbate property is non-positive/non-finite.
+
+```moonbit
+let rk = @sorption.kelvin_radius_nm(0.75, adsorbate=@sorption.Nitrogen77K)
+```
+
+#### `bjh_pore_distribution`
+
+```moonbit
+pub fn bjh_pore_distribution(
+  iso : Isotherm,
+  p_min~ : Double = 0.35,
+  p_max~ : Double = 0.995,
+  model~ : ThicknessModel = HarkinsJura,
+) -> BjhResult raise SorptionError
+```
+
+Computes the **BJH (Barrett–Joyner–Halenda)** mesopore size distribution over `[p_min, p_max]` in **$O(n)$** time with exact cylindrical film-thinning correction.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `iso` | `Isotherm` | required | Single-branch isotherm (typically the desorption or adsorption branch across the capillary-condensation region). |
+| `p_min` | `Double` | `0.35` | Lower $p/p_0$ cutoff ($0 < p_{\min} < p_{\max} < 1$). |
+| `p_max` | `Double` | `0.995` | Upper $p/p_0$ cutoff. |
+| `model` | `ThicknessModel` | `HarkinsJura` | Statistical thickness correlation $t(p/p_0)$. |
+
+Stepping downward from the highest $p/p_0$ (largest pores emptying first) with cylindrical pore radius $r_p = r_K + t(p/p_0)$, each step $i$ removes the multilayer film-thinning contribution of all previously emptied larger pores $j < i$:
+
+$$
+V_{p,i} = Q_i\left(\Delta V_i - 10^{-3}\,\Delta t_i \sum_{j < i} c_{j,i}\,A_{p,j}\right), \qquad Q_i = \left(\frac{\bar{r}_{p,i}}{\bar{r}_{K,i} + \Delta t_i / 2}\right)^2, \qquad c_{j,i} = \frac{\bar{r}_{p,j} - \bar{t}_i}{\bar{r}_{p,j}}
+$$
+
+Because $p/p_0$ decreases strictly along the sweep, every previously emptied pore satisfies $\bar{r}_{p,j} > \bar{t}_i$ unconditionally, allowing the exact sum to be evaluated in $O(1)$ per step via two running accumulators:
+
+$$
+\sum_{j < i} c_{j,i}\,A_{p,j} = \left(\sum_{j < i} A_{p,j}\right) - \bar{t}_i \left(\sum_{j < i} \frac{A_{p,j}}{\bar{r}_{p,j}}\right)
+$$
+
+Step pore volumes are clamped at $0$, wall areas are $A_{p,i} = 2000\,V_{p,i} / \bar{r}_{p,i}$, and duplicate pressures within $10^{-14}$ are deduplicated before stepping. Returned arrays are reversed into **ascending** `pore_diameter_nm` order.
+
+```moonbit
+let bjh = @sorption.bjh_pore_distribution(
+  iso,
+  p_min=0.35,
+  p_max=0.995,
+  model=@sorption.HarkinsJura,
+)
+println("V_BJH = \{bjh.total_pore_volume_cm3_g} cm^3/g, A_BJH = \{bjh.total_pore_area_m2_g} m^2/g")
+```
+
+#### `fit_dubinin_radushkevich`
+
+```moonbit
+pub fn fit_dubinin_radushkevich(
+  iso : Isotherm,
+  p_min~ : Double = 1.0e-5,
+  p_max~ : Double = 0.05,
+  beta_affinity~ : Double = 0.33,
+) -> DrResult raise SorptionError
+```
+
+Fits the **Dubinin–Radushkevich (DR)** micropore-filling equation over $p_{\min} \le p/p_0 \le p_{\max}$:
+
+$$
+\ln V_{\text{liq}} = \ln V_0 - \left(\frac{R T}{\beta E_0}\right)^2 \ln^2\!\left(\frac{p_0}{p}\right)
+$$
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `iso` | `Isotherm` | required | Low-pressure isotherm containing at least 2 points in `[p_min, p_max]`. |
+| `p_min` | `Double` | `1.0e-5` | Lower $p/p_0$ bound. |
+| `p_max` | `Double` | `0.05` | Upper $p/p_0$ bound. |
+| `beta_affinity` | `Double` | `0.33` | Adsorbate affinity coefficient $\beta > 0$ relative to benzene (`0.33` for $\text{N}_2$, `0.35` for $\text{CO}_2$). |
+
+Extracts micropore volume $V_0 = \exp(\text{intercept})$ ($\text{cm}^3/\text{g}$) and characteristic adsorption energy $E_0 = \dfrac{10^{-3} R T}{\beta \sqrt{-\text{slope}}}$ ($\text{kJ/mol}$). Raises `FitFailed` if fewer than 2 points fall in the range or if the fitted slope is non-negative.
+
+```moonbit
+let dr = @sorption.fit_dubinin_radushkevich(
+  iso,
+  p_min=1.0e-5,
+  p_max=0.05,
+  beta_affinity=0.33,
+)
+println("V0 = \{dr.micropore_volume_cm3_g} cm^3/g, E0 = \{dr.characteristic_energy_kj_mol} kJ/mol")
+```
+
+#### `total_pore_volume_gurvich`
+
+```moonbit
+pub fn total_pore_volume_gurvich(
+  iso : Isotherm,
+  p_ref~ : Double = 0.99,
+) -> Double raise SorptionError
+```
+
+Estimates total pore volume $V_{\text{tot}}$ ($\text{cm}^3/\text{g}$) via the **Gurvich rule** by linearly interpolating `iso.quantity_mmol_g` at reference relative pressure `p_ref` (typically `0.95`–`0.99`) and converting to liquid adsorbate volume:
+
+$$
+V_{\text{tot}} = n(p_{\text{ref}}) \times 10^{-3}\,V_L
+$$
+
+Raises `InvalidParameter` if `p_ref` is outside $(0, 1)$, and `FitFailed` if `p_ref` lies outside the measured pressure span of `iso`.
+
+```moonbit
+let v_tot = @sorption.total_pore_volume_gurvich(iso, p_ref=0.99)
+```
+
+<Aside type="tip">
+  Visualize physisorption isotherms with highlighted BET windows via `@plot.render_isotherm_svg(iso, bet=bet)` and BJH mesopore size distributions via `@plot.render_bjh_svg(bjh)`.
+</Aside>

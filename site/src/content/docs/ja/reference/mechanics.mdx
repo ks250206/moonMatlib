@@ -1,0 +1,831 @@
+---
+title: mechanics — 単結晶弾性テンソル・引張力学解析
+description: ks250206/moonMatlib/mechanics パッケージの完全 API リファレンス。全 7 晶系対応の 6x6 Voigt 弾性スティフネステンソル、Born 力学安定性、Voigt-Reuss-Hill 多結晶弾性率、Pugh 延性比、Chen/Tian ビッカース硬度、Anderson 音速・デバイ温度、方位依存ヤング率・せん断弾性率・線圧縮率、リーマン・ニュートン 3D 極値探索、一軸引張応力ひずみ・Hollomon 加工硬化解析。
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**パッケージ:** `ks250206/moonMatlib/mechanics`
+
+`ks250206/moonMatlib/mechanics` は、**単結晶弾性テンソル解析**と**一軸引張応力–ひずみ力学解析**を Pure MoonBit で提供するパッケージです。全 7 晶系および等方性媒体の $6 \times 6$ Voigt 弾性スティフネステンソル構築、厳密な Born 力学安定性判定、Voigt–Reuss–Hill（VRH）多結晶平均弾性率、Chen・Tian 経験的ビッカース硬度予測、Anderson（1963）音速・デバイ温度、方位依存ヤング率・せん断弾性率・線圧縮率、2D 極座標異方性スライス、リーマン・ニュートン精密化付き 3D ヤング率極値探索、さらに $O(n)$ ゼロアロケーション弾性域自動検出を備えた引張解析および Hollomon 加工硬化フィットを網羅します。
+
+## 対応ターゲット・対応 OS
+
+| ターゲット | 対応 | 動作環境・備考 |
+| :--- | :---: | :--- |
+| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
+| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム（Pure MoonBit） |
+| **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
+| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
+
+<Aside type="note" title="Voigt 添字規約および単位系">
+  スティフネス成分 $C_{IJ}$ は **$\text{GPa}$** 単位で、標準 Voigt 対応（`0 -> 11`, `1 -> 22`, `2 -> 33`, `3 -> 23`, `4 -> 13`, `5 -> 12`）の対称 $6 \times 6$ 行優先 `FixedArray[Double]`（36 要素）として格納されます。コンプライアンス $S = C^{-1}$ は **$\text{GPa}^{-1}$** 単位であり、4 階テンソル成分とは $S_{ijkl} = S_{IJ} / (w_I w_J)$（垂直成分 $w_I = 1$、せん断成分 $w_I = 2$）で対応します。線圧縮率は **$\text{TPa}^{-1}$**（$1\;\text{GPa}^{-1} = 1000\;\text{TPa}^{-1}$）、引張応力は **$\text{MPa}$**、ひずみは **$\text{m}/\text{m}$**、弾性エネルギー密度（レジリエンス・靭性）は **$\text{MJ}\cdot\text{m}^{-3}$**（$1\;\text{MPa}\cdot 1\;\text{m}/\text{m} = 1\;\text{MJ}\cdot\text{m}^{-3}$）です。
+</Aside>
+
+## クイックスタート
+
+```moonbit
+fn main {
+  // 1. FCC 銅の立方晶スティフネステンソル（C11, C12, C44 [GPa]）
+  let cu = @mechanics.ElasticTensor::cubic(168.4, 121.4, 75.4)
+  let moduli = cu.polycrystalline_moduli() catch { _ => return }
+  let hv = moduli.vickers_hardness_gpa()
+  let ext = cu.young_extrema_gpa(n_samples=1000) catch { _ => return }
+  let ac = cu.acoustic_debye(8.96, 63.546) catch { _ => return }
+  println(
+    "Cu: B_H=\{moduli.bulk_hill_gpa} GPa, G_H=\{moduli.shear_hill_gpa} GPa, E_H=\{moduli.young_hill_gpa} GPa",
+  )
+  println(
+    "Cu: Pugh B/G=\{moduli.pugh_ratio} (ductile=\{moduli.is_ductile_pugh}), A^U=\{moduli.universal_anisotropy}, H_V(Tian)=\{hv.tian_gpa} GPa",
+  )
+  println(
+    "Cu: E_min=\{ext.e_min_gpa} GPa, E_max=\{ext.e_max_gpa} GPa, Theta_D=\{ac.debye_temp_k} K",
+  )
+
+  // 2. 一軸公称応力-ひずみ解析 + Hollomon 加工硬化フィッティング
+  let curve = @mechanics.StressStrainCurve::new(
+    [0.0, 0.0005, 0.001, 0.0015, 0.003, 0.005, 0.02, 0.06, 0.12, 0.18],
+    [0.0, 100.0, 200.0, 300.0, 355.0, 380.0, 440.0, 510.0, 560.0, 520.0],
+  ) catch {
+    _ => return
+  }
+  let props = @mechanics.analyze_tensile(curve) catch { _ => return }
+  let true_curve = @mechanics.engineering_to_true(curve) catch { _ => return }
+  let hol = @mechanics.fit_hollomon(true_curve, 0.015, 0.115) catch {
+    _ => return
+  }
+  println(
+    "Tensile: E=\{props.young_modulus_gpa} GPa, sigma_0.2=\{props.yield_strength_02_mpa} MPa, UTS=\{props.uts_mpa} MPa, n=\{hol.hardening_exponent_n}",
+  )
+}
+```
+
+---
+
+## エラー型
+
+### `MechanicsError`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) suberror MechanicsError {
+  InvalidTensor(String)
+  MechanicallyUnstable(String)
+  InvalidCurve(String)
+  InvalidParameter(String)
+}
+```
+
+| バリアント | 送出条件 |
+| :--- | :--- |
+| `InvalidTensor(String)` | 行列寸法が $6 \times 6$ でない、内部配列長が 36 でない、非有限要素、$10^{-6}\;\text{GPa}$ を超える非対称性、または対称固有値分解の失敗。 |
+| `MechanicallyUnstable(String)` | 特異なスティフネス行列（$C^{-1}$ 計算失敗または非有限）、Reuss/Hill 平均の分母ゼロ、`acoustic_debye` への Born 不安定結晶入力、または非正の方位コンプライアンス $1/E(\mathbf{n})$・$1/G(\mathbf{n}, \mathbf{m})$。 |
+| `InvalidCurve(String)` | 配列長不一致、データ点数不足（曲線・Hollomon は 2 点未満、引張解析は 3 点未満）、非有限値、ひずみの逆行減少、公称ひずみ $\le -1.0$、非正の UTS またはヤング率、オフセット耐力線との交点なし、Hollomon 窓内の非正真応力／真ひずみ。 |
+| `InvalidParameter(String)` | 0 以下または非有限の等方弾性率・密度・平均原子量・`offset_strain`・`elastic_max_strain`・Hollomon 区間（`strain_min <= 0.0` または `strain_max <= strain_min`）、`n_samples < 1`、`n_angles < 2`、ゼロ／非有限方向ベクトル、`directional_shear_gpa` の非直交方向、`young_polar_slice` の一次従属な面ベクトル、`acoustic_debye_from_structure` での空結晶構造。 |
+
+---
+
+## 定数
+
+`ks250206/moonMatlib/mechanics` は公開定数をエクスポートしません。内部の Anderson デバイ温度計算には 2019 SI 定義の厳密な物理定数（$h = 6.62607015 \times 10^{-34}\;\text{J}\cdot\text{s}$、$k_B = 1.380649 \times 10^{-23}\;\text{J}\cdot\text{K}^{-1}$、$N_A = 6.02214076 \times 10^{23}\;\text{mol}^{-1}$）を使用しています。
+
+---
+
+## 型リファレンス
+
+### `ElasticTensor`
+
+$\text{GPa}$ 単位の対称 $6 \times 6$ Voigt 弾性スティフネステンソル $C_{IJ}$。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct ElasticTensor {
+  c : FixedArray[Double]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `c` | `FixedArray[Double]` | $\text{GPa}$ | 行優先 36 要素の Voigt スティフネス行列（$C_{IJ} = \text{c}[6I + J]$）。 |
+
+### `ElasticModuli`
+
+`ElasticTensor::polycrystalline_moduli` が返す多結晶 Voigt–Reuss–Hill（VRH）弾性率・Pugh 延性指標・弾性異方性指標・Born 力学安定性。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct ElasticModuli {
+  bulk_voigt_gpa : Double
+  bulk_reuss_gpa : Double
+  bulk_hill_gpa : Double
+  shear_voigt_gpa : Double
+  shear_reuss_gpa : Double
+  shear_hill_gpa : Double
+  young_hill_gpa : Double
+  poisson_hill : Double
+  pugh_ratio : Double
+  is_ductile_pugh : Bool
+  universal_anisotropy : Double
+  zener_anisotropy : Double
+  born_stable : Bool
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `bulk_voigt_gpa` | `Double` | $\text{GPa}$ | Voigt 上限体積弾性率 $B_V$。 |
+| `bulk_reuss_gpa` | `Double` | $\text{GPa}$ | Reuss 下限体積弾性率 $B_R$。 |
+| `bulk_hill_gpa` | `Double` | $\text{GPa}$ | Hill 平均体積弾性率 $B_H = \tfrac{1}{2}(B_V + B_R)$。 |
+| `shear_voigt_gpa` | `Double` | $\text{GPa}$ | Voigt 上限せん断弾性率 $G_V$。 |
+| `shear_reuss_gpa` | `Double` | $\text{GPa}$ | Reuss 下限せん断弾性率 $G_R$。 |
+| `shear_hill_gpa` | `Double` | $\text{GPa}$ | Hill 平均せん断弾性率 $G_H = \tfrac{1}{2}(G_V + G_R)$。 |
+| `young_hill_gpa` | `Double` | $\text{GPa}$ | 多結晶 Hill ヤング率 $E_H = \dfrac{9 B_H G_H}{3 B_H + G_H}$。 |
+| `poisson_hill` | `Double` | 無次元 | 多結晶 Hill ポアソン比 $\nu_H = \dfrac{3 B_H - 2 G_H}{2(3 B_H + G_H)}$。 |
+| `pugh_ratio` | `Double` | 無次元 | Pugh 体積・せん断弾性率比 $B_H / G_H$。 |
+| `is_ductile_pugh` | `Bool` | — | Pugh 延性判定。`pugh_ratio > 1.75` で `true`（延性）、以下で `false`（脆性）。 |
+| `universal_anisotropy` | `Double` | 無次元 | Ranganathan–Ostoja-Starzewski 普遍弾性異方性指数 $A^U = 5(G_V / G_R) + (B_V / B_R) - 6 \ge 0$（等方性で `0.0`）。 |
+| `zener_anisotropy` | `Double` | 無次元 | 立方晶 Zener せん断異方性比 $A_Z = \dfrac{2 C_{44}}{C_{11} - C_{12}}$（$\lvert C_{11} - C_{12} \rvert < 10^{-15}$ で `0.0`）。 |
+| `born_stable` | `Bool` | — | 厳密 Born 力学安定性（$C_{IJ}$ の全 6 固有値が厳密に正のとき `true`）。 |
+
+### `VickersHardness`
+
+`ElasticModuli::vickers_hardness_gpa` が返す経験的ビッカース硬度予測結果。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct VickersHardness {
+  chen_gpa : Double
+  tian_gpa : Double
+  pugh_k : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `chen_gpa` | `Double` | $\text{GPa}$ | Chen et al. (2011) モデル予測硬度 $H_V^{\text{Chen}} = \max\!\left(0,\, 2(k^2 G_H)^{0.585} - 3\right)$。 |
+| `tian_gpa` | `Double` | $\text{GPa}$ | Tian et al. (2012) モデル予測硬度 $H_V^{\text{Tian}} = 0.92\,k^{1.137}\,G_H^{0.708}$（軟質金属でも負値にならない）。 |
+| `pugh_k` | `Double` | 無次元 | せん断・体積弾性率比 $k = G_H / B_H = 1 / \text{pugh\_ratio}$。 |
+
+### `AcousticProperties`
+
+`acoustic_debye` および `acoustic_debye_from_structure` が返す多結晶音速と Anderson（1963）弾性デバイ温度。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct AcousticProperties {
+  v_longitudinal_m_s : Double
+  v_transverse_m_s : Double
+  v_mean_m_s : Double
+  debye_temp_k : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `v_longitudinal_m_s` | `Double` | $\text{m}\cdot\text{s}^{-1}$ | 縦波（圧縮波）音速 $v_l = \sqrt{(B_H + \tfrac{4}{3} G_H)/\rho}$。 |
+| `v_transverse_m_s` | `Double` | $\text{m}\cdot\text{s}^{-1}$ | 横波（せん断波）音速 $v_t = \sqrt{G_H / \rho}$。 |
+| `v_mean_m_s` | `Double` | $\text{m}\cdot\text{s}^{-1}$ | Anderson 平均音速 $v_m = \left[\tfrac{1}{3}\left(\tfrac{2}{v_t^3} + \tfrac{1}{v_l^3}\right)\right]^{-1/3}$。 |
+| `debye_temp_k` | `Double` | $\text{K}$ | 弾性デバイ温度 $\Theta_D = \dfrac{h}{k_B}\left(\dfrac{3 n_{\text{atom}}}{4\pi}\right)^{1/3} v_m$。 |
+
+### `YoungExtrema`
+
+`ElasticTensor::young_extrema_gpa` が返す単結晶ヤング率の全方向最小・最大値および対応する単位結晶方位。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct YoungExtrema {
+  e_min_gpa : Double
+  dir_min : @crystal.Vec3
+  e_max_gpa : Double
+  dir_max : @crystal.Vec3
+  anisotropy_ratio : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `e_min_gpa` | `Double` | $\text{GPa}$ | 単位球面 $S^2$ 上の方位ヤング率大域最小値 $E_{\min}$。 |
+| `dir_min` | `@crystal.Vec3` | 単位ベクトル | $E_{\min}$ を与える単位方位ベクトル（反転対称 $\pm\mathbf{n}$ を除き一意）。 |
+| `e_max_gpa` | `Double` | $\text{GPa}$ | 単位球面 $S^2$ 上の方位ヤング率大域最大値 $E_{\max}$。 |
+| `dir_max` | `@crystal.Vec3` | 単位ベクトル | $E_{\max}$ を与える単位方位ベクトル。 |
+| `anisotropy_ratio` | `Double` | 無次元 | ヤング率異方性比 $E_{\max} / E_{\min} \ge 1.0$。 |
+
+### `StressStrainCurve`
+
+検証済みの一軸応力–ひずみデータセット（公称または真）。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct StressStrainCurve {
+  strain : Array[Double]
+  stress_mpa : Array[Double]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `strain` | `Array[Double]` | $\text{m}/\text{m}$ | 無次元一軸ひずみ（$\varepsilon_e$ または $\varepsilon_t$）。 |
+| `stress_mpa` | `Array[Double]` | $\text{MPa}$ | 一軸応力（$\sigma_e$ または $\sigma_t$）。 |
+
+### `TensileProperties`
+
+`analyze_tensile` が一軸公称応力–ひずみ曲線から抽出する引張機械特性。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct TensileProperties {
+  young_modulus_gpa : Double
+  yield_strength_02_mpa : Double
+  yield_strain : Double
+  uts_mpa : Double
+  uniform_elongation : Double
+  fracture_elongation : Double
+  toughness_mj_m3 : Double
+  resilience_mj_m3 : Double
+  elastic_r_squared : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `young_modulus_gpa` | `Double` | $\text{GPa}$ | 線形弾性域の OLS 傾きから求めたヤング率 $E$（$\text{slope}_{\text{MPa}} / 1000$）。 |
+| `yield_strength_02_mpa` | `Double` | $\text{MPa}$ | オフセット耐力 $\sigma_{0.2}$（デフォルト `offset_strain = 0.002`）。 |
+| `yield_strain` | `Double` | $\text{m}/\text{m}$ | オフセット耐力線との交点における全公称ひずみ。 |
+| `uts_mpa` | `Double` | $\text{MPa}$ | 引張強さ（最大公称応力）。 |
+| `uniform_elongation` | `Double` | $\text{m}/\text{m}$ | 一様伸び（UTS 時点の公称ひずみ）。 |
+| `fracture_elongation` | `Double` | $\text{m}/\text{m}$ | 破断伸び（最終点ひずみ `strain[n - 1]`）。 |
+| `toughness_mj_m3` | `Double` | $\text{MJ}\cdot\text{m}^{-3}$ | 靭性（`fracture_elongation` までの応力–ひずみ曲線の台形積分面積）。 |
+| `resilience_mj_m3` | `Double` | $\text{MJ}\cdot\text{m}^{-3}$ | レジリエンス係数（`yield_strain` までの台形積分面積）。 |
+| `elastic_r_squared` | `Double` | 無次元 | 弾性域線形回帰の決定係数 $R^2$。 |
+
+### `HollomonResult`
+
+`fit_hollomon` が返すべき乗則加工硬化パラメータ $\sigma_t = K \varepsilon_t^n$。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct HollomonResult {
+  strength_coeff_k_mpa : Double
+  hardening_exponent_n : Double
+  r_squared : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `strength_coeff_k_mpa` | `Double` | $\text{MPa}$ | Hollomon 強度係数 $K = \exp(\text{intercept})$。 |
+| `hardening_exponent_n` | `Double` | 無次元 | 加工硬化指数 $n$（Considère 条件より一様真ひずみ $\varepsilon_{t,\text{UTS}} \approx n$ に対応）。 |
+| `r_squared` | `Double` | 無次元 | $\ln\sigma_t$ 対 $\ln\varepsilon_t$ 線形回帰の決定係数 $R^2$。 |
+
+---
+
+## 関数・メソッドリファレンス
+
+### 弾性スティフネステンソル構築・参照
+
+全 7 晶系および等方性媒体をカバーしています。
+
+| 対称性・晶系 | 独立弾性定数数 | コンストラクタ |
+| :--- | :---: | :--- |
+| 等方性（Isotropic） | 2 ($K, G$) | `ElasticTensor::isotropic` |
+| 立方晶（Cubic） | 3 | `ElasticTensor::cubic` |
+| 六方晶（Hexagonal） | 5 | `ElasticTensor::hexagonal` |
+| 正方晶（高対称 $4/mmm$） | 6 | `ElasticTensor::tetragonal_high` |
+| 直方晶（Orthorhombic） | 9 | `ElasticTensor::orthorhombic` |
+| 単斜晶（$b$-unique Monoclinic） | 13 | `ElasticTensor::monoclinic` |
+| 三方晶・低対称正方晶 ($4/m$)・三斜晶（Triclinic） | 6–21 | `ElasticTensor::from_matrix` |
+
+#### `ElasticTensor::from_matrix`
+
+```moonbit
+pub fn ElasticTensor::from_matrix(
+  rows : Array[Array[Double]],
+) -> ElasticTensor raise MechanicsError
+```
+
+一般（三斜晶・三方晶・低対称正方晶・DFT 出力等）の $6 \times 6$ Voigt スティフネス行列 `rows`（$\text{GPa}$）から `ElasticTensor` を構築します。$6 \times 6$ 寸法・有限性・対称性（$\lvert C_{IJ} - C_{JI} \rvert \le 10^{-6}\;\text{GPa}$）を検証し、非対角成分を $\tfrac{1}{2}(C_{IJ} + C_{JI})$ で厳密対称化します。
+
+```moonbit
+let triclinic = @mechanics.ElasticTensor::from_matrix(mat_6x6_gpa)
+```
+
+#### `ElasticTensor::isotropic`
+
+```moonbit
+pub fn ElasticTensor::isotropic(
+  bulk_gpa : Double,
+  shear_gpa : Double,
+) -> ElasticTensor raise MechanicsError
+```
+
+体積弾性率 $K = \text{bulk\_gpa} > 0$ およびせん断弾性率 $G = \text{shear\_gpa} > 0$ から等方性弾性テンソルを構築します。
+
+$$
+C_{11} = K + \frac{4}{3}G, \qquad C_{12} = K - \frac{2}{3}G, \qquad C_{44} = G
+$$
+
+いずれかが 0 以下または非有限のとき `InvalidParameter` を送出します。
+
+```moonbit
+let glass = @mechanics.ElasticTensor::isotropic(36.9, 31.2)
+```
+
+#### `ElasticTensor::cubic`
+
+```moonbit
+pub fn ElasticTensor::cubic(
+  c11 : Double,
+  c12 : Double,
+  c44 : Double,
+) -> ElasticTensor
+```
+
+$(C_{11}, C_{12}, C_{44})$（$\text{GPa}$）から立方晶スティフネステンソルを構築します。立方晶のコーシー圧（Cauchy pressure）$P_C = C_{12} - C_{44}$ は `tensor.get(0, 1) - tensor.get(3, 3)` で直接得られます（金属結合では正、方向性共有結合では負）。
+
+```moonbit
+let si = @mechanics.ElasticTensor::cubic(165.7, 63.9, 79.6)
+let cauchy_pressure_gpa = si.get(0, 1) - si.get(3, 3) // -15.7 GPa（共有結合性）
+```
+
+#### `ElasticTensor::hexagonal`
+
+```moonbit
+pub fn ElasticTensor::hexagonal(
+  c11 : Double,
+  c12 : Double,
+  c13 : Double,
+  c33 : Double,
+  c44 : Double,
+) -> ElasticTensor
+```
+
+5 つの独立定数 $(C_{11}, C_{12}, C_{13}, C_{33}, C_{44})$（$\text{GPa}$）から六方晶スティフネステンソルを構築します（$C_{66} = \tfrac{1}{2}(C_{11} - C_{12})$ を自動設定）。
+
+```moonbit
+let ti = @mechanics.ElasticTensor::hexagonal(162.4, 92.0, 69.0, 180.7, 46.7)
+```
+
+#### `ElasticTensor::tetragonal_high`
+
+```moonbit
+pub fn ElasticTensor::tetragonal_high(
+  c11 : Double,
+  c12 : Double,
+  c13 : Double,
+  c33 : Double,
+  c44 : Double,
+  c66 : Double,
+) -> ElasticTensor
+```
+
+高対称正方晶（ラウエ群 $4/mmm$）の 6 独立定数 $(C_{11}, C_{12}, C_{13}, C_{33}, C_{44}, C_{66})$（$\text{GPa}$）からスティフネステンソルを構築します。
+
+```moonbit
+let tio2 = @mechanics.ElasticTensor::tetragonal_high(271.4, 178.0, 149.6, 484.0, 124.4, 194.8)
+```
+
+#### `ElasticTensor::orthorhombic`
+
+```moonbit
+pub fn ElasticTensor::orthorhombic(
+  c11 : Double,
+  c22 : Double,
+  c33 : Double,
+  c12 : Double,
+  c13 : Double,
+  c23 : Double,
+  c44 : Double,
+  c55 : Double,
+  c66 : Double,
+) -> ElasticTensor
+```
+
+直方晶の 9 独立定数（$\text{GPa}$）からスティフネステンソルを構築します。
+
+```moonbit
+let mg2sio4 = @mechanics.ElasticTensor::orthorhombic(
+  328.4, 199.8, 235.3, 63.9, 68.8, 73.8, 65.9, 81.2, 80.9,
+)
+```
+
+#### `ElasticTensor::monoclinic`
+
+```moonbit
+pub fn ElasticTensor::monoclinic(
+  c11 : Double,
+  c22 : Double,
+  c33 : Double,
+  c12 : Double,
+  c13 : Double,
+  c23 : Double,
+  c44 : Double,
+  c55 : Double,
+  c66 : Double,
+  c15 : Double,
+  c25 : Double,
+  c35 : Double,
+  c46 : Double,
+) -> ElasticTensor
+```
+
+標準 $b$-unique 単斜晶の 13 独立定数（結合項 $C_{15}, C_{25}, C_{35}, C_{46}$ を含む、$\text{GPa}$）からスティフネステンソルを構築します。
+
+```moonbit
+let mono = @mechanics.ElasticTensor::monoclinic(
+  210.0, 185.0, 195.0, 75.0, 68.0, 72.0,
+  60.0, 55.0, 62.0, -8.0, 5.0, -6.0, 4.0,
+)
+```
+
+#### `ElasticTensor::get`
+
+```moonbit
+pub fn ElasticTensor::get(self : ElasticTensor, i : Int32, j : Int32) -> Double
+```
+
+0 始まりの添字 `i, j`（`0..5`）に対応する Voigt スティフネス成分 $C_{ij}$（$\text{GPa}$）を返します（範囲外は `0.0`）。
+
+```moonbit
+let c11 = si.get(0, 0)
+let c44 = si.get(3, 3)
+```
+
+---
+
+### Born 安定性・コンプライアンス・多結晶 VRH 弾性率・ビッカース硬度
+
+#### `ElasticTensor::eigenvalues`
+
+```moonbit
+pub fn ElasticTensor::eigenvalues(
+  self : ElasticTensor,
+) -> Array[Double] raise MechanicsError
+```
+
+対称 $6 \times 6$ スティフネス行列 $C_{IJ}$ の 6 つの実固有値（$\text{GPa}$）を `@linalg.eigh` で算出し、昇順で返します。
+
+```moonbit
+let evals = si.eigenvalues()
+```
+
+#### `ElasticTensor::is_born_stable`
+
+```moonbit
+pub fn ElasticTensor::is_born_stable(
+  self : ElasticTensor,
+) -> Bool raise MechanicsError
+```
+
+Mouhat & Coudert（*Phys. Rev. B* **90**, 224104 (2014)）の普遍 **Born 力学安定性条件** を判定します。非零かつ全 6 固有値が $\lambda_k > 10^{-12} \max_{I,J}\lvert C_{IJ} \rvert$（正定値）を満たすときのみ `true` を返します。単斜晶・三斜晶を含む全 7 晶系で厳密に成立します。
+
+```moonbit
+let stable = si.is_born_stable()
+```
+
+#### `ElasticTensor::compliance`
+
+```moonbit
+pub fn ElasticTensor::compliance(
+  self : ElasticTensor,
+) -> FixedArray[Double] raise MechanicsError
+```
+
+`@linalg.inv` により厳密対称化された $6 \times 6$ Voigt コンプライアンス行列 $S = C^{-1}$（$\text{GPa}^{-1}$、36 要素行優先）を計算します。特異行列または非有限値が生じた場合は `MechanicallyUnstable` を送出します。
+
+```moonbit
+let s = si.compliance() // s[0] == S_11 [GPa^-1]
+```
+
+#### `ElasticTensor::polycrystalline_moduli`
+
+```moonbit
+pub fn ElasticTensor::polycrystalline_moduli(
+  self : ElasticTensor,
+) -> ElasticModuli raise MechanicsError
+```
+
+Voigt・Reuss・Hill 多結晶平均弾性率、Pugh 延性比（$B_H / G_H > 1.75$ で延性）、普遍弾性異方性 $A^U$、Zener 異方性 $A_Z$、Born 安定性を一括計算します。
+
+$$
+B_V = \frac{C_{11}+C_{22}+C_{33}+2(C_{12}+C_{23}+C_{13})}{9}, \qquad G_V = \frac{C_{11}+C_{22}+C_{33}-(C_{12}+C_{23}+C_{13})+3(C_{44}+C_{55}+C_{66})}{15}
+$$
+
+$$
+B_R = \frac{1}{S_{11}+S_{22}+S_{33}+2(S_{12}+S_{23}+S_{13})}, \qquad G_R = \frac{15}{4(S_{11}+S_{22}+S_{33})-4(S_{12}+S_{23}+S_{13})+3(S_{44}+S_{55}+S_{66})}
+$$
+
+$$
+B_H = \frac{B_V + B_R}{2}, \qquad G_H = \frac{G_V + G_R}{2}, \qquad E_H = \frac{9 B_H G_H}{3 B_H + G_H}, \qquad \nu_H = \frac{3 B_H - 2 G_H}{2(3 B_H + G_H)}
+$$
+
+$$
+A^U = 5\frac{G_V}{G_R} + \frac{B_V}{B_R} - 6, \qquad A_Z = \frac{2 C_{44}}{C_{11} - C_{12}}
+$$
+
+**エッジケース:** $C$ が特異または Reuss/Hill 分母が $10^{-18}$ 未満のとき `MechanicallyUnstable` を送出します。
+
+```moonbit
+let m = cu.polycrystalline_moduli()
+```
+
+#### `ElasticModuli::vickers_hardness_gpa`
+
+```moonbit
+pub fn ElasticModuli::vickers_hardness_gpa(
+  self : ElasticModuli,
+) -> VickersHardness
+```
+
+Hill 体積・せん断弾性率と $k = G_H / B_H$ から **Chen et al. (2011)** および **Tian et al. (2012)** の経験式で多結晶ビッカース硬度（$\text{GPa}$）を予測します。
+
+$$
+H_V^{\text{Chen}} = \max\!\left(0,\; 2\left(k^2 G_H\right)^{0.585} - 3\right), \qquad H_V^{\text{Tian}} = 0.92\,k^{1.137}\,G_H^{0.708}
+$$
+
+`bulk_hill_gpa <= 0.0` または `shear_hill_gpa <= 0.0`（あるいは非有限）の場合はすべて `0.0` を返します。
+
+```moonbit
+let hv = m.vickers_hardness_gpa()
+```
+
+---
+
+### 音速・Anderson デバイ温度
+
+#### `ElasticTensor::acoustic_debye`
+
+```moonbit
+pub fn ElasticTensor::acoustic_debye(
+  self : ElasticTensor,
+  density_g_cm3 : Double,
+  avg_atomic_mass_g_mol : Double,
+) -> AcousticProperties raise MechanicsError
+```
+
+バルク密度 $\rho$（$\text{g}\cdot\text{cm}^{-3}$）と 1 原子あたり平均原子量 $\bar{M}$（$\text{g}\cdot\text{mol}^{-1}$）から多結晶縦波・横波・平均音速（$\text{m}\cdot\text{s}^{-1}$）および **Anderson（1963）** 弾性デバイ温度（$\text{K}$）を算出します。
+
+$$
+v_t = \sqrt{\frac{G_H}{\rho}}, \qquad v_l = \sqrt{\frac{B_H + \frac{4}{3} G_H}{\rho}}, \qquad v_m = \left[\frac{1}{3}\left(\frac{2}{v_t^3} + \frac{1}{v_l^3}\right)\right]^{-1/3}, \qquad \Theta_D = \frac{h}{k_B}\left(\frac{3 N_A \rho}{4\pi \bar{M}}\right)^{1/3} v_m
+$$
+
+| 引数 | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `density_g_cm3` | `Double` | $\text{g}\cdot\text{cm}^{-3}$ | バルク質量密度 $\rho > 0$。 |
+| `avg_atomic_mass_g_mol` | `Double` | $\text{g}\cdot\text{mol}^{-1}$ | 1 原子あたり平均原子量 $\bar{M} = M_{\text{cell}} / N_{\text{atoms}} > 0$。 |
+
+**エッジケース:** 密度または原子量が 0 以下／非有限で `InvalidParameter`、Born 不安定または非正の $B_H, G_H$ で `MechanicallyUnstable` を送出します。
+
+```moonbit
+let ac = si.acoustic_debye(2.329, 28.0855)
+```
+
+#### `ElasticTensor::acoustic_debye_from_structure`
+
+```moonbit
+pub fn ElasticTensor::acoustic_debye_from_structure(
+  self : ElasticTensor,
+  structure : @crystal.CrystalStructure,
+) -> AcousticProperties raise MechanicsError
+```
+
+`@crystal.CrystalStructure` から理論密度（`structure.density_g_cm3()`）および占有率重み付き平均原子量（`unit_cell_molar_mass / sum(site.total_occupancy())`）を自動導出して `acoustic_debye` を呼び出します。占有サイトがない場合や非正の密度・質量では `InvalidParameter` を送出します。
+
+```moonbit
+let ac = si.acoustic_debye_from_structure(si_structure)
+```
+
+---
+
+### 方位依存異方性・2D 極座標スライス・3D 極値探索
+
+#### `ElasticTensor::directional_young_gpa`
+
+```moonbit
+pub fn ElasticTensor::directional_young_gpa(
+  self : ElasticTensor,
+  dir : @crystal.Vec3,
+) -> Double raise MechanicsError
+```
+
+正規化方位 $\mathbf{n} = \text{dir} / \lVert\text{dir}\rVert$ における単結晶方位ヤング率 $E(\mathbf{n})$（$\text{GPa}$）をゼロアロケーション対称 Voigt 縮約で厳密計算します。
+
+$$
+\frac{1}{E(\mathbf{n})} = \sum_{i,j,k,l=1}^{3} n_i n_j n_k n_l\, S_{ijkl} = \mathbf{v}(\mathbf{n})^{\mathsf{T}} S\, \mathbf{v}(\mathbf{n})
+$$
+
+ゼロ／非有限ベクトルで `InvalidParameter`、$1/E(\mathbf{n}) \le 10^{-18}$ で `MechanicallyUnstable` を送出します。
+
+```moonbit
+let e_100 = cu.directional_young_gpa(@crystal.Vec3::new(1.0, 0.0, 0.0))
+let e_111 = cu.directional_young_gpa(@crystal.Vec3::new(1.0, 1.0, 1.0))
+```
+
+#### `ElasticTensor::directional_shear_gpa`
+
+```moonbit
+pub fn ElasticTensor::directional_shear_gpa(
+  self : ElasticTensor,
+  dir_n : @crystal.Vec3,
+  dir_m : @crystal.Vec3,
+) -> Double raise MechanicsError
+```
+
+互いに直交するせん断面法線 `dir_n` とせん断方向 `dir_m` に対する単結晶方位せん断弾性率 $G(\mathbf{n}, \mathbf{m})$（$\text{GPa}$）を計算します。
+
+$$
+\frac{1}{G(\mathbf{n}, \mathbf{m})} = 4 \sum_{i,j,k,l=1}^{3} n_i m_j n_k m_l\, S_{ijkl}
+$$
+
+**エッジケース:** ゼロ／非有限ベクトル、または非直交（$\lvert\hat{\mathbf{n}} \cdot \hat{\mathbf{m}}\rvert > 10^{-6}$）で `InvalidParameter`、$1/G \le 10^{-18}$ で `MechanicallyUnstable` を送出します。
+
+```moonbit
+let g_110 = cu.directional_shear_gpa(
+  @crystal.Vec3::new(1.0, 1.0, 0.0),
+  @crystal.Vec3::new(-1.0, 1.0, 0.0),
+)
+```
+
+#### `ElasticTensor::directional_compressibility_tpa1`
+
+```moonbit
+pub fn ElasticTensor::directional_compressibility_tpa1(
+  self : ElasticTensor,
+  dir : @crystal.Vec3,
+) -> Double raise MechanicsError
+```
+
+静水圧下における方位 `dir` の線圧縮率 $\beta(\mathbf{n})$（$\text{TPa}^{-1}$）を計算します。異方性結晶における**負の線圧縮率（NLC）**方位の検出にも対応します。
+
+$$
+\beta(\mathbf{n}) = 1000 \sum_{i,j,k=1}^{3} S_{ijkk}\, n_i n_j \qquad \left[\text{TPa}^{-1}\right]
+$$
+
+```moonbit
+let beta_c = ti.directional_compressibility_tpa1(@crystal.Vec3::new(0.0, 0.0, 1.0))
+```
+
+#### `ElasticTensor::young_polar_slice`
+
+```moonbit
+pub fn ElasticTensor::young_polar_slice(
+  self : ElasticTensor,
+  plane_u : @crystal.Vec3,
+  plane_v : @crystal.Vec3,
+  n_angles~ : Int32 = 180,
+) -> (Array[Double], Array[Double]) raise MechanicsError
+```
+
+`(plane_u, plane_v)` が張る結晶面（Gram–Schmidt 正規直交化）内の方位ヤング率 $E(\theta)$ の 2D 極座標スライス `(angles_deg, young_gpa)`（$[0^{\circ}, 360^{\circ})$ の `n_angles` 点）を計算します。
+
+| 引数 | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `plane_u` | `@crystal.Vec3` | — | 面内基準方位（$\theta = 0^{\circ}$）。 |
+| `plane_v` | `@crystal.Vec3` | — | 結晶面を定義する第 2 の一次独立ベクトル。 |
+| `n_angles~` | `Int32` | `180` | 角度サンプル数（2 以上）。 |
+
+**エッジケース:** `n_angles < 2`、ゼロ／非有限ベクトル、または `plane_u` と `plane_v` が平行（$\lVert \mathbf{v}_\perp \rVert \le 10^{-12}$）な場合 `InvalidParameter` を送出します。
+
+```moonbit
+let (angles, e_vals) = cu.young_polar_slice(
+  @crystal.Vec3::new(1.0, 0.0, 0.0),
+  @crystal.Vec3::new(0.0, 1.0, 0.0),
+  n_angles=360,
+)
+```
+
+#### `ElasticTensor::young_extrema_gpa`
+
+```moonbit
+pub fn ElasticTensor::young_extrema_gpa(
+  self : ElasticTensor,
+  n_samples~ : Int32 = 1000,
+) -> YoungExtrema raise MechanicsError
+```
+
+単位球面 $S^2$ 上の単結晶ヤング率 $E(\mathbf{n})$ の大域最小・最大値を 3 段階で探索・精密化します。
+1. 13 本の厳密な高対称結晶方位（`[100]`, `[010]`, `[001]`, `[110]`, `[101]`, `[011]`, `[111]` および低対称晶向け符号変化）と、反転対称性 $E(-\mathbf{n}) = E(\mathbf{n})$ を活かした `n_samples` 点のフィボナッチ半球サンプリングを評価します。
+2. 最小側・最大側それぞれ最大 4 個の角度分離候補（反転を除き $15^{\circ}$ 以上離間）を選び、2D 接平面 Nelder–Mead シンプレックス法で局所最適化します。
+3. 解析勾配・解析ヘッセ行列を用いた **$S^2$ 上の減衰リーマン・ニュートン法**（六方晶等の円筒谷に対応する微小正則化 $10^{-13}\,\text{tr}(H)$ 付き）で $10^{-12}\;\text{rad}$ 未満の精度まで最終精密化します。
+
+| 引数 | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `n_samples~` | `Int32` | `1000` | フィボナッチ半球サンプル点数（1 以上）。 |
+
+**エッジケース:** `n_samples < 1` で `InvalidParameter`、非正コンプライアンスで `MechanicallyUnstable` を送出します。
+
+```moonbit
+let ext = ti.young_extrema_gpa(n_samples=1000)
+```
+
+---
+
+### 一軸引張応力–ひずみ解析
+
+#### `StressStrainCurve::new`
+
+```moonbit
+pub fn StressStrainCurve::new(
+  strain : Array[Double],
+  stress_mpa : Array[Double],
+) -> StressStrainCurve raise MechanicsError
+```
+
+同じ長さ・2 点以上・有限値をもつ `strain`（$\text{m}/\text{m}$）と `stress_mpa`（$\text{MPa}$）配列をコピー検証して `StressStrainCurve` を構築します。条件違反時は `InvalidCurve` を送出します。
+
+```moonbit
+let curve = @mechanics.StressStrainCurve::new(
+  [0.0, 0.001, 0.002, 0.005, 0.05],
+  [0.0, 200.0, 360.0, 410.0, 520.0],
+)
+```
+
+#### `engineering_to_true`
+
+```moonbit
+pub fn engineering_to_true(
+  curve : StressStrainCurve,
+) -> StressStrainCurve raise MechanicsError
+```
+
+体積一定塑性変形を仮定して公称応力–ひずみ $(\varepsilon_e, \sigma_e)$ を真応力–真ひずみ $(\varepsilon_t, \sigma_t)$ に変換します（くびれ開始／UTS まで有効）。
+
+$$
+\varepsilon_t = \ln(1 + \varepsilon_e), \qquad \sigma_t = \sigma_e (1 + \varepsilon_e)
+$$
+
+**エッジケース:** $1 + \varepsilon_e \le 0$ または非有限値を含む場合 `InvalidCurve` を送出します。
+
+```moonbit
+let true_curve = @mechanics.engineering_to_true(curve)
+```
+
+#### `analyze_tensile`
+
+```moonbit
+pub fn analyze_tensile(
+  curve : StressStrainCurve,
+  elastic_max_strain? : Double,
+  offset_strain~ : Double = 0.002,
+) -> TensileProperties raise MechanicsError
+```
+
+一軸公称応力–ひずみ曲線から全引張機械特性を抽出します。
+- **線形弾性域とヤング率 $E$**:
+  - `elastic_max_strain` 指定時は $\varepsilon \le \text{elastic\_max\_strain}$ の全点に OLS 直線フィットを行います。
+  - 省略時（`None`）は内部の **$O(n)$ ゼロアロケーション Welford/Chan オンライン回帰**（`auto_fit_elastic_region`）により、UTS の $70\%$ 以下の範囲で $R^2 \ge 0.9995$・局所傾き $\pm 5\%$・累積傾き $\pm 0.5\%$ を満たす最大線形区間を自動検出します（ノイズの多い実験データでは UTS の $40\%$ 以下へフォールバック）。
+- **オフセット耐力（$\sigma_{0.2}$）**: オフセット直線 $\sigma_{\text{off}}(\varepsilon) = E_{\text{MPa}}(\varepsilon - \varepsilon_{\text{offset}}) + \sigma_0$ と曲線の正確な線形補間交点を求めます。
+- **引張強さ・伸び**: 最大公称応力（`uts_mpa`）、一様伸び（`uniform_elongation`）、破断伸び（`fracture_elongation`）を抽出します。
+- **エネルギー密度**: `yield_strain` までの台形積分（`resilience_mj_m3`）および破断までの全積分（`toughness_mj_m3`）を $\text{MJ}\cdot\text{m}^{-3}$ 単位で計算します。
+
+| 引数 | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `curve` | `StressStrainCurve` | — | 3 点以上かつ単調非減少ひずみの公称応力–ひずみ曲線。 |
+| `elastic_max_strain?` | `Double` | `None` | 弾性域フィット上限ひずみ。省略時は $O(n)$ Welford 自動検出を使用。 |
+| `offset_strain~` | `Double` | `0.002` | 耐力算出用オフセット塑性ひずみ（`0.002` = 0.2% 耐力）。 |
+
+**エッジケース:** 非正／非有限の `offset_strain`・`elastic_max_strain` で `InvalidParameter`、3 点未満・ひずみ減少（$\varepsilon_i < \varepsilon_{i-1} - 10^{-12}$）・非正の UTS またはヤング率・オフセット耐力線との交点不在で `InvalidCurve` を送出します。
+
+```moonbit
+// O(n) Welford 弾性域自動検出 + 0.2% 耐力
+let props = @mechanics.analyze_tensile(curve)
+
+// 明示的弾性上限ひずみ + 0.1% 耐力
+let props_01 = @mechanics.analyze_tensile(
+  curve,
+  elastic_max_strain=0.0015,
+  offset_strain=0.001,
+)
+```
+
+#### `fit_hollomon`
+
+```moonbit
+pub fn fit_hollomon(
+  true_curve : StressStrainCurve,
+  strain_min : Double,
+  strain_max : Double,
+) -> HollomonResult raise MechanicsError
+```
+
+真応力–真ひずみ曲線の一様塑性域 $[\text{strain\_min}, \text{strain\_max}]$ に **Hollomon** べき乗則を両対数最小二乗フィットします。
+
+$$
+\sigma_t = K\,\varepsilon_t^n \quad\Longleftrightarrow\quad \ln\sigma_t = \ln K + n\ln\varepsilon_t
+$$
+
+| 引数 | 型 | 説明 |
+| :--- | :--- | :--- |
+| `true_curve` | `StressStrainCurve` | 真応力–真ひずみ曲線（通常 `engineering_to_true` の出力）。 |
+| `strain_min` | `Double` | 塑性真ひずみフィット下限（$> 0$）。 |
+| `strain_max` | `Double` | 塑性真ひずみフィット上限（`> strain_min`、通常 $\le \varepsilon_{t,\text{UTS}}$）。 |
+
+**エッジケース:** `strain_min <= 0.0` または `strain_max <= strain_min`（あるいは非有限）で `InvalidParameter`、窓内が 2 点未満または非正の応力／ひずみを含む場合 `InvalidCurve` を送出します。
+
+```moonbit
+let hol = @mechanics.fit_hollomon(true_curve, 0.02, 0.12)
+println("K = \{hol.strength_coeff_k_mpa} MPa, n = \{hol.hardening_exponent_n}, R^2 = \{hol.r_squared}")
+```
+
+<Aside type="tip" title="弾性異方性極座標プロット・応力–ひずみ曲線可視化">
+  `@plot.render_elastic_polar_svg(angles, e_vals, plane_label="(001)")` および `@plot.render_stress_strain_svg(curve, props)` により、単結晶ヤング率極座標プロットや 0.2% 耐力・UTS 注釈付き引張曲線を論文品質 SVG で出力できます。
+</Aside>

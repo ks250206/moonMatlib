@@ -1,4 +1,5 @@
 import {
+  "ks250206/moonMatlib/composition",
   "ks250206/moonScienceCore/matrix",
   "ks250206/moonScienceCore/linalg",
   "ks250206/moonScienceCore/spatial",

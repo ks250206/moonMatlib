@@ -1,6 +1,6 @@
 name = "ks250206/moonMatlib"
 
-version = "0.1.0"
+version = "0.2.0"
 
 readme = "README.md"
 
@@ -11,7 +11,14 @@ license = "MIT"
 keywords = [
   "materials-science",
   "crystallography",
-  "space-group",
+  "composition",
+  "thermodynamics",
+  "electrochemistry",
+  "optics",
+  "thermal-analysis",
+  "mechanics",
+  "sorption",
+  "materials-discovery",
   "xrd",
   "rietveld",
   "xps",
@@ -25,12 +32,12 @@ keywords = [
   "scientific-plotting",
 ]
 
-description = "Pure MoonBit materials science library: 230 space-group crystallography, XRD Rietveld/Le Bail/PDF/RSM, XRR/NRR, TEM, XPS, XAFS, Raman, EIS, AFM, SEM, and publication-quality plotting."
+description = "Pure MoonBit materials science library: composition & descriptors, N-D phase diagrams/Pourbaix/Ellingham, crystallography (230 space groups), XRD/XRR/TEM/XPS/XAFS/Raman/EIS/AFM/SEM, electrochemistry, optics/TMM, TGA/DSC, elasticity/tensile, BET/BJH sorption, Bayesian materials discovery, and publication-quality plotting."
 
 preferred_target = "wasm-gc"
 
 import {
-  "ks250206/moonScienceCore@0.1.0",
+  "ks250206/moonScienceCore@0.3.1",
   "moonbitlang/x@0.5.10",
   "riantr/moonbit_image@0.3.15",
 }

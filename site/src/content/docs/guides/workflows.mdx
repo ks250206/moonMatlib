@@ -1,11 +1,11 @@
 ---
 title: Practical Workflows & Recipes
-description: Eight end-to-end, copy-pasteable MoonBit workflows covering DFT crystallography, multi-phase Rietveld, XPS VAMAS deconvolution, FEFF EXAFS, XRR + 2D RSM, AFM + SEM microscopy, EIS + Raman, and Nature/ACS multi-panel figure export.
+description: Twelve end-to-end, copy-pasteable MoonBit workflows covering DFT crystallography, multi-phase Rietveld, XPS VAMAS deconvolution, FEFF EXAFS, XRR + 2D RSM, AFM + SEM microscopy, EIS + Raman, multi-panel Nature/ACS figures, composition/phase diagrams, electrochemistry/optics, thermal/mechanics/sorption, and Bayesian materials discovery.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-This guide is organized around real experimental and computational tasks ("I have a data file — how do I analyze and plot it?"). Every snippet below uses exact `moonMatlib` APIs and runs identically on **Native**, **Wasm-GC**, and **JavaScript**.
+This guide is organized around real experimental and computational tasks ("I have a data file — how do I analyze and plot it?"). Every snippet below uses exact `moonMatlib` v0.2.0 APIs and runs identically on **Native**, **Wasm-GC**, and **JavaScript**.
 
 <Aside type="tip" title="Reading files into String / Bytes">
   Each recipe accepts in-memory `String` or `Bytes` data so the same function works in browser Wasm apps and Native CLIs. On Native, read inputs with `@fs.read_file_to_string(path)` or `@fs.read_file_to_bytes(path)` from `moonbitlang/x/fs`.
@@ -682,4 +682,192 @@ fn export_publication_figure(
 }
 ```
 
-See [plot API Reference](/moonMatlib/reference/plot/) for all 19 `FigurePanel` variants, scientific text markup (`_{sub}`, `^{sup}`, `*{ital}`), and custom palettes.
+See [plot API Reference](/moonMatlib/reference/plot/) for all 30 `FigurePanel` variants, scientific text markup (`_{sub}`, `^{sup}`, `*{ital}`), chemical species helpers (`v02_species_markup`), and custom palettes.
+
+---
+
+## 9. Composition, Precursor Batching & Thermodynamic Stability (`composition` + `thermo`)
+
+**Goal**: Parse a perovskite oxide formula, evaluate Goldschmidt & Bartel tolerance factors, balance solid-state synthesis precursor masses, construct a binary convex hull to evaluate $E_{\text{hull}}$, and render a publication-ready hull SVG.
+
+```moonbit
+fn design_oxide_and_hull() -> String raise {
+  // 1. Parse target composition and check perovskite stability descriptors
+  let bto = @composition.Composition::parse("BaTiO3")
+  let r_ba = @composition.shannon_ionic_radius("Ba", 2, coordination=12).unwrap()
+  let r_ti = @composition.shannon_ionic_radius("Ti", 4, coordination=6).unwrap()
+  let r_o = @composition.shannon_ionic_radius("O", -2, coordination=6).unwrap()
+  let pf = @composition.perovskite_tolerance_factors(r_ba, r_ti, r_o, n_a=2.0)
+  println("BaTiO3: t=\{pf.goldschmidt_t}, tau=\{pf.bartel_tau}, stable=\{pf.is_stable_perovskite}")
+
+  // 2. Balance solid-state precursor masses for a 10 g batch (volatile C, O)
+  let batch = @composition.balance_precursors(
+    bto,
+    [
+      @composition.PrecursorSpec::new("BaCO3", "BaCO3", purity=0.995),
+      @composition.PrecursorSpec::new("TiO2", "TiO2", purity=0.999),
+    ],
+    10.0,
+    volatile_elements=["C", "O"],
+  )
+  println("Total batch mass: \{batch.total_batch_mass_g} g")
+
+  // 3. Build a Li-O binary convex hull and query E_above_hull
+  let pd = @thermo.PhaseDiagram::build([
+    @thermo.PhaseEntry::new("Li", "Li", 0.0),
+    @thermo.PhaseEntry::new("O2", "O", 0.0),
+    @thermo.PhaseEntry::new("Li2O", "Li2O", -2.07),
+    @thermo.PhaseEntry::new("Li2O2", "Li2O2", -1.65),
+    @thermo.PhaseEntry::new("LiO2", "LiO2", -0.95),
+  ])
+  let stab = pd.evaluate(@thermo.PhaseEntry::new("LiO2_cand", "LiO2", -0.82))
+  println("LiO2 candidate: E_hull=\{stab.e_above_hull_ev_atom} eV/atom, stable=\{stab.is_stable}")
+
+  // 4. Render binary convex hull SVG (raises PlotError on non-binary input)
+  @plot.render_binary_hull_svg(pd, preset=@plot.NatureSingle, title="Li–O Convex Hull")
+}
+```
+
+See [composition API Reference](/moonMatlib/reference/composition/) and [thermo API Reference](/moonMatlib/reference/thermo/) for 132-feature Magpie vectors, ternary Gibbs diagrams, battery voltage profiles, Pourbaix $E$–pH diagrams, and Ellingham equilibria.
+
+---
+
+## 10. Battery $dQ/dV$ / Tafel Kinetics & Optical Tauc Bandgap (`electrochem` + `optics`)
+
+**Goal**: Compute Savitzky–Golay differential capacity $dQ/dV$ from a galvanostatic half-cycle, fit an electrocatalytic Tafel slope & exchange current density, extract a semiconductor optical bandgap via Tauc analysis, and render all three SVG figures.
+
+```moonbit
+fn analyze_electrochem_and_optics(
+  voltage_v : Array[Double],
+  capacity_mah_g : Array[Double],
+  eta_v : Array[Double],
+  j_ma_cm2 : Array[Double],
+  photon_ev : Array[Double],
+  alpha_cm1 : Array[Double],
+) -> (String, String, String) raise {
+  // 1. Differential capacity dQ/dV from galvanostatic discharge/charge
+  let half = @electrochem.HalfCycle::new(voltage_v, capacity_mah_g)
+  let dqdv = @electrochem.compute_dqdv(half, voltage_step_v=0.005, smooth_window=9)
+  println("dQ/dV redox peaks (V): \{dqdv.peak_voltages_v}")
+
+  // 2. Electrocatalysis Tafel regression
+  let tafel = @electrochem.fit_tafel(eta_v, j_ma_cm2, log_j_min=0.0, log_j_max=1.5)
+  println("Tafel slope = \{tafel.tafel_slope_mv_dec} mV/dec, j0 = \{tafel.exchange_current_density} mA/cm^2")
+
+  // 3. Direct-allowed Tauc optical bandgap
+  let tauc = @optics.fit_tauc_bandgap(
+    photon_ev,
+    alpha_cm1,
+    transition=@optics.DirectAllowed,
+  )
+  println("Optical Eg = \{tauc.bandgap_ev} +/- \{tauc.bandgap_esd_ev} eV (R^2=\{tauc.r_squared})")
+
+  let svg_dqdv = @plot.render_dqdv_svg(dqdv, title="NMC811 d*{Q}/d*{V}")
+  let svg_tafel = @plot.render_tafel_svg(eta_v, j_ma_cm2, tafel, title="OER Tafel Kinetics")
+  let svg_tauc = @plot.render_tauc_svg(tauc, title="ZnO Direct Tauc")
+  (svg_dqdv, svg_tafel, svg_tauc)
+}
+```
+
+See [electrochem API Reference](/moonMatlib/reference/electrochem/) and [optics API Reference](/moonMatlib/reference/optics/) for GITT diffusivity, Dunn capacitive separation, Kramers–Kronig transforms, and multilayer TMM fitting.
+
+---
+
+## 11. Thermal TGA/DSC, Elastic Anisotropy & Porous BET/BJH (`thermal` + `mechanics` + `sorption`)
+
+**Goal**: Detect TGA mass-loss steps, verify Born stability and directional Young's modulus of a cubic crystal, evaluate tensile properties, extract Rouquerol-consistent BET surface area & BJH mesopore size distribution, and render publication SVGs.
+
+```moonbit
+fn analyze_thermal_mechanics_sorption(
+  tga_xy : String,
+  iso_xy : String,
+) -> (String, String, String) raise {
+  // 1. TGA/DTG decomposition step analysis
+  let tga_curve = @thermal.parse_tga_xy(tga_xy, 10.0)
+  let tga_res = @thermal.analyze_tga(tga_curve, smooth_window=9, min_step_loss_pct=2.0)
+  println("TGA steps=\{tga_res.steps.length()}, total loss=\{tga_res.total_mass_loss_pct}%")
+
+  // 2. Single-crystal elasticity: Cu cubic tensor -> Born stability, VRH moduli, (001) polar slice
+  let c_cu = @mechanics.ElasticTensor::cubic(168.4, 121.4, 75.4)
+  let stable = c_cu.is_born_stable()
+  let moduli = c_cu.polycrystalline_moduli()
+  let (angles, e_gpa) = c_cu.young_polar_slice(
+    @crystal.Vec3::new(1.0, 0.0, 0.0),
+    @crystal.Vec3::new(0.0, 1.0, 0.0),
+    n_angles=180,
+  )
+  println("Cu Born stable=\{stable}, B_H=\{moduli.bulk_hill_gpa} GPa, E_H=\{moduli.young_hill_gpa} GPa")
+
+  // 3. N2 77 K physisorption -> Rouquerol BET + BJH mesopore size distribution
+  let iso = @sorption.parse_isotherm_xy(iso_xy, adsorbate=@sorption.Nitrogen77K)
+  let bet = @sorption.fit_bet(iso, auto_rouquerol=true)
+  let bjh = @sorption.bjh_pore_distribution(iso)
+  println("S_BET=\{bet.surface_area_m2_g} m^2/g (Rouquerol=\{bet.rouquerol_passed}), V_pore=\{bjh.total_pore_volume_cm3_g} cm^3/g")
+
+  let svg_tga = @plot.render_tga_svg(tga_curve, tga_res, title="TGA / DTG")
+  let svg_polar = @plot.render_elastic_polar_svg(angles, e_gpa, plane_label="(001)", title="Cu (001) Young's Modulus")
+  let svg_bjh = @plot.render_bjh_svg(bjh, title="BJH Pore Size Distribution")
+  (svg_tga, svg_polar, svg_bjh)
+}
+```
+
+See [thermal](/moonMatlib/reference/thermal/), [mechanics](/moonMatlib/reference/mechanics/), and [sorption](/moonMatlib/reference/sorption/) references for DSC $T_g$, Kissinger/FWO/KAS kinetics, tensile/Hollomon plasticity, $t$-plot micropores, and Dubinin–Radushkevich fits.
+
+---
+
+## 12. Closed-Loop Bayesian Materials Discovery & Pareto Front (`discovery`)
+
+**Goal**: Given measured compositions and candidate compositions, rank the next experiment via Magpie-featurized Gaussian Process Bayesian Optimization (`ExpectedImprovement`), extract the 2D multi-objective Pareto front with hypervolume, and render the Pareto SVG.
+
+```moonbit
+fn run_materials_discovery() -> String raise {
+  // 1. Observed training compositions + property measurements
+  let observed = [
+    (@composition.Composition::parse("LiCoO2"), 155.0),
+    (@composition.Composition::parse("LiNi0.8Mn0.1Co0.1O2"), 205.0),
+    (@composition.Composition::parse("LiNi0.5Mn0.3Co0.2O2"), 172.0),
+    (@composition.Composition::parse("LiFePO4"), 162.0),
+  ]
+  let candidates = [
+    @composition.Composition::parse("LiNi0.9Mn0.05Co0.05O2"),
+    @composition.Composition::parse("LiNi0.6Mn0.2Co0.2O2"),
+    @composition.Composition::parse("LiMn2O4"),
+  ]
+
+  // 2. Suggest next composition using Expected Improvement acquisition
+  let suggestion = @discovery.suggest_next_composition(
+    observed,
+    candidates,
+    maximize=true,
+    acquisition=@discovery.ExpectedImprovement(0.01),
+  )
+  println("Next recommended candidate: \{suggestion.best_label} (idx=\{suggestion.best_index})")
+
+  // 3. Multi-objective Pareto front extraction & visualization
+  let objectives = [
+    [155.0, 0.96],
+    [205.0, 0.84],
+    [172.0, 0.92],
+    [162.0, 0.98],
+    [188.0, 0.89],
+  ]
+  let labels = ["LCO", "NMC811", "NMC532", "LFP", "NMC622"]
+  let pareto = @discovery.extract_pareto_front(
+    objectives,
+    labels,
+    maximize=[true, true],
+    ref_point=[140.0, 0.75],
+  )
+  println("Pareto optimal: \{pareto.front_labels}, HV=\{pareto.hypervolume}")
+
+  @plot.render_pareto_svg(
+    objectives,
+    pareto,
+    x_label="Specific Capacity (mAh g^{-1})",
+    y_label="Retention (100 cyc)",
+    title="Cathode Pareto Front",
+  )
+}
+```
+
+See [discovery API Reference](/moonMatlib/reference/discovery/) for structure featurization (`featurize_structure`), PCA (`fit_pca`), GP cross-validation (`cross_validate_gp`), and continuous simplex optimization (`optimize_composition_simplex`, `optimize_composition_pareto`).

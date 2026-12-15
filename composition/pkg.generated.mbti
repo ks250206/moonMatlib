@@ -1,0 +1,143 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "ks250206/moonMatlib/composition"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn balance_precursors(Composition, Array[PrecursorSpec], Double, volatile_elements? : Array[String]) -> BatchResult raise CompositionError
+
+pub fn guess_oxidation_states(Composition, max_results? : Int32, allow_mixed_valence? : Bool) -> Array[OxidationGuess]
+
+pub fn hea_descriptors(Composition) -> HeaDescriptors raise CompositionError
+
+pub fn is_charge_balanced(Composition, Array[(String, Double)], tol? : Double) -> Bool
+
+pub fn lookup_element_property(String) -> ElementProperty raise CompositionError
+
+pub fn lookup_element_property_by_z(Int32) -> ElementProperty raise CompositionError
+
+pub fn magpie_features(Composition) -> MagpieFeatures raise CompositionError
+
+pub fn perovskite_tolerance_factors(Double, Double, Double, n_a? : Double) -> PerovskiteFactors raise CompositionError
+
+pub fn shannon_ionic_radius(String, Int32, coordination? : Int32) -> Double?
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror CompositionError {
+  InvalidFormula(String)
+  UnknownElement(String)
+  InvalidAmount(String)
+  UnbalancedBatch(String)
+  InvalidParameter(String)
+}
+
+// Types and methods
+#derive(@debug.Debug)
+pub struct BatchResult {
+  target_mass_g : Double
+  target_moles : Double
+  precursor_masses_g : Array[(String, Double)]
+  precursor_moles : Array[(String, Double)]
+  total_batch_mass_g : Double
+  volatile_loss_pct : Double
+  residual_norm : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub struct Composition {
+  // private fields
+}
+pub fn Composition::add(Self, Self) -> Self
+pub fn Composition::almost_equals(Self, Self, tol? : Double) -> Bool
+pub fn Composition::amount(Self, String) -> Double
+pub fn Composition::anonymous_formula(Self) -> String
+pub fn Composition::atomic_fraction(Self, String) -> Double
+pub fn Composition::atomic_fractions(Self) -> Array[(String, Double)]
+pub fn Composition::blend(Self, Self, Double) -> Self raise CompositionError
+pub fn Composition::contains(Self, String) -> Bool
+pub fn Composition::elements(Self) -> Array[String]
+pub fn Composition::entries(Self) -> Array[(String, Double)]
+pub fn Composition::fractional_composition(Self) -> Self
+pub fn Composition::from_amounts(Array[(String, Double)]) -> Self raise CompositionError
+pub fn Composition::from_atomic_fractions(Array[(String, Double)]) -> Self raise CompositionError
+pub fn Composition::from_weight_fractions(Array[(String, Double)]) -> Self raise CompositionError
+pub fn Composition::hill_formula(Self) -> String
+pub fn Composition::markup_formula(Self) -> String
+pub fn Composition::mean_atomic_weight(Self) -> Double
+pub fn Composition::molar_mass(Self) -> Double
+pub fn Composition::num_elements(Self) -> Int32
+pub fn Composition::parse(String) -> Self raise CompositionError
+pub fn Composition::reduced_composition(Self) -> (Self, Double)
+pub fn Composition::reduced_formula(Self) -> String
+pub fn Composition::scale(Self, Double) -> Self raise CompositionError
+pub fn Composition::substitute(Self, String, String, Double) -> Self raise CompositionError
+pub fn Composition::total_atoms(Self) -> Double
+pub fn Composition::weight_fraction(Self, String) -> Double
+pub fn Composition::weight_fractions(Self) -> Array[(String, Double)]
+
+#derive(Eq, @debug.Debug)
+pub struct ElementProperty {
+  z : Int32
+  symbol : String
+  atomic_weight : Double
+  covalent_radius_angstrom : Double
+  metallic_radius_angstrom : Double?
+  pauling_electronegativity : Double?
+  valence_electrons : Int32
+  group : Int32
+  period : Int32
+  mendeleev_number : Int32
+  melting_point_k : Double?
+  first_ionization_ev : Double?
+  common_oxidation_states : Array[Int32]
+  ionic_radius_6coord_angstrom : Double?
+}
+
+#derive(Eq, @debug.Debug)
+pub struct HeaDescriptors {
+  delta_s_mix_j_mol_k : Double
+  delta_s_mix_over_r : Double
+  vec : Double
+  atomic_size_mismatch_pct : Double
+  electronegativity_mismatch : Double
+  mean_radius_angstrom : Double
+  mean_melting_point_k : Double
+}
+
+#derive(@debug.Debug)
+pub struct MagpieFeatures {
+  names : Array[String]
+  values : Array[Double]
+  missing_properties : Array[String]
+}
+
+#derive(Eq, @debug.Debug)
+pub struct OxidationGuess {
+  states : Array[(String, Double)]
+  score : Double
+  is_mixed_valence : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub struct PerovskiteFactors {
+  goldschmidt_t : Double
+  octahedral_mu : Double
+  bartel_tau : Double
+  is_stable_perovskite : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub struct PrecursorSpec {
+  name : String
+  formula : Composition
+  purity : Double
+  excess_fraction : Double
+}
+pub fn PrecursorSpec::new(String, String, purity? : Double, excess_fraction? : Double) -> Self raise CompositionError
+
+// Type aliases
+
+// Traits

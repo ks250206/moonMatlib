@@ -309,6 +309,30 @@ pub fn CrystalStructure::unit_cell_composition(
 }
 
 ///|
+/// Returns the unit-cell `@composition.Composition` by summing elemental occupancies
+/// across all symmetry-expanded sites (handling partial occupancies and mixed sites cleanly).
+pub fn CrystalStructure::composition(
+  self : CrystalStructure,
+  tol~ : Double = 1.0e-4,
+) -> @composition.Composition raise CrystalError {
+  let counts = self.unit_cell_composition(tol~)
+  let amounts : Array[(String, Double)] = []
+  counts.each(fn(sym, amt) { if amt > 0.0 { amounts.push((sym, amt)) } })
+  if amounts.is_empty() {
+    raise InvalidStructure(
+      "crystal structure '\{self.name}' has no positively occupied sites",
+    )
+  }
+  @composition.Composition::from_amounts(amounts) catch {
+    @composition.UnknownElement(msg) => raise InvalidElement(msg)
+    @composition.InvalidFormula(msg)
+    | @composition.InvalidAmount(msg)
+    | @composition.UnbalancedBatch(msg)
+    | @composition.InvalidParameter(msg) => raise InvalidStructure(msg)
+  }
+}
+
+///|
 /// Molar mass of one conventional unit cell (g/mol).
 pub fn CrystalStructure::unit_cell_molar_mass(
   self : CrystalStructure,

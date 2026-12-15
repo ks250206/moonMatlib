@@ -1,6 +1,6 @@
 ---
 title: crystal — 空間群・Wyckoff・ADP・DFT入出力
-description: ks250206/moonMatlib/crystal パッケージの全 23 構造体・列挙型、CrystalError、130 関数/メソッドを網羅する完全 API リファレンス。格子・逆格子、厳密有理数 SymOp、全 230 空間群 / 530 ITC セッティング、全 3,467 Wyckoff 位置、異方性温度因子 AnisoU、Niggli 簡約・P1 空間群自動判定、結晶化学（多面体歪み・BVS）、CIF / POSCAR / QE / EXTXYZ 入出力。
+description: ks250206/moonMatlib/crystal パッケージの全 23 構造体・列挙型、CrystalError、132 関数/メソッドを網羅する完全 API リファレンス。格子・逆格子、厳密有理数 SymOp、全 230 空間群 / 530 ITC セッティング、全 3,467 Wyckoff 位置、異方性温度因子 AnisoU、Niggli 簡約・P1 空間群自動判定、結晶化学（多面体歪み・BVS）、Composition 連携、CIF / POSCAR / QE / EXTXYZ 入出力。
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -9,8 +9,8 @@ import { Aside } from '@astrojs/starlight/components';
 
 - **パッケージ:** `ks250206/moonMatlib/crystal`
 - **慣用エイリアス:** `@crystal`
-- **主な依存:** `ks250206/moonScienceCore`（`matrix`, `linalg`, `spatial`）、`moonbitlang/x/rational`
-- **公開 API 総数:** 23 構造体・列挙型、1 エラー型（`CrystalError`）、1 定数（`spacegroup_table`）、130 関数・メソッド（および `Vec3` に対する `Add` / `Sub` / `Neg` トレイト実装）
+- **主な依存:** `ks250206/moonMatlib/composition`、`ks250206/moonScienceCore`（`matrix`, `linalg`, `spatial`）、`moonbitlang/x/rational`
+- **公開 API 総数:** 23 構造体・列挙型、1 エラー型（`CrystalError`）、1 定数（`spacegroup_table`）、132 関数・メソッド（および `Vec3` に対する `Add` / `Sub` / `Neg` トレイト実装）
 
 ### 対応ターゲット・対応 OS
 
@@ -1255,6 +1255,7 @@ pub fn CrystalStructure::expanded_sites(self : CrystalStructure, tol~ : Double =
 pub fn CrystalStructure::validate_occupancies(self : CrystalStructure, tol~ : Double = 1.0e-4) -> Unit raise CrystalError
 pub fn CrystalStructure::num_sites(self : CrystalStructure, tol~ : Double = 1.0e-4) -> Int32
 pub fn CrystalStructure::unit_cell_composition(self : CrystalStructure, tol~ : Double = 1.0e-4) -> Map[String, Double]
+pub fn CrystalStructure::composition(self : CrystalStructure, tol~ : Double = 1.0e-4) -> @composition.Composition raise CrystalError
 pub fn CrystalStructure::unit_cell_molar_mass(self : CrystalStructure, tol~ : Double = 1.0e-4) -> Double
 pub fn CrystalStructure::density_g_cm3(self : CrystalStructure, tol~ : Double = 1.0e-4) -> Double
 
@@ -1282,6 +1283,7 @@ pub fn CrystalStructure::coordination_number(
   - **軌道レベル無秩序マージ:** 同一軌道位置に重なる別個の非対称単位エントリを 1 つの混合占有サイトへ自動統合し、`b_iso` および回転済み `aniso_u` を占有率加重ブレンドします。
 - `validate_occupancies(tol~)` — 展開（および無秩序マージ）後の全サイトで総占有率が `1.0 + 1e-3` を超えないことを検証し、超過時は `InvalidStructure` を送出します。
 - `num_sites(tol~)`, `unit_cell_composition(tol~)`, `unit_cell_molar_mass(tol~)`, `density_g_cm3(tol~)` — 慣用単位胞サイト数、元素別化学量論マップ、単位胞モル質量（$\text{g/mol}$）、および理論結晶密度 $\rho = M_{\text{cell}} / (N_A V_{\text{cell}} \times 10^{-24})$（$\text{g/cm}^3$）。
+- `CrystalStructure::composition(tol~)` *（v0.2.0 新規）* — 展開単位胞の化学量論（`unit_cell_composition(tol~)`）を型安全な `@composition.Composition`（`ks250206/moonMatlib/composition`）へ直接変換します。化学式整形、酸化数推定、Magpie / HEA 記述子、固相合成前駆体秤量、熱力学相図（`thermo`）、材料探索特徴量化（`discovery`）とシームレスに連携できます。正の占有率を持つサイトが存在しない場合や不正組成時は `InvalidStructure`、未知元素時は `InvalidElement` を送出します。
 - `neighbors(site_index, radius, tol~)` / `coordination_number(site_index, radius, tol~)` — 展開サイト `site_index` から半径 `radius`（$\text{\AA}$）以内の全周期近接サイトを距離昇順で返します（直交セルかつ `radius < min(a, b, c) / 2` では `ks250206/moonScienceCore/spatial` による周期高速化、一般三斜晶では逆格子上界に基づく厳密周期像探索を使用）。
 
 ```moonbit
@@ -1297,12 +1299,14 @@ let solid_soln = @crystal.CrystalStructure::new("Mg0.75Ni0.25O", lat, sg, [cat, 
 solid_soln.validate_occupancies()
 let sites = solid_soln.expanded_sites()
 let n_tot = solid_soln.num_sites()                 // 8
-let comp = solid_soln.unit_cell_composition()      // {"Mg": 3.0, "Ni": 1.0, "O": 4.0}
+let comp_map = solid_soln.unit_cell_composition()  // {"Mg": 3.0, "Ni": 1.0, "O": 4.0}
+let comp = solid_soln.composition()                // @composition.Composition (Mg3NiO4)
+let (red_comp, z_formula) = comp.reduced_composition()
 let mw = solid_soln.unit_cell_molar_mass()
 let rho = solid_soln.density_g_cm3()
 let nbrs = solid_soln.neighbors(0, 2.5)
 let cn = solid_soln.coordination_number(0, 2.5)    // 6
-println("occ=\{cat.total_occupancy()}, sites=\{n_tot}, mw=\{mw}, rho=\{rho}, CN=\{cn}, nbrs=\{nbrs.length()}")
+println("occ=\{cat.total_occupancy()}, sites=\{n_tot}, formula=\{red_comp.hill_formula()} (Z=\{z_formula}), mw=\{mw}, rho=\{rho}, CN=\{cn}, nbrs=\{nbrs.length()}")
 ```
 
 ---

@@ -1,0 +1,765 @@
+---
+title: thermal — 熱分析（TGA・DSC・非等温速度論）
+description: ks250206/moonMatlib/thermal パッケージの完全 API リファレンス。昇温スキャン検証、TGA/DTG の Savitzky-Golay 微分と ISO 11358 / ASTM E2550 分解ステップ解析、ASTM E1356 ガラス転移、ASTM E793 融解・結晶化ピーク積分と結晶化度、ASTM E1269 サファイア標準比熱 Cp(T)、Kissinger / OFW / KAS 活性化エネルギー解析。
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**パッケージ:** `ks250206/moonMatlib/thermal`
+
+`ks250206/moonMatlib/thermal` は、**熱重量分析（TGA / DTG）**、**示差走査熱量測定（DSC / DTA）**、**ASTM E1269 サファイア標準法による比熱容量 $C_p(T)$ 評価**、および **非等温反応速度論（Kissinger・Ozawa–Flynn–Wall・Kissinger–Akahira–Sunose）** を Pure MoonBit で提供する熱分析パッケージです。
+
+## 対応ターゲット・対応 OS
+
+| ターゲット | 対応 | 動作環境・備考 |
+| :--- | :---: | :--- |
+| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
+| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム（Pure MoonBit） |
+| **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
+| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
+
+<Aside type="caution" title="昇温スキャン検証規約（v0.2.0）">
+  `thermal` パッケージの曲線型は **一定昇温速度の昇温スキャン**（`heating_rate_k_min > 0.0`）を前提とします。コンストラクタ（`TgaCurve::new`, `TgaCurve::from_mass_mg`, `DscCurve::new`）およびパーサ（`parse_tga_xy`, `parse_dsc_xy`）はいずれもファイル／配列のスキャン順を保持し、単調非減少な `temp_c` を要求します。低速昇温やロガー量子化に由来する連続重複温度は対応する信号値を平均化して狭義単調増加に統合され、冷却スキャンや加熱–冷却–再加熱サイクル（`temp_c[i] < temp_c[i - 1]`）は `ThermalError::InvalidCurve` で拒否されます。解析関数（`compute_dtg`, `analyze_tga`, `analyze_glass_transition`, `analyze_dsc_peak`）でも直接構築された構造体に対して狭義単調増加 `temp_c` を再検証します。
+</Aside>
+
+## クイックスタート
+
+```moonbit
+fn main {
+  // 1. 昇温速度 10 K/min の 2 列 TGA CSV（temp_c, mass_pct）を読み込み
+  let tga_csv =
+    #|# Temp_C, Mass_pct
+    #|50.0, 100.0
+    #|100.0, 99.8
+    #|150.0, 99.5
+    #|200.0, 98.0
+    #|250.0, 91.5
+    #|300.0, 74.0
+    #|350.0, 52.0
+    #|400.0, 38.5
+    #|450.0, 34.2
+    #|500.0, 33.8
+    #|550.0, 33.7
+  let tga = @thermal.parse_tga_xy(tga_csv, 10.0) catch { _ => return }
+
+  // 2. Savitzky-Golay DTG 計算および ISO 11358 熱分解ステップ解析
+  let analysis = @thermal.analyze_tga(
+    tga,
+    smooth_window=5,
+    min_step_loss_pct=1.0,
+    dtg_threshold_fraction=0.05,
+  ) catch {
+    _ => return
+  }
+  println(
+    "Steps = \{analysis.steps.length()}, Total loss = \{analysis.total_mass_loss_pct} %, Residual = \{analysis.residual_mass_pct} %",
+  )
+
+  // 3. 4 昇温速度の DTG ピーク温度から Kissinger 活性化エネルギーを算出
+  let kiss = @thermal.kissinger_analysis(
+    [5.0, 10.0, 20.0, 40.0],
+    [298.5, 312.0, 326.8, 342.4],
+  ) catch {
+    _ => return
+  }
+  println(
+    "E_a = \{kiss.activation_energy_kj_mol} +/- \{kiss.ea_esd_kj_mol} kJ/mol (R^2 = \{kiss.r_squared})",
+  )
+}
+```
+
+---
+
+## エラー型
+
+### `ThermalError`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) suberror ThermalError {
+  InvalidCurve(String)
+  InvalidParameter(String)
+  AnalysisFailed(String)
+}
+```
+
+| バリアント | 送出条件 |
+| :--- | :--- |
+| `InvalidCurve(String)` | 配列長不一致、最小点数未満、非有限値、冷却／加熱–冷却ステップ（`temp_c[i] < temp_c[i - 1]`）、相異なる昇温温度が 2 点未満、`smooth_window` より短い曲線、等転化率解析での正味質量減少ゼロ。 |
+| `InvalidParameter(String)` | 0 以下または非有限の `heating_rate_k_min`・`initial_mass_mg`・`sample_mass_mg`・`sapphire_mass_mg`・`delta_hm_100_j_g`・`sapphire_cp_j_g_k`、不正な `smooth_window` / `poly_order` / `dtg_threshold_fraction`、不正な温度窓（`t_low >= t_high` または窓内 2 点未満）、昇温速度数 3 未満または同一昇温速度、$\alpha \notin (0, 1)$。 |
+| `AnalysisFailed(String)` | Savitzky–Golay 微分、Simpson 積分、線形回帰／Kissinger／OFW／KAS 回帰、またはベースライン交点求解の失敗（ピーク面積や $T_g$ 段差が検出不可、非負の速度論傾き、変曲点接線とベースラインの平行、サファイアとブランクの熱流差ゼロ、目標転化率 $\alpha$ 未到達など）。 |
+
+---
+
+## 定数
+
+| 名称 | 型 | 値 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `GAS_CONST_J_MOL_K` | `Double` | `8.314462618` | 2019 SI 定義に基づく厳密な気体定数 $R$（$\text{J}\cdot\text{mol}^{-1}\cdot\text{K}^{-1}$）。 |
+
+```moonbit
+pub const GAS_CONST_J_MOL_K : Double = 8.314462618
+```
+
+---
+
+## 型リファレンス
+
+### `TgaCurve`
+
+狭義単調増加の温度軸で格納された検証済み熱重量分析（TGA）昇温スキャンデータ。
+
+```moonbit
+#derive(@debug.Debug)
+pub(all) struct TgaCurve {
+  temp_c : Array[Double]
+  mass_pct : Array[Double]
+  heating_rate_k_min : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `temp_c` | `Array[Double]` | $^{\circ}\text{C}$ | 狭義単調増加の試料温度軸。 |
+| `mass_pct` | `Array[Double]` | $\%$ | 初期質量に対する試料質量百分率。 |
+| `heating_rate_k_min` | `Double` | $\text{K}\cdot\text{min}^{-1}$ | 一定昇温速度 $\beta > 0$。 |
+
+### `TgaStep`
+
+TGA/DTG 解析で検出された単一の熱分解・質量減少ステップ。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) struct TgaStep {
+  onset_c : Double
+  peak_dtg_c : Double
+  endset_c : Double
+  mass_loss_pct : Double
+  max_dtg_pct_per_c : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `onset_c` | `Double` | $^{\circ}\text{C}$ | 変曲点接線による ISO 11358 / ASTM E2550 外挿開始温度。 |
+| `peak_dtg_c` | `Double` | $^{\circ}\text{C}$ | 3 点放物線補間で精密化した DTG ピーク（変曲点）温度 $T_p$。 |
+| `endset_c` | `Double` | $^{\circ}\text{C}$ | 変曲点接線による ISO 11358 外挿終了温度。 |
+| `mass_loss_pct` | `Double` | $\%$ | ステップ両端のプラトー／谷間での質量減少量 $m(T_{\text{start}}) - m(T_{\text{end}})$。 |
+| `max_dtg_pct_per_c` | `Double` | $\%/^{\circ}\text{C}$ | `peak_dtg_c` における最大質量減少速度 $(-dm/dT)_{\max}$。 |
+
+### `TgaAnalysis`
+
+`analyze_tga` が返す TGA/DTG 分解解析の完全サマリー。
+
+```moonbit
+#derive(@debug.Debug)
+pub(all) struct TgaAnalysis {
+  dtg_pct_per_c : Array[Double]
+  steps : Array[TgaStep]
+  total_mass_loss_pct : Double
+  residual_mass_pct : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `dtg_pct_per_c` | `Array[Double]` | $\%/^{\circ}\text{C}$ | 微分熱重量曲線 $-dm/dT$（質量減少が正、酸化増量などは負）。 |
+| `steps` | `Array[TgaStep]` | — | `mass_loss_pct >= min_step_loss_pct` を満たす検出済み分解ステップ（昇温順）。 |
+| `total_mass_loss_pct` | `Double` | $\%$ | 全スキャン区間の総質量減少量 `mass_pct[0] - mass_pct[n - 1]`。 |
+| `residual_mass_pct` | `Double` | $\%$ | 最終残渣質量率 `mass_pct[n - 1]`（炭化収率・灰分）。 |
+
+### `DscCurve`
+
+狭義単調増加の温度軸で格納された検証済み示差走査熱量測定（DSC / DTA）昇温スキャンデータ。
+
+```moonbit
+#derive(@debug.Debug)
+pub(all) struct DscCurve {
+  temp_c : Array[Double]
+  heat_flow_mw_mg : Array[Double]
+  heating_rate_k_min : Double
+  endo_up : Bool
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `temp_c` | `Array[Double]` | $^{\circ}\text{C}$ | 狭義単調増加の試料温度軸。 |
+| `heat_flow_mw_mg` | `Array[Double]` | $\text{mW}\cdot\text{mg}^{-1}$ | 比熱流（$1\;\text{mW}\cdot\text{mg}^{-1} = 1\;\text{W}\cdot\text{g}^{-1} = 1\;\text{J}\cdot\text{g}^{-1}\cdot\text{s}^{-1}$）。 |
+| `heating_rate_k_min` | `Double` | $\text{K}\cdot\text{min}^{-1}$ | 一定昇温速度 $\beta > 0$。 |
+| `endo_up` | `Bool` | — | 極性規約。吸熱が正方向（Endo-up）なら `true`、発熱が正方向（Exo-up）なら `false`。 |
+
+### `GlassTransitionResult`
+
+`analyze_glass_transition` が返す ASTM E1356 / ISO 11357-2 準拠のガラス転移解析結果。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) struct GlassTransitionResult {
+  tg_midpoint_c : Double
+  tg_onset_c : Double
+  tg_endset_c : Double
+  delta_cp_j_g_k : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `tg_midpoint_c` | `Double` | $^{\circ}\text{C}$ | ガラス状態・ゴム状態ベースラインの中線と DSC 曲線が交わる中間点ガラス転移温度 $T_g$。 |
+| `tg_onset_c` | `Double` | $^{\circ}\text{C}$ | 変曲点接線とガラス側ベースラインの外挿開始温度。 |
+| `tg_endset_c` | `Double` | $^{\circ}\text{C}$ | 変曲点接線とゴム側ベースラインの外挿終了温度。 |
+| `delta_cp_j_g_k` | `Double` | $\text{J}\cdot\text{g}^{-1}\cdot\text{K}^{-1}$ | ガラス転移に伴う比熱容量変化 $\Delta C_p = \Delta q(T_g) / (\beta / 60)$（`endo_up` に依らず標準昇温 $T_g$ で正値）。 |
+
+### `DscPeakResult`
+
+`analyze_dsc_peak` が返す ASTM E793 / ISO 11357-3 準拠の融解・結晶化ピーク積分結果。
+
+```moonbit
+#derive(@debug.Debug)
+pub(all) struct DscPeakResult {
+  onset_c : Double
+  peak_c : Double
+  endset_c : Double
+  enthalpy_j_g : Double
+  is_endothermic : Bool
+  baseline : Array[Double]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `onset_c` | `Double` | $^{\circ}\text{C}$ | 前縁変曲点接線から求めた ASTM E794 外挿開始温度。 |
+| `peak_c` | `Double` | $^{\circ}\text{C}$ | 3 点放物線補間で精密化したピーク頂点温度 $T_p$。 |
+| `endset_c` | `Double` | $^{\circ}\text{C}$ | 後縁変曲点接線から求めた外挿終了温度。 |
+| `enthalpy_j_g` | `Double` | $\text{J}\cdot\text{g}^{-1}$ | 転移エンタルピー $\Delta H$。`endo_up` に依らず吸熱（融解）が正、発熱（結晶化）が負。 |
+| `is_endothermic` | `Bool` | — | `enthalpy_j_g >= 0.0`（吸熱）のとき `true`、発熱ピークのとき `false`。 |
+| `baseline` | `Array[Double]` | $\text{mW}\cdot\text{mg}^{-1}$ | `curve.temp_c` と同長の配列。区間 `[t_start_c, t_end_c]` 内では元の `endo_up` 極性の直線またはシグモイドベースライン、区間外は元の熱流値。 |
+
+### `KissingerResult`
+
+`kissinger_analysis` が返す Kissinger（1957）非等温活性化エネルギー回帰結果。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) struct KissingerResult {
+  activation_energy_kj_mol : Double
+  ea_esd_kj_mol : Double
+  pre_exponential_min1 : Double
+  slope : Double
+  intercept : Double
+  r_squared : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `activation_energy_kj_mol` | `Double` | $\text{kJ}\cdot\text{mol}^{-1}$ | 見かけ活性化エネルギー $E_a = -\text{slope} \cdot R / 1000$。 |
+| `ea_esd_kj_mol` | `Double` | $\text{kJ}\cdot\text{mol}^{-1}$ | 回帰傾きの標準誤差から伝播した $E_a$ の 1-$\sigma$ 標準不確かさ。 |
+| `pre_exponential_min1` | `Double` | $\text{min}^{-1}$ | 1 次反応仮定に基づく頻度因子 $A = (-\text{slope})\,e^{\text{intercept}}$。 |
+| `slope` | `Double` | $\text{K}$ | $\ln(\beta / T_p^2)$ 対 $1 / T_p$ の回帰傾き $-E_a / R$。 |
+| `intercept` | `Double` | 無次元 | 回帰切片 $\ln(A R / E_a)$。 |
+| `r_squared` | `Double` | 無次元 | Kissinger 線形フィットの決定係数 $R^2$。 |
+
+### `IsoconversionalResult`
+
+`isoconversional_analysis` が返す Ozawa–Flynn–Wall（OFW）および Kissinger–Akahira–Sunose（KAS）等転化率解析結果。
+
+```moonbit
+#derive(@debug.Debug)
+pub(all) struct IsoconversionalResult {
+  alpha : Array[Double]
+  ea_ofw_kj_mol : Array[Double]
+  ea_kas_kj_mol : Array[Double]
+  r2_ofw : Array[Double]
+  r2_kas : Array[Double]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `alpha` | `Array[Double]` | 無次元 | 評価対象とした転化率 $\alpha \in (0, 1)$ の配列。 |
+| `ea_ofw_kj_mol` | `Array[Double]` | $\text{kJ}\cdot\text{mol}^{-1}$ | 各転化率における OFW 見かけ活性化エネルギー $E_a(\alpha)$。 |
+| `ea_kas_kj_mol` | `Array[Double]` | $\text{kJ}\cdot\text{mol}^{-1}$ | 各転化率における KAS 見かけ活性化エネルギー $E_a(\alpha)$。 |
+| `r2_ofw` | `Array[Double]` | 無次元 | 各 $\alpha$ における OFW 線形回帰の $R^2$。 |
+| `r2_kas` | `Array[Double]` | 無次元 | 各 $\alpha$ における KAS 線形回帰の $R^2$。 |
+
+---
+
+## 関数・メソッドリファレンス
+
+### 曲線構築・XY/CSV パーサ
+
+#### `TgaCurve::new`
+
+```moonbit
+pub fn TgaCurve::new(
+  temp_c : Array[Double],
+  mass_pct : Array[Double],
+  heating_rate_k_min~ : Double = 10.0,
+) -> TgaCurve raise ThermalError
+```
+
+単調非減少な温度配列（$^{\circ}\text{C}$）と質量百分率配列（$\%$）から検証済み `TgaCurve` を構築します。連続する同一温度点は `mass_pct` を平均化して統合し、内部では狭義昇順に保持します。
+
+| 引数 | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `temp_c` | `Array[Double]` | — | 単調非減少な温度配列（$^{\circ}\text{C}$）。 |
+| `mass_pct` | `Array[Double]` | — | 試料質量百分率（$\%$、`temp_c` と同長）。 |
+| `heating_rate_k_min~` | `Double` | `10.0` | 一定昇温速度 $\beta > 0$（$\text{K}\cdot\text{min}^{-1}$）。 |
+
+**エッジケース:** 配列長不一致、相異なる昇温温度が 2 点未満、非有限値、冷却ステップ（`temp_c[i] < temp_c[i - 1]`）では `InvalidCurve`、`heating_rate_k_min <= 0.0` や非有限では `InvalidParameter` を送出します。
+
+```moonbit
+let tga = @thermal.TgaCurve::new(
+  [50.0, 100.0, 100.0, 200.0, 300.0],
+  [100.0, 99.6, 99.4, 92.0, 55.0],
+  heating_rate_k_min=10.0,
+)
+// 100.0 C の連続重複点は 99.5 % に平均統合される（length == 4）
+```
+
+#### `TgaCurve::from_mass_mg`
+
+```moonbit
+pub fn TgaCurve::from_mass_mg(
+  temp_c : Array[Double],
+  mass_mg : Array[Double],
+  heating_rate_k_min~ : Double = 10.0,
+  initial_mass_mg? : Double,
+) -> TgaCurve raise ThermalError
+```
+
+ミリグラム単位の生質量配列 `mass_mg` を初期質量 $m_0$（指定時は `initial_mass_mg`、省略時は `mass_mg[0]`）で百分率に正規化して `TgaCurve` を構築します。
+
+$$
+m_{\%}(T) = 100 \cdot \frac{m_{\text{mg}}(T)}{m_0}
+$$
+
+| 引数 | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `temp_c` | `Array[Double]` | — | 単調非減少な温度配列（$^{\circ}\text{C}$）。 |
+| `mass_mg` | `Array[Double]` | — | 生試料質量（$\text{mg}$）。 |
+| `heating_rate_k_min~` | `Double` | `10.0` | 一定昇温速度 $\beta > 0$（$\text{K}\cdot\text{min}^{-1}$）。 |
+| `initial_mass_mg?` | `Double` | `None` | 基準初期質量 $m_0 > 0$（$\text{mg}$）。省略時は `mass_mg[0]`。 |
+
+**エッジケース:** $m_0 \le 0$ または非有限で `InvalidParameter`、非有限値や冷却ステップで `InvalidCurve` を送出します。
+
+```moonbit
+let tga = @thermal.TgaCurve::from_mass_mg(
+  [30.0, 150.0, 300.0, 500.0],
+  [12.50, 12.40, 8.10, 4.25],
+  heating_rate_k_min=20.0,
+  initial_mass_mg=12.50,
+)
+```
+
+#### `TgaCurve::length`
+
+```moonbit
+pub fn TgaCurve::length(self : TgaCurve) -> Int32
+```
+
+格納されている温度データ点数を返します。
+
+```moonbit
+let n = tga.length()
+```
+
+#### `DscCurve::new`
+
+```moonbit
+pub fn DscCurve::new(
+  temp_c : Array[Double],
+  heat_flow_mw_mg : Array[Double],
+  heating_rate_k_min~ : Double = 10.0,
+  endo_up~ : Bool = true,
+) -> DscCurve raise ThermalError
+```
+
+単調非減少な温度配列（$^{\circ}\text{C}$）と比熱流配列（$\text{mW}\cdot\text{mg}^{-1}$）から検証済み `DscCurve` を構築します。連続重複温度は `heat_flow_mw_mg` を平均化して統合し、冷却ステップは `InvalidCurve` で拒否します。
+
+| 引数 | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `temp_c` | `Array[Double]` | — | 単調非減少な温度配列（$^{\circ}\text{C}$）。 |
+| `heat_flow_mw_mg` | `Array[Double]` | — | 比熱流（$\text{mW}\cdot\text{mg}^{-1} = \text{W}\cdot\text{g}^{-1}$）。 |
+| `heating_rate_k_min~` | `Double` | `10.0` | 一定昇温速度 $\beta > 0$（$\text{K}\cdot\text{min}^{-1}$）。 |
+| `endo_up~` | `Bool` | `true` | 吸熱上向き（`true`）または発熱上向き（`false`）。 |
+
+```moonbit
+let dsc = @thermal.DscCurve::new(
+  [20.0, 40.0, 60.0, 80.0, 100.0],
+  [0.12, 0.13, 0.19, 0.25, 0.26],
+  heating_rate_k_min=10.0,
+  endo_up=true,
+)
+```
+
+#### `DscCurve::length`
+
+```moonbit
+pub fn DscCurve::length(self : DscCurve) -> Int32
+```
+
+格納されている温度データ点数を返します。
+
+```moonbit
+let n = dsc.length()
+```
+
+#### `parse_tga_xy`
+
+```moonbit
+pub fn parse_tga_xy(
+  text : String,
+  heating_rate_k_min : Double,
+  is_mass_mg~ : Bool = false,
+) -> TgaCurve raise ThermalError
+```
+
+スペース・タブ・カンマ・セミコロン区切りの 2 列 TGA 昇温スキャンテキスト（`temp_c, mass_pct`、または `is_mass_mg=true` のとき `temp_c, mass_mg`）をパースします。`#`, `!`, `;`, `//` で始まるコメント行、空行、非数値ヘッダ行は自動スキップされます。
+
+| 引数 | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `text` | `String` | — | CSV / TSV / XY 形式の装置出力テキスト。 |
+| `heating_rate_k_min` | `Double` | — | 一定昇温速度 $\beta > 0$（$\text{K}\cdot\text{min}^{-1}$）。 |
+| `is_mass_mg~` | `Bool` | `false` | `true` のとき第 2 列を $\text{mg}$ として `TgaCurve::from_mass_mg` で正規化。 |
+
+**エッジケース:** ファイル内のスキャン順をそのまま保持するため、冷却スキャンや加熱–冷却–再加熱データでは `InvalidCurve` を送出します。連続重複温度行は平均統合され、有効数値行が 2 行未満でも `InvalidCurve` となります。
+
+```moonbit
+let tga = @thermal.parse_tga_xy(raw_csv, 10.0, is_mass_mg=true)
+```
+
+#### `parse_dsc_xy`
+
+```moonbit
+pub fn parse_dsc_xy(
+  text : String,
+  heating_rate_k_min : Double,
+  endo_up~ : Bool = true,
+) -> DscCurve raise ThermalError
+```
+
+2 列区切り（`temp_c, heat_flow_mw_mg`）の DSC 昇温スキャンテキストをパースします。コメント行・ヘッダ行をスキップし、ファイルのスキャン順を保持して冷却／往復スキャンを `InvalidCurve` で拒否、連続重複温度行を平均化します。
+
+| 引数 | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `text` | `String` | — | CSV / TSV / XY 形式の装置出力テキスト。 |
+| `heating_rate_k_min` | `Double` | — | 一定昇温速度 $\beta > 0$（$\text{K}\cdot\text{min}^{-1}$）。 |
+| `endo_up~` | `Bool` | `true` | 吸熱上向き（`true`）または発熱上向き（`false`）。 |
+
+```moonbit
+let dsc = @thermal.parse_dsc_xy(raw_dsc_tsv, 10.0, endo_up=false)
+```
+
+---
+
+### TGA・DTG 解析
+
+#### `compute_dtg`
+
+```moonbit
+pub fn compute_dtg(
+  curve : TgaCurve,
+  smooth_window~ : Int32 = 9,
+  poly_order~ : Int32 = 2,
+) -> Array[Double] raise ThermalError
+```
+
+`@signal.savgol_filter_xy`（等間隔・不等間隔グリッド両対応）の Savitzky–Golay 1 階微分フィルタにより、**微分熱重量（DTG）** 質量減少速度（$\%/^{\circ}\text{C}$）を計算します。
+
+$$
+\operatorname{DTG}(T) = -\frac{dm_{\%}}{dT}
+$$
+
+正値は質量減少、負値は質量増加（酸化など）を表します。
+
+| 引数 | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `curve` | `TgaCurve` | — | 狭義単調増加の TGA 昇温曲線。 |
+| `smooth_window~` | `Int32` | `9` | 3 以上かつ曲線長以下の奇数ウィンドウ幅。 |
+| `poly_order~` | `Int32` | `2` | $1 \le \text{poly\_order} < \text{smooth\_window}$ を満たす局所多項式次数。 |
+
+**エッジケース:** `curve.temp_c` の狭義単調増加性を再検証します。偶数／3 未満の `smooth_window` や不正な `poly_order` は `InvalidParameter`、`smooth_window > curve.length()` は `InvalidCurve` を送出します。
+
+```moonbit
+let dtg = @thermal.compute_dtg(tga, smooth_window=9, poly_order=2)
+```
+
+#### `analyze_tga`
+
+```moonbit
+pub fn analyze_tga(
+  curve : TgaCurve,
+  smooth_window~ : Int32 = 9,
+  min_step_loss_pct~ : Double = 1.0,
+  dtg_threshold_fraction~ : Double = 0.05,
+) -> TgaAnalysis raise ThermalError
+```
+
+昇温 TGA 曲線に対する多段階熱分解・DTG 解析を実行します。
+1. `compute_dtg` で DTG（$-dm/dT$）を算出します（`smooth_window >= 5` のとき 3 次、3 のとき 2 次多項式）。
+2. $\operatorname{DTG}(T) \ge f_{\text{thresh}} \cdot \operatorname{DTG}_{\max}$ の活性領域を抽出し、`@signal.find_peaks` で顕著なピークを検出、部分重複するステップは DTG の谷で分割します。
+3. 各ステップをプラトーまたは谷の境界（ピークの $0.5\%$ 以下になるか隣接ピークへ向かい再上昇する位置）まで拡張し、`min_step_loss_pct` 未満の微小変動を除外します。
+4. 3 点ラグランジュ放物線補間で `peak_dtg_c`（$T_p$）および `max_dtg_pct_per_c`（$r_{\max}$）をサブグリッド精密化し、変曲点接線から **ISO 11358 / ASTM E2550** 外挿開始・終了温度を算出します。
+
+$$
+T_{\text{onset}} = T_p - \frac{m(T_{\text{start}}) - m(T_p)}{r_{\max}}, \qquad T_{\text{endset}} = T_p + \frac{m(T_p) - m(T_{\text{end}})}{r_{\max}}
+$$
+
+| 引数 | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `curve` | `TgaCurve` | — | 狭義単調増加の TGA 昇温曲線。 |
+| `smooth_window~` | `Int32` | `9` | 3 以上の奇数 Savitzky–Golay ウィンドウ幅。 |
+| `min_step_loss_pct~` | `Double` | `1.0` | `TgaStep` として採用する最小ステップ質量減少率（$\%$、0 以上）。 |
+| `dtg_threshold_fraction~` | `Double` | `0.05` | 活性分解領域を定義する最大 DTG 比率（開区間 $(0, 1)$）。 |
+
+**エッジケース:** 有意な質量減少速度がない場合（$\operatorname{DTG}_{\max} \le 10^{-12}$）、空の `steps` と正確な `total_mass_loss_pct`・`residual_mass_pct` を返します。
+
+```moonbit
+let res = @thermal.analyze_tga(
+  tga,
+  smooth_window=9,
+  min_step_loss_pct=2.0,
+  dtg_threshold_fraction=0.05,
+)
+for step in res.steps {
+  println("Onset=\{step.onset_c} C, Peak=\{step.peak_dtg_c} C, Loss=\{step.mass_loss_pct} %")
+}
+```
+
+---
+
+### DSC 解析・比熱容量評価
+
+#### `analyze_glass_transition`
+
+```moonbit
+pub fn analyze_glass_transition(
+  curve : DscCurve,
+  t_low_c : Double,
+  t_high_c : Double,
+) -> GlassTransitionResult raise ThermalError
+```
+
+区間 `[t_low_c, t_high_c]` 内のガラス転移を **ASTM E1356 / ISO 11357-2** に従って解析します。
+1. `curve.endo_up` に応じて内部的に吸熱上向き極性へ統一します。
+2. 滑らかな微分 $dq/dT$（Savitzky–Golay 3 次、幅 5 または 7）から最大勾配の変曲点 $(T_{\text{infl}}, s_{\text{infl}})$ を検出します。
+3. 変曲点前後の外側 $30\%$ 領域（可能な限り 3 点以上）でガラス状態ベースライン $q_g(T)$ とゴム状態ベースライン $q_r(T)$ を最小二乗直線フィットします。
+4. 中線 $\tfrac{1}{2}(q_g(T) + q_r(T))$ との交点から中間点 $T_g$ を、変曲点接線と両ベースラインの交点から外挿開始温度・終了温度を求め、比熱容量段差を算出します。
+
+$$
+\Delta C_p = \frac{q_r(T_g) - q_g(T_g)}{\beta / 60} \qquad \left[\text{J}\cdot\text{g}^{-1}\cdot\text{K}^{-1}\right]
+$$
+
+| 引数 | 型 | 説明 |
+| :--- | :--- | :--- |
+| `curve` | `DscCurve` | 狭義単調増加の DSC 昇温曲線。 |
+| `t_low_c` | `Double` | ガラス転移解析窓の下限温度（$^{\circ}\text{C}$）。 |
+| `t_high_c` | `Double` | ガラス転移解析窓の上限温度（$^{\circ}\text{C}$、`t_low_c < t_high_c`）。 |
+
+**エッジケース:** 解析窓内に 6 点以上が必要です（未満は `InvalidCurve`）。ベースライン領域の点数不足、中線交点・熱流段差なし（$\lvert\Delta q\rvert \le 10^{-12}$）、または変曲点接線がベースラインと平行な場合は `AnalysisFailed` を送出します。
+
+```moonbit
+let tg = @thermal.analyze_glass_transition(dsc, 60.0, 140.0)
+println("Tg = \{tg.tg_midpoint_c} C, Delta Cp = \{tg.delta_cp_j_g_k} J/(g*K)")
+```
+
+#### `analyze_dsc_peak`
+
+```moonbit
+pub fn analyze_dsc_peak(
+  curve : DscCurve,
+  t_start_c : Double,
+  t_end_c : Double,
+  sigmoidal_baseline~ : Bool = false,
+) -> DscPeakResult raise ThermalError
+```
+
+区間 `[t_start_c, t_end_c]` 内の融解（吸熱）または結晶化（発熱）ピークを **ASTM E793 / ISO 11357-3** および **ASTM E794** に基づき積分解析します。
+- **直線ベースライン（`sigmoidal_baseline = false`）**: 両端点 $(T_{\text{start}}, q_{\text{start}})$ と $(T_{\text{end}}, q_{\text{end}})$ を結ぶ直線。
+- **反復接線シグモイドベースライン（`sigmoidal_baseline = true`）**: 左右端点に固定した OLS 接線 $b_L(T), b_R(T)$ を最大 100 反復（収束判定 $10^{-9} q_{\text{scale}}$）で転移進度に応じて滑らかに接続し、相転移前後の $\Delta C_p$ 変化を補正します。
+
+$$
+b^{(k+1)}(T) = \left(1 - \alpha^{(k)}(T)\right) b_L(T) + \alpha^{(k)}(T)\, b_R(T), \qquad \alpha^{(k)}(T) = \frac{\int_{T_{\text{start}}}^{T}\!\left(q - b^{(k)}\right)dT'}{\int_{T_{\text{start}}}^{T_{\text{end}}}\!\left(q - b^{(k)}\right)dT'}
+$$
+
+- **エンタルピー積分**: 複合シンプソン求積（`@integrate.simpson`）により吸熱正・発熱負の規約で算出します。
+
+$$
+\Delta H = \frac{60}{\beta} \int_{T_{\text{start}}}^{T_{\text{end}}} \left(q(T) - q_{\text{bg}}(T)\right)\,dT \qquad \left[\text{J}\cdot\text{g}^{-1}\right]
+$$
+
+- **開始・ピーク・終了温度**: `peak_c` は 3 点放物線補間、`onset_c` と `endset_c` は前後縁の最大勾配変曲点接線とベースラインの交点から外挿します。
+
+| 引数 | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `curve` | `DscCurve` | — | 狭義単調増加の DSC 昇温曲線。 |
+| `t_start_c` | `Double` | — | 積分開始温度（$^{\circ}\text{C}$）。 |
+| `t_end_c` | `Double` | — | 積分終了温度（$^{\circ}\text{C}$、`t_start_c < t_end_c`）。 |
+| `sigmoidal_baseline~` | `Bool` | `false` | `false` で直線、`true` で反復接線シグモイドベースライン。 |
+
+**エッジケース:** 積分窓内に 5 点以上が必要です（未満は `InvalidCurve`）。面積が事実上ゼロ（$\le 10^{-15}$）の場合は `AnalysisFailed` を送出します。
+
+```moonbit
+let melt = @thermal.analyze_dsc_peak(
+  dsc,
+  145.0,
+  185.0,
+  sigmoidal_baseline=true,
+)
+println("Tm onset=\{melt.onset_c} C, peak=\{melt.peak_c} C, Delta H=\{melt.enthalpy_j_g} J/g")
+```
+
+#### `crystallinity_percent`
+
+```moonbit
+pub fn crystallinity_percent(
+  delta_hm_j_g : Double,
+  delta_hm_100_j_g : Double,
+  delta_hc_j_g~ : Double = 0.0,
+) -> Double raise ThermalError
+```
+
+半結晶性高分子の結晶化度 $X_c$（$\%$）を算出します。絶対値を取るため、冷結晶化エンタルピー $\Delta H_c$ を負値（発熱規約）と正値のどちらで渡しても同一の結果が得られます。
+
+$$
+X_c\;(\%) = 100 \cdot \frac{\lvert\Delta H_m\rvert - \lvert\Delta H_c\rvert}{\Delta H_m^0}
+$$
+
+| 引数 | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `delta_hm_j_g` | `Double` | — | 実測融解エンタルピー $\Delta H_m$（$\text{J}\cdot\text{g}^{-1}$）。 |
+| `delta_hm_100_j_g` | `Double` | — | $100\%$ 結晶参照融解エンタルピー $\Delta H_m^0 > 0$（$\text{J}\cdot\text{g}^{-1}$。例: PLLA $93.0$、PE $293.0$）。 |
+| `delta_hc_j_g~` | `Double` | `0.0` | 冷結晶化エンタルピー $\Delta H_c$（$\text{J}\cdot\text{g}^{-1}$）。 |
+
+**エッジケース:** 非有限値または `delta_hm_100_j_g <= 0.0` で `InvalidParameter` を送出します。
+
+```moonbit
+let xc = @thermal.crystallinity_percent(42.5, 93.0, delta_hc_j_g=-14.0)
+```
+
+#### `compute_specific_heat_cp`
+
+```moonbit
+pub fn compute_specific_heat_cp(
+  sample_mw : Array[Double],
+  blank_mw : Array[Double],
+  sapphire_mw : Array[Double],
+  sapphire_cp_j_g_k : Array[Double],
+  sample_mass_mg : Double,
+  sapphire_mass_mg : Double,
+) -> Array[Double] raise ThermalError
+```
+
+**ASTM E1269** の 3 回測定サファイア標準比法により、試料の比熱容量 $C_p(T)$（$\text{J}\cdot\text{g}^{-1}\cdot\text{K}^{-1}$）を計算します。
+
+$$
+C_{p,\text{sample}}(T) = C_{p,\text{sapphire}}(T) \cdot \frac{m_{\text{sapphire}}}{m_{\text{sample}}} \cdot \frac{q_{\text{sample}}(T) - q_{\text{blank}}(T)}{q_{\text{sapphire}}(T) - q_{\text{blank}}(T)}
+$$
+
+熱流比を取ることで DSC 装置の校正定数や極性（`endo_up` / `exo_up`）が自動相殺されるため、3 測定が同一温度グリッド・昇温速度・極性を共有していればそのまま計算できます。
+
+| 引数 | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `sample_mw` | `Array[Double]` | $\text{mW}$ | 試料パン測定熱流 $q_{\text{sample}}(T)$。 |
+| `blank_mw` | `Array[Double]` | $\text{mW}$ | 空パン（ブランク）熱流 $q_{\text{blank}}(T)$。 |
+| `sapphire_mw` | `Array[Double]` | $\text{mW}$ | 合成 $\alpha\text{-Al}_2\text{O}_3$ サファイア標準熱流 $q_{\text{sapphire}}(T)$。 |
+| `sapphire_cp_j_g_k` | `Array[Double]` | $\text{J}\cdot\text{g}^{-1}\cdot\text{K}^{-1}$ | 各温度における文献参照比熱 $C_{p,\text{sapphire}}(T) > 0$。 |
+| `sample_mass_mg` | `Double` | $\text{mg}$ | 試料質量 $m_{\text{sample}} > 0$。 |
+| `sapphire_mass_mg` | `Double` | $\text{mg}$ | サファイア標準質量 $m_{\text{sapphire}} > 0$。 |
+
+**エッジケース:** 空配列・配列長不一致・非有限値で `InvalidCurve`、0 以下の質量や参照比熱で `InvalidParameter`、$\lvert q_{\text{sapphire}}(T_i) - q_{\text{blank}}(T_i) \rvert \le 10^{-15}$ で `AnalysisFailed` を送出します。
+
+```moonbit
+let cp = @thermal.compute_specific_heat_cp(
+  [2.15, 2.38, 2.60],
+  [0.10, 0.12, 0.14],
+  [3.45, 3.72, 3.98],
+  [0.775, 0.850, 0.910],
+  10.2,
+  25.4,
+)
+```
+
+---
+
+### 非等温速度論
+
+#### `kissinger_analysis`
+
+```moonbit
+pub fn kissinger_analysis(
+  heating_rates_k_min : Array[Double],
+  peak_temps_c : Array[Double],
+) -> KissingerResult raise ThermalError
+```
+
+複数の一定昇温速度 $\beta$（$\text{K}\cdot\text{min}^{-1}$）で得られたピーク温度 $T_p$（$^{\circ}\text{C}$ 入力、内部で $T_K = T_C + 273.15$ に変換）から **Kissinger（1957）** 法による見かけ活性化エネルギー回帰を行います。
+
+$$
+\ln\!\left(\frac{\beta}{T_p^2}\right) = \ln\!\left(\frac{A R}{E_a}\right) - \frac{E_a}{R}\cdot\frac{1}{T_p}
+$$
+
+| 引数 | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `heating_rates_k_min` | `Array[Double]` | $\text{K}\cdot\text{min}^{-1}$ | 3 点以上の正の昇温速度 $\beta_i$。 |
+| `peak_temps_c` | `Array[Double]` | $^{\circ}\text{C}$ | 対応する DTG または DSC ピーク温度 $T_{p,i}$（$> -273.15\;^{\circ}\text{C}$）。 |
+
+**エッジケース:** 配列長不一致、3 点未満、0 以下の $\beta$、絶対零度以下で `InvalidParameter`、回帰失敗や非負の傾き（昇温速度増加に伴いピーク温度が上昇していない場合）で `AnalysisFailed` を送出します。
+
+```moonbit
+let res = @thermal.kissinger_analysis(
+  [2.0, 5.0, 10.0, 20.0],
+  [284.0, 298.5, 312.0, 326.8],
+)
+```
+
+#### `isoconversional_analysis`
+
+```moonbit
+pub fn isoconversional_analysis(
+  curves : Array[TgaCurve],
+  alphas~ : Array[Double] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9],
+) -> IsoconversionalResult raise ThermalError
+```
+
+異なる昇温速度で測定された 3 本以上の `TgaCurve` から、モデルフリー等転化率解析を実行します。各曲線で正規化転化率
+
+$$
+\alpha(T) = \frac{m_0 - m(T)}{m_0 - m_f}
+$$
+
+を求め、目標転化率 $\alpha$ に到達する温度 $T(\alpha)$（$\text{K}$）を線形補間したうえで、以下の 2 つの積分型等転化率法を同時に回帰します。
+- **Ozawa–Flynn–Wall（OFW）法**（Doyle 近似係数 $1.052$）:
+
+$$
+\ln(\beta) = C_{\text{OFW}} - 1.052\,\frac{E_a(\alpha)}{R}\cdot\frac{1}{T(\alpha)}
+$$
+
+- **Kissinger–Akahira–Sunose（KAS）法**（Coats–Redfern 近似）:
+
+$$
+\ln\!\left(\frac{\beta}{T(\alpha)^2}\right) = C_{\text{KAS}} - \frac{E_a(\alpha)}{R}\cdot\frac{1}{T(\alpha)}
+$$
+
+| 引数 | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `curves` | `Array[TgaCurve]` | — | 異なる `heating_rate_k_min` と正味の質量減少をもつ 3 本以上の TGA 昇温曲線。 |
+| `alphas~` | `Array[Double]` | `[0.1, 0.2, ..., 0.9]` | 開区間 $(0, 1)$ 内の非空な評価転化率配列。 |
+
+**エッジケース:** 曲線数 3 未満・同一昇温速度・空の `alphas`・$\alpha \notin (0, 1)$ で `InvalidParameter`、正味質量減少なし（$m_0 - m_f \le 10^{-9}$）で `InvalidCurve`、目標 $\alpha$ 未到達や非負の傾きで `AnalysisFailed` を送出します。
+
+```moonbit
+let iso = @thermal.isoconversional_analysis(
+  [tga_5k, tga_10k, tga_20k, tga_40k],
+  alphas=[0.1, 0.3, 0.5, 0.7, 0.9],
+)
+for i = 0; i < iso.alpha.length(); i = i + 1 {
+  println("alpha=\{iso.alpha[i]}: OFW=\{iso.ea_ofw_kj_mol[i]} kJ/mol, KAS=\{iso.ea_kas_kj_mol[i]} kJ/mol")
+}
+```
+
+<Aside type="tip" title="TGA/DTG・DSC サーモグラム可視化">
+  `@plot.render_tga_svg(tga, analysis)` および `@plot.render_dsc_svg(dsc, peak=melt, tg=tg)` により、二軸 TGA/DTG プロットやベースライン・$T_g$ 注釈付き DSC サーモグラムを論文品質 SVG で直接出力できます。
+</Aside>

@@ -9,6 +9,20 @@
 pub const MM_TO_PT : Double = 2.834645669291339
 
 ///|
+/// Error variants raised when plotting inputs fail structural or domain validation.
+#derive(Eq, Debug)
+pub(all) suberror PlotError {
+  InvalidInput(String)
+}
+
+///|
+pub impl Show for PlotError with fn output(self, logger) {
+  match self {
+    InvalidInput(msg) => logger.write_string("InvalidInput(\{msg})")
+  }
+}
+
+///|
 /// Journal layout presets matching official publisher single- and double-column widths.
 #derive(Eq, Debug)
 pub(all) enum JournalPreset {
@@ -375,14 +389,14 @@ pub fn compute_nice_ticks(
   let lo = if min_val < max_val { min_val } else { max_val }
   let hi = if min_val < max_val { max_val } else { min_val }
   let span = hi - lo
-  if span <= 1.0e-12 {
+  let mag = if lo.abs() > hi.abs() { lo.abs() } else { hi.abs() }
+  if span <= 0.0 || span <= mag * 1.0e-15 {
     return { major: [lo], minor: [], step: 1.0, }
   }
   let cnt = if target_count < 2 { 2 } else { target_count }
   let range = nice_number(span, false)
   let step = nice_number(range / (cnt - 1).to_double(), true)
   // A step below the floating-point resolution of the values cannot advance `t += step`.
-  let mag = if lo.abs() > hi.abs() { lo.abs() } else { hi.abs() }
   if step <= mag * 1.0e-13 {
     return { major: [lo], minor: [], step, }
   }
@@ -447,7 +461,16 @@ pub struct AxisMap {
 ///|
 pub fn AxisMap::sx(self : AxisMap, x : Double) -> Double {
   let span = self.x_max - self.x_min
-  let t = if span.abs() > 1.0e-15 { (x - self.x_min) / span } else { 0.5 }
+  let mag = if self.x_min.abs() > self.x_max.abs() {
+    self.x_min.abs()
+  } else {
+    self.x_max.abs()
+  }
+  let t = if span.abs() > 0.0 && span.abs() > 1.0e-15 * mag {
+    (x - self.x_min) / span
+  } else {
+    0.5
+  }
   let u = if self.invert_x { 1.0 - t } else { t }
   self.rect.x + u * self.rect.w
 }
@@ -455,7 +478,16 @@ pub fn AxisMap::sx(self : AxisMap, x : Double) -> Double {
 ///|
 pub fn AxisMap::sy(self : AxisMap, y : Double) -> Double {
   let span = self.y_max - self.y_min
-  let t = if span.abs() > 1.0e-15 { (y - self.y_min) / span } else { 0.5 }
+  let mag = if self.y_min.abs() > self.y_max.abs() {
+    self.y_min.abs()
+  } else {
+    self.y_max.abs()
+  }
+  let t = if span.abs() > 0.0 && span.abs() > 1.0e-15 * mag {
+    (y - self.y_min) / span
+  } else {
+    0.5
+  }
   self.rect.y + (1.0 - t) * self.rect.h
 }
 

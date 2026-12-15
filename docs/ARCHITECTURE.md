@@ -1,41 +1,55 @@
-# moonMatlib Architecture & Roadmap
+# moonMatlib v0.2.0 Architecture & Package Layout
 
 ## Design Principles
 
-- **Pure MoonBit (cross-target)**: No mandatory native FFI so the same codebase runs on Native, Wasm/Wasm-GC (browser), and JS.
-- **MIT-compatible dependency stack (unified on `moonScienceCore`)**:
-  - `ks250206/moonScienceCore` (MIT): unified Pure MoonBit scientific computing core — dense linear algebra (`matrix`, `linalg`), nonlinear optimization & NNLS (`optimize`), bounded curve fitting with covariance/ESD diagnostics (`fit`), signal & spectral preprocessing (`signal`: Savitzky-Golay, AsLS, SNIP, Shirley, Tougaard, 2D Gaussian/median filters), special functions (`special`: Faddeeva $w(z)$, `erfcx`, `erf`), B-spline interpolation (`interpolate`), and flat-buffer periodic k-d tree (`spatial`).
-  - `moonbitlang/x/rational` (Apache-2.0): exact rational arithmetic for symmetry-operation translations.
-  - `riantr/moonbit_image` (MIT): Pure MoonBit PNG/TIFF/JPEG/BMP image encoding/decoding.
+- **Pure MoonBit (cross-target & cross-OS)**: Zero mandatory native C FFI so the exact same codebase runs identically on **Native (Linux x86\_64/arm64, macOS Apple Silicon/Intel, Windows x86\_64)**, **Wasm-GC**, **Wasm (linear)** (17 of 19 packages), and **JavaScript**.
+- **MIT-compatible dependency stack (unified on `ks250206/moonScienceCore@0.3.1`)**:
+  - `ks250206/moonScienceCore@0.3.1` (MIT): unified Pure MoonBit scientific computing core — dense linear algebra (`matrix`, `linalg`), nonlinear optimization & Lawson–Hanson NNLS (`optimize`), bounded curve fitting with covariance/ESD diagnostics (`fit`), signal & spectral preprocessing (`signal`: Savitzky-Golay, AsLS, SNIP, Shirley, Tougaard, 2D Gaussian/median filters), special functions (`special`: Faddeeva $w(z)$, `erfcx`, `erf`), B-spline interpolation (`interpolate`), flat-buffer periodic k-d tree (`spatial`), complex arithmetic & FFT (`complex`, `fft`), numerical integration (`integrate`), descriptive statistics (`stats`), and Gaussian Process Bayesian optimization (`bayes`).
+  - `moonbitlang/x@0.5.10` (Apache-2.0): `rational` (exact rational arithmetic for symmetry-operation translations in `crystal`); `fs` (CLI file I/O in `examples/pub_figure`).
+  - `riantr/moonbit_image@0.3.15` (MIT): Pure MoonBit PNG/TIFF/JPEG/BMP image encoding/decoding (`sem`, `plot`).
 
-## Package Layout & Phased Roadmap
+## Target & OS Compatibility Matrix
 
-### Phase 1: `crystal` — Crystallography, Space Groups & CIF
-1. **Lattice & Geometry**: `(a, b, c, alpha, beta, gamma)` <-> 3x3 cell matrix, volume, metric tensor $G$, reciprocal lattice & $G^*$, fractional <-> Cartesian transforms, $d_{hkl}$ spacing.
-2. **Exact Symmetry Operations**: `SymOp` represented by a 3x3 integer rotation matrix $W \in \mathbb{Z}^{3 \times 3}$ and exact rational translation $\mathbf{w} \in \mathbb{Q}^3$ (modulo 1), supporting composition, inversion, Jones faithful notation (`x, -y+1/2, z+1/4`), and group closure verification.
-3. **Space Groups (230 groups / 530 ITC settings) & Wyckoff Positions**: Hall symbol parser & generator expansion (all 530 ITC settings verified by exhaustive group-closure, centering-coset, Laue-class, and Wyckoff-divisibility invariants), crystal system / Bravais lattice / Laue class / centrosymmetry derivation, exact 3,467-entry ITC Wyckoff letter & site-symmetry identification, and site-symmetry coordinate refinement constraints.
-4. **Anisotropic Displacement Parameters (`AnisoU`)**: CIF $U_{ij}$ <-> dimensionless $\beta_{ij}$, Hamilton $U_{\text{eq}}$, Cartesian principal axes & positive-definiteness check, symmetry-operation tensor transforms $\beta' = W\beta W^T$, 6×6 nullspace site-symmetry ADP constraints, and Reynolds symmetrization.
-5. **Niggli Reduction & P1 Space-Group Auto-Detection**: Krivy-Gruber / Grosse-Kunstleve Niggli reduction, integer HNF primitive cell extraction, Bravais holohedry search, P1 symmetry finder, 32 point-group classification, and exact Smith-Normal-Form origin-shift & 230 space-group identification with Wyckoff standardization.
-6. **Crystal Chemistry, Periodic Neighbors & Multi-Format I/O**: Asymmetric unit -> full unit cell expansion (including $U_{ij}$ transformation), coordination polyhedra distortion metrics (Baur $D$, Hoppe ECoN, Robinson $\sigma^2$), Bond Valence Sum (BVS) validation, periodic k-d tree & triclinic neighbor search, and full parsers/writers for **CIF 1.1**, **VASP POSCAR/CONTCAR**, **Quantum ESPRESSO `pw.x` input/output**, and **Extended XYZ (`EXTXYZ`)**.
+| Packages | `wasm-gc` | `wasm` (linear) | `js` | `native` (Linux / macOS / Windows) |
+| :--- | :---: | :---: | :---: | :---: |
+| `composition`, `thermo`, `discovery`, `crystal`, `xrd`, `xrr`, `tem`, `xps`, `xafs`, `raman`, `optics`, `eis`, `electrochem`, `thermal`, `mechanics`, `sorption`, `afm` (**17 packages**) | ✅ | ✅ | ✅ | ✅ Linux (`x86_64`/`arm64`), macOS (Apple Silicon `arm64`/Intel `x86_64`), Windows (`x86_64`) |
+| `sem`, `plot` (**2 packages**, depend on `riantr/moonbit_image`) | ✅ | ❌ | ✅ | ✅ Linux (`x86_64`/`arm64`), macOS (Apple Silicon `arm64`/Intel `x86_64`), Windows (`x86_64`) |
 
-### Phase 2: `xrd` — Powder Diffraction, Rietveld, Le Bail & Total Scattering PDF
-1. **Atomic & Physical Tables**: Elements/ions, Waasmaier-Kirfel / ITC $f_0(s)$ scattering coefficients, anomalous dispersion $f', f''$, characteristic wavelengths (Cu/Mo/Co/Fe $K\alpha_1, K\alpha_2$).
-2. **Kinematical Diffraction Engine**: $hkl$ generation up to $2\theta_{\max}$ (respecting Laue symmetry & systematic absences), reflection multiplicity, complex structure factor $F_{hkl}$ with isotropic/anisotropic Debye-Waller factors, Lorentz-polarization factor, preferred orientation (March-Dollase).
-3. **Profile & Background Functions**: Gaussian, Lorentzian, pseudo-Voigt, Thompson-Cox-Hastings (TCH-pV) with Caglioti $(U, V, W)$ + crystallite size/strain broadening, Finger-Cox-Jephcoat axial asymmetry, Chebyshev polynomial & SNIP (`moonScienceCore/signal`) background.
-4. **Rietveld & Le Bail Refinement Engine**: Space-group-constrained Rietveld refinement (lattice constraints by crystal system, special-position coordinate constraints, **symmetry-constrained anisotropic $U_{ij}$ ADP refinement**, multi-phase Hill-Howard quantification) + **Le Bail (1988)** structureless whole-pattern decomposition via `moonScienceCore/fit`.
-5. **Microstructure & Total Scattering PDF**: Scherrer crystallite size, Williamson-Hall (UDM) size/microstrain separation, TCH-pV microstructure extraction, and X-ray Pair Distribution Function $G(r)$ simulation with finite-$Q_{\max}$ sinc ripples and $Q_{\text{damp}}$.
+## Layered Acyclic Package Graph (19 Packages, Layers 0–4)
 
-### Phase 3: `xps` — X-ray Photoelectron Spectroscopy Analysis
-1. **Spectrum Model & Preprocessing**: Binding/kinetic energy axis handling (monochromated Al $K\alpha$ / Mg $K\alpha$), smoothing & derivative helpers via `moonScienceCore/signal`, charge referencing (e.g. C 1s shift).
-2. **Background Models**: Linear, iterative Shirley, and Tougaard (universal 2/3-parameter cross-section) background subtraction.
-3. **Peak Lineshapes & Special Functions**: Faddeeva $w(z)$ -> exact Voigt, GL(m) / SGL(m), Doniach-Sunjic & LA($\alpha, \beta, m$) asymmetric metal peaks.
-4. **Constrained Multi-Peak Fitting & Quantification**: Spin-orbit doublet constraints (area ratio, $\Delta E$, linked FWHM), bounded nonlinear least squares via `moonScienceCore/fit`, and atomic concentration quantification via Scofield/Wagner RSFs, plus XY/CSV/VAMAS parsers.
+- **Layer 0** (zero internal `moonMatlib` deps): `composition`, `xps`, `xafs`, `raman`, `optics`, `eis`, `electrochem`, `thermal`, `sorption`, `afm`, `sem`
+- **Layer 1**: `crystal` (→ `composition`), `thermo` (→ `composition`)
+- **Layer 2**: `xrd` (→ `crystal`), `xrr` (→ `crystal`), `mechanics` (→ `crystal`), `discovery` (→ `composition`, `crystal`)
+- **Layer 3**: `tem` (→ `crystal`, `xrd`)
+- **Layer 4**: `plot` (→ all 18 domain packages + `riantr/moonbit_image`)
 
-### Phase 4: `tem` — Electron Diffraction (SAED) & Stereographic Projection
-1. **Relativistic Electron Scattering**: Exact relativistic $\lambda_e(V)$ and Mott-Bethe $f_e(s)$ from Waasmaier-Kirfel X-ray tables.
-2. **SAED Simulation**: Zone-axis `[u v w]` kinematical diffraction with Ewald-sphere excitation errors $s_g$, thin-foil relrod weighting, and space-group extinctions.
-3. **Stereographic Projection & Wulff Net**: All 7 crystal systems, plane normals `(hkl)` and directions `[uvw]`, interplanar/inter-directional angles, and Wulff net curves.
+## Package Architecture Summary
 
-### Phase 5: `plot` — Publication-Quality Visualization & Multi-Format Export
-1. **Domain Plotters**: VESTA-style 3D->2D crystal structure renderer (polyhedra + specular spheres + unit cell + ORTEP ellipsoids + triad), XRD Rietveld, XPS deconvolution, TEM SAED, stereographic projection, PDF $G(r)$, Williamson-Hall, and multi-panel `a, b, c, d` Nature/ACS composer.
-2. **Pure-MoonBit Exporters**: SVG, PDF 1.4, EPS 3.0, and high-DPI antialiased PNG/TIFF/JPEG/BMP (`riantr/moonbit_image`).
+### 1. Composition, Thermodynamics & Discovery (`composition`, `thermo`, `discovery`)
+- **`composition`**: Chemical formula parser (nested groups, hydrates, fractional stoichiometries), Hill/anonymous/markup formatting, periodic elemental table, Shannon ionic radii, oxidation-state inference, solid-state synthesis precursor batch balancing, Goldschmidt & Bartel perovskite tolerance factors, HEA descriptors, and 132-feature Magpie vectors.
+- **`thermo`**: Arbitrary-dimension (N-D) convex-hull phase diagrams ($E_{\text{hull}}$, decomposition reactions, chemical potentials), grand-potential open-element hulls, battery intercalation voltage profiles, aqueous $E$–pH Pourbaix diagrams with water stability lines, Redlich–Kister solution miscibility gaps, and Ellingham oxide equilibria.
+- **`discovery`**: Composition & crystal-structure featurizers (Magpie + radial/bond descriptors), `StandardScaler`, PCA dimensionality reduction, Gaussian Process $k$-fold cross-validation, pool & continuous simplex Bayesian optimization (`ExpectedImprovement`, `UpperConfidenceBound`, `ProbabilityOfImprovement`), and multi-objective Pareto front extraction with hypervolume.
+
+### 2. Diffraction & Structure (`crystal`, `xrd`, `xrr`, `tem`)
+- **`crystal`**: General triclinic lattice & reciprocal-space geometry (`Vec3`, `Lattice`), exact rational `SymOp`, all 230 space groups / 530 ITC settings (exhaustively verified), 3,467 Wyckoff positions, anisotropic ADPs (`AnisoU`, `SiteAdpConstraint`), Niggli reduction & P1 space-group auto-detection, crystal chemistry (coordination polyhedra, BVS), `CrystalStructure::composition` interop, and CIF 1.1 / VASP POSCAR / Quantum ESPRESSO `pw.x` / EXTXYZ I/O.
+- **`xrd`**: Waasmaier–Kirfel form factors, kinematical diffraction, single- & multi-phase space-group-constrained Rietveld refinement (isotropic & anisotropic ADPs, Hill–Howard quantification), Le Bail decomposition, Scherrer & Williamson–Hall, 2D epitaxial RSM + relaxation analysis, X-ray PDF $G(r)$, and XY/XRDML parsers.
+- **`xrr`**: Exact Parratt (1954) recursion with Névot–Croce interfacial roughness, X-ray optical constants & NIST coherent neutron scattering lengths, `Layer::from_structure`, smooth SLD depth profiles, and multilayer reflectivity fitting.
+- **`tem`**: Relativistic electron wavelength $\lambda_e(V)$, Mott–Bethe electron scattering factors, zone-axis SAED simulation with Ewald excitation errors and thin-foil relrods, 7-crystal-system stereographic projections, and Wulff nets.
+
+### 3. Spectroscopy & Optics (`xps`, `xafs`, `raman`, `optics`)
+- **`xps`**: Linear, iterative Shirley, and Tougaard backgrounds; Faddeeva Voigt, CasaXPS GL/SGL, and Doniach–Šunjić lineshapes; spin–orbit doublet constraints; Scofield RSF atomic-% quantification; XY & VAMAS ISO 14976 parsers.
+- **`xafs`**: Transmission/fluorescence normalization & $E_0$ detection, XANES LCF, AUTOBK spline EXAFS extraction, windowed FT, `feffNNNN.dat` parsing, and Artemis-style multi-shell $k$- and $R$-space fitting.
+- **`raman`**: Whitaker–Hayes cosmic-ray despiking, AsLS & SNIP baselines, Savitzky–Golay smoothing, Lorentzian/Gaussian/PseudoVoigt/BWF-Fano fitting, Stokes/anti-Stokes thermometry, graphene Cançado $L_a/L_D$, and Si biaxial/uniaxial stress.
+- **`optics`**: UV-Vis & Kubelka–Munk diffuse reflectance, automated Tauc optical bandgap & Urbach tail fitting, Drude/Lorentz/Tauc–Lorentz/Cauchy/Sellmeier dispersion models, Kramers–Kronig transforms, and Abeles transfer-matrix (TMM) multilayer reflectance/transmittance simulation & thickness fitting.
+
+### 4. Electrochemistry, Thermal, Mechanics & Sorption (`eis`, `electrochem`, `thermal`, `mechanics`, `sorption`)
+- **`eis`**: Composable equivalent-circuit AST (`R`, `C`, `L`, `CPE`, Warburg), Randles & Dual-RC CNLS fitting, Boukamp/Schönleber Lin-KK validation, and Tikhonov-regularized NNLS DRT inversion.
+- **`electrochem`**: Galvanostatic battery cycling & Coulombic efficiency, Savitzky–Golay $dQ/dV$ & $dV/dQ$, GITT solid-state diffusivity, CV Randles–Ševčík / Dunn capacitive separation / $b$-value / $C_{dl}$ ECSA, $iR$ compensation & RHE conversion, and Tafel / Butler–Volmer kinetics.
+- **`thermal`**: TGA/DTG mass-loss step analysis, DSC peak enthalpy integration, polymer glass transition ($T_g$) & crystallinity %, sapphire-method $C_p$, Kissinger activation energy, and Flynn–Wall–Ozawa / KAS isoconversional kinetics.
+- **`mechanics`**: Full $6 \times 6$ Voigt elastic stiffness & compliance tensors, Born stability diagnostics, Voigt–Reuss–Hill polycrystalline moduli, Vickers hardness correlations, directional Young's/shear/compressibility surfaces, acoustic Debye temperature (including `CrystalStructure` interop), engineering/true tensile properties, and Hollomon strain-hardening fits.
+- **`sorption`**: Gas physisorption isotherm parsing & branch splitting ($\text{N}_2$ 77 K, Ar 87 K, $\text{CO}_2$ 273 K), Rouquerol-validated BET surface area, Harkins–Jura / Halsey $t$-plot micropore volume, Kelvin/BJH mesopore size distribution, and Langmuir/Freundlich/Sips/Dubinin–Radushkevich fits.
+
+### 5. Microscopy & Publication Plots (`afm`, `sem`, `plot`)
+- **`afm`**: Gwyddion GSF 1.0 binary & ASCII I/O, plane/polynomial leveling, row alignment, scar removal, ISO 25178 areal roughness, line profiles & step heights, grain segmentation, and height–height correlation $H(r)$.
+- **`sem`**: Pure-MoonBit PNG/TIFF/JPEG/BMP decoding (`riantr/moonbit_image`), filtering, Otsu & adaptive thresholding, binary morphology, connected-component particle statistics (D10/D50/D90, log-normal fit), and ASTM E112 Heyn grain size.
+- **`plot`**: Nature/ACS presets, NPG & Okabe–Ito palettes, VESTA-style 3D→2D crystal renderer (polyhedra & ORTEP ellipsoids), domain SVG plotters for all 18 analysis packages (including 14 v0.2.0 plotters, chemical species markup helpers `v02_species_markup` / `v02_species_markup_with_charge`, `PlotError`, and 30 `FigurePanel` variants in `compose_figure_svg`), and pure-MoonBit SVG, PDF 1.4, EPS 3.0, and high-DPI PNG/TIFF/JPEG/BMP export.

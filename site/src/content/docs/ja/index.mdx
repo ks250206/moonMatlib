@@ -1,32 +1,53 @@
 ---
 title: moonMatlib — Pure MoonBit 材料科学ライブラリ
-description: 結晶学・XRD リートベルト精密化・XPS・XAFS・XRR/NRR・TEM・AFM・SEM・EIS・ラマン分光・Nature/ACS 論文品質プロットを統合した Pure MoonBit 材料科学ライブラリ。
+description: 化学組成・熱力学相図・結晶学・XRD/XRR/TEM・XPS/XAFS/ラマン・光学・EIS/電気化学・熱分析・力学・吸着・AFM/SEM・ベイズ材料探索・Nature/ACS 論文品質プロットを統合した全 19 パッケージの Pure MoonBit 材料科学ライブラリ（v0.2.0）。
 template: splash
 hero:
   title: moonMatlib
-  tagline: 結晶構造解析・回折・分光・電気化学・顕微鏡画像解析から Nature / ACS 論文品質の図出力までを Native / Wasm-GC / JS で完結する Pure MoonBit 材料科学ライブラリ。
+  tagline: 化学組成・相図・結晶構造・回折・分光・光学・電気化学・熱/力学/吸着解析・ベイズ材料探索から Nature / ACS 論文品質の図出力までを Native / Wasm-GC / Wasm / JS で完結する全 19 パッケージの Pure MoonBit 材料科学ライブラリ（v0.2.0）。
   actions:
     - text: クイックスタート
       link: /moonMatlib/ja/guides/getting-started/
       icon: right-arrow
       variant: primary
     - text: API リファレンスを読む
-      link: /moonMatlib/ja/reference/crystal/
+      link: /moonMatlib/ja/reference/composition/
       icon: open-book
       variant: minimal
 ---
 
 import { Card, CardGrid, Aside } from '@astrojs/starlight/components';
 
-<Aside type="tip" title="ゼロ C FFI・マルチターゲット＆マルチ OS">
-  `moonMatlib` はすべての数値計算・空間群演算・非線形最小二乗精密化・SVG/PDF/EPS/ラスター画像出力を **Pure MoonBit** で実装しています。全 11 パッケージが **Native（Linux x86\_64/arm64・macOS Apple Silicon/Intel・Windows x86\_64）**・**Wasm-GC（ブラウザ / Node.js / Wasmtime）**・**JS（ブラウザ / Node.js / Deno / Bun）** で動作し、さらに 9 つのコア解析パッケージは **Wasm（linear）** にも対応します（詳細は [概要・インストール](/moonMatlib/ja/guides/getting-started/) のマトリクス表を参照）。
+<Aside type="tip" title="v0.2.0 — 全 19 パッケージ・moonScienceCore@0.3.1 基盤・ゼロ C FFI">
+  `moonMatlib` v0.2.0 では 8 つの新パッケージ（`composition`, `thermo`, `electrochem`, `optics`, `thermal`, `mechanics`, `sorption`, `discovery`）、`CrystalStructure::composition`、さらに `plot` に 14 種の新論文プロッタ＋11 種の新 `FigurePanel` バリアントを追加しました。全 19 パッケージが **Native（Linux x86\_64/arm64・macOS Apple Silicon/Intel・Windows x86\_64）**・**Wasm-GC（ブラウザ / Node.js / Wasmtime）**・**JS（ブラウザ / Node.js / Deno / Bun）** で動作し、`sem` / `plot` を除く **17 パッケージ**は **Wasm（linear）** にも対応します（詳細は [クイックスタート・導入ガイド](/moonMatlib/ja/guides/getting-started/) のマトリクス表を参照）。
 </Aside>
 
-## 全 11 パッケージ一覧
+## 全 19 パッケージ一覧
+
+### 組成・熱力学・材料探索
+
+<CardGrid>
+  <Card title="composition — 化学組成・酸化数・記述子" icon="puzzle">
+    化学式パーサ（ネスト括弧・水和物・小数組成）、Hill / 匿名 / マークアップ表記、Shannon イオン半径、酸化数自動推定、固相合成前駆体秤量バランス、ペロブスカイト Goldschmidt / Bartel 寛容因子、HEA 記述子、132 次元 Magpie 特徴量。
+    [リファレンスを見る →](/moonMatlib/ja/reference/composition/)
+  </Card>
+
+  <Card title="thermo — N次元相図・Pourbaix・Ellingham" icon="random">
+    任意元素数（2〜N 元系）凸包相安定性解析（$E_{\text{hull}}$・分解反応・化学ポテンシャル）、大ポテンシャル開放系相図、電池インターカレーション電圧プロファイル、水溶液 $E$–pH Pourbaix 図、Redlich–Kister 混和ギャップ、Ellingham 酸化物平衡。
+    [リファレンスを見る →](/moonMatlib/ja/reference/thermo/)
+  </Card>
+
+  <Card title="discovery — 特徴量・ベイズ最適化・パレート探索" icon="rocket">
+    組成・結晶構造特徴量化（Magpie・動径/結合記述子）、標準化スケーラーと PCA、ガウス過程（GP）交差検証、プール型・単体連続空間ベイズ最適化（EI / UCB / PI）、ハイパーボリューム付き多目的パレートフロント抽出。
+    [リファレンスを見る →](/moonMatlib/ja/reference/discovery/)
+  </Card>
+</CardGrid>
+
+### 結晶構造・回折
 
 <CardGrid>
   <Card title="crystal — 結晶学・空間群・DFT入出力" icon="puzzle">
-    全 230 空間群 / 530 ITC セッティング、全 3,467 Wyckoff 位置判定、異方性温度因子 `AnisoU`（$U_{ij} / \beta_{ij}$）、Niggli 簡約・P1 空間群自動判定、配位多面体歪み・BVS、CIF 1.1 / VASP POSCAR / Quantum ESPRESSO / EXTXYZ 入出力。
+    全 230 空間群 / 530 ITC セッティング、全 3,467 Wyckoff 位置判定、異方性温度因子 `AnisoU`（$U_{ij} / \beta_{ij}$）、Niggli 簡約・P1 空間群自動判定、配位多面体歪み・BVS、`CrystalStructure::composition`、CIF 1.1 / VASP POSCAR / Quantum ESPRESSO / EXTXYZ 入出力。
     [リファレンスを見る →](/moonMatlib/ja/reference/crystal/)
   </Card>
 
@@ -44,7 +65,11 @@ import { Card, CardGrid, Aside } from '@astrojs/starlight/components';
     相対論的電子波長 $\lambda_e(V)$ と Mott-Bethe 電子散乱因子、任意晶帯軸 `[u v w]` の制限視野電子回折（SAED）シミュレーション、全 7 晶系対応のステレオ投影・面間角・Wulff ネット。
     [リファレンスを見る →](/moonMatlib/ja/reference/tem/)
   </Card>
+</CardGrid>
 
+### 分光・光学
+
+<CardGrid>
   <Card title="xps — X 線光電子分光（XPS）" icon="magnifier">
     線形・Shirley・Tougaard バックグラウンド除去、高精度 Faddeeva Voigt / CasaXPS GL・SGL / Doniach-Šunjić ピーク形状、スピン軌道ダブレット拘束フィッティング、Scofield RSF 定量、XY / VAMAS (ISO 14976) パーサ。
     [リファレンスを見る →](/moonMatlib/ja/reference/xps/)
@@ -60,11 +85,44 @@ import { Card, CardGrid, Aside } from '@astrojs/starlight/components';
     [リファレンスを見る →](/moonMatlib/ja/reference/raman/)
   </Card>
 
+  <Card title="optics — Tauc バンドギャップ・TMM・KK変換" icon="sun">
+    UV-Vis / Kubelka–Munk 拡散反射解析、Tauc 光学バンドギャップ・Urbach テール自動フィット、Drude / Lorentz / Tauc–Lorentz / Cauchy / Sellmeier 分散、Kramers–Kronig 変換、Abeles 伝達行列（TMM）多層薄膜反射/透過フィット。
+    [リファレンスを見る →](/moonMatlib/ja/reference/optics/)
+  </Card>
+</CardGrid>
+
+### 電気化学・熱分析・力学・吸着
+
+<CardGrid>
   <Card title="eis — 電気化学インピーダンス（EIS / DRT）" icon="setting">
     合成可能な等価回路 AST（R, C, L, CPE, 半無限・有限 Warburg, 直並列）、Randles および Dual-RC の複素非線形最小二乗（CNLS）フィッティング、Lin-KK 妥当性検証、Tikhonov 正則化による緩和時間分布（DRT）。
     [リファレンスを見る →](/moonMatlib/ja/reference/eis/)
   </Card>
 
+  <Card title="electrochem — 電池充放電・dQ/dV・CV・GITT・Tafel" icon="seti:clock">
+    定電流充放電・クーロン効率、Savitzky–Golay $dQ/dV$・$dV/dQ$、GITT 固相拡散係数、CV Randles–Ševčík・Dunn 容量寄与分離・$b$ 値・$C_{dl}$ ECSA、$iR$ 補正・RHE 換算、Tafel / Butler–Volmer 電極反応速度論。
+    [リファレンスを見る →](/moonMatlib/ja/reference/electrochem/)
+  </Card>
+
+  <Card title="thermal — TGA/DTG・DSC・Tg・熱分解速度論" icon="bars">
+    TGA/DTG 重量減少ステップ自動検出、DSC 吸熱/発熱ピークエンタルピー積分、高分子ガラス転移温度 $T_g$・結晶化度 %、サファイア法比熱 $C_p$、Kissinger 活性化エネルギー、FWO / KAS 等変換率速度論解析。
+    [リファレンスを見る →](/moonMatlib/ja/reference/thermal/)
+  </Card>
+
+  <Card title="mechanics — 弾性テンソル・VRH・Debye・引張試験" icon="puzzle">
+    6×6 Voigt 弾性定数/コンプライアンス行列、Born 力学安定性判定、Voigt–Reuss–Hill 多結晶弾性率、Pugh/Chen/Tian ビッカース硬さ、任意方位ヤング率・剛性率・圧縮率、音響 Debye 温度、引張試験・Hollomon 加工硬化。
+    [リファレンスを見る →](/moonMatlib/ja/reference/mechanics/)
+  </Card>
+
+  <Card title="sorption — BET・BJH・t-プロット・吸着等温線" icon="document">
+    物理吸着等温線パーサ・吸脱着ブランチ分離（$\text{N}_2$ 77 K / Ar 87 K / $\text{CO}_2$ 273 K）、Rouquerol 準拠 BET 比表面積、Harkins–Jura / Halsey $t$-プロット、Kelvin/BJH メソ細孔径分布、Langmuir / Freundlich / Sips / Dubinin–Radushkevich モデル。
+    [リファレンスを見る →](/moonMatlib/ja/reference/sorption/)
+  </Card>
+</CardGrid>
+
+### 顕微鏡画像解析・論文図出力
+
+<CardGrid>
   <Card title="afm — AFM 表面形状・粗さ解析" icon="document">
     Gwyddion 形式（GSF テキストヘッダ＋ASCII グリッド）入出力、平面・多項式レベリング、走査線補正・スカー除去、ISO 25178 面粗さパラメータ（$S_a, S_q, S_z, S_{sk}, S_{ku}$）、断面プロファイル・ステップ高さ・グレイン抽出・$H(r)$。
     [リファレンスを見る →](/moonMatlib/ja/reference/afm/)
@@ -76,7 +134,7 @@ import { Card, CardGrid, Aside } from '@astrojs/starlight/components';
   </Card>
 
   <Card title="plot — Nature / ACS 論文品質プロット" icon="approve-check">
-    `NatureSingle` / `NatureDouble` / `AcsSingle` / `AcsDouble` の厳密な物理寸法プリセット、VESTA 風 3D→2D 結晶レンダラー（配位多面体・ORTEP 楕円体）、全解析パネル合成、外部ツール不要の SVG / PDF 1.4 / EPS 3.0 / PNG / TIFF / JPEG / BMP 出力。
+    `NatureSingle` / `NatureDouble` / `AcsSingle` / `AcsDouble` の厳密な物理寸法プリセット、VESTA 風 3D→2D 結晶レンダラー、全 30 種の `FigurePanel`（相図・Pourbaix・dQ/dV・CV・Tafel・Tauc・TGA/DSC・応力-ひずみ・弾性極座標・BET/BJH・パレート対応）、外部ツール不要の SVG / PDF 1.4 / EPS 3.0 / PNG / TIFF / JPEG / BMP 出力。
     [リファレンスを見る →](/moonMatlib/ja/reference/plot/)
   </Card>
 </CardGrid>

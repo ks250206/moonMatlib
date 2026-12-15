@@ -5,9 +5,9 @@ description: Set up moonMatlib in 5 minutes, choose the right package for your d
 
 import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
-`moonMatlib` is a pure MoonBit materials science library spanning crystallography, powder & epitaxial diffraction, reflectometry, electron diffraction, photoelectron/X-ray/vibrational spectroscopy, electrochemistry, scanning probe & electron microscopy, and publication-grade Nature/ACS plotting.
+`moonMatlib` v0.2.0 is a pure MoonBit materials science library comprising **19 composable packages** spanning chemical composition & descriptors, N-D phase diagrams & Pourbaix/Ellingham thermodynamics, crystallography, powder & epitaxial diffraction, reflectometry, electron diffraction, photoelectron/X-ray/vibrational spectroscopy, optics/TMM, impedance & battery/electrocatalysis electrochemistry, TGA/DSC thermal analysis, elasticity & tensile mechanics, BET/BJH gas sorption, scanning probe & electron microscopy, Bayesian materials discovery, and publication-grade Nature/ACS plotting.
 
-Because every numerical solver, space-group engine, image decoder, and vector/raster figure exporter is written in pure MoonBit with **zero mandatory C FFI**, the exact same analysis code compiles cleanly to **Wasm-GC**, **JavaScript**, and **Native** binaries.
+Because every numerical solver (powered by `ks250206/moonScienceCore@0.3.1`), space-group engine, image decoder, and vector/raster figure exporter is written in pure MoonBit with **zero mandatory C FFI**, the exact same analysis code compiles cleanly to **Wasm-GC**, **Wasm (linear)**, **JavaScript**, and **Native** binaries.
 
 ## 5-Minute Setup
 
@@ -29,7 +29,7 @@ Because every numerical solver, space-group engine, image decoder, and vector/ra
    preferred_target = "wasm-gc"
 
    import {
-     "ks250206/moonMatlib@0.1.0",
+     "ks250206/moonMatlib@0.2.0",
    }
    ```
 
@@ -39,6 +39,7 @@ Because every numerical solver, space-group engine, image decoder, and vector/ra
    // moon.pkg
    import {
      "ks250206/moonMatlib",
+     "ks250206/moonMatlib/composition",
      "ks250206/moonMatlib/crystal",
      "ks250206/moonMatlib/xrd",
      "ks250206/moonMatlib/plot",
@@ -51,14 +52,14 @@ Because every numerical solver, space-group engine, image decoder, and vector/ra
    ```
 
    <Aside type="note" title="When is supported_targets needed?">
-     Nine core packages (`crystal`, `xrd`, `xrr`, `tem`, `xps`, `xafs`, `raman`, `eis`, `afm`) support **all four targets**, including linear `wasm`. Only `sem` and `plot` depend on `riantr/moonbit_image` and therefore restrict targets to `+native+js+wasm-gc`. If your package does not import `sem` or `plot`, you can omit `supported_targets`.
+     Seventeen of the 19 packages (`composition`, `thermo`, `discovery`, `crystal`, `xrd`, `xrr`, `tem`, `xps`, `xafs`, `raman`, `optics`, `eis`, `electrochem`, `thermal`, `mechanics`, `sorption`, `afm`) support **all four targets**, including linear `wasm`. Only `sem` and `plot` depend on `riantr/moonbit_image` and therefore restrict targets to `+native+js+wasm-gc`. If your package does not import `sem` or `plot`, you can omit `supported_targets`.
    </Aside>
 
 4. **Verify your setup** by checking the installed library version from the root package:
 
    ```moonbit
    fn main {
-     println("moonMatlib version: \{@moonMatlib.version()}")
+     println("moonMatlib version: \{@moonMatlib.version()}") // 0.2.0
    }
    ```
 
@@ -74,38 +75,42 @@ Start from the experimental file or physical problem you have in front of you:
 
 | What you have / want to do | Package | Key entry points | Reference |
 | :--- | :--- | :--- | :--- |
-| CIF 1.1, VASP `POSCAR`/`CONTCAR`, Quantum ESPRESSO `.in`/`.out`, or EXTXYZ file; need space group, Wyckoff sites, coordination polyhedra, or BVS | `crystal` | `CrystalStructure::from_cif`, `from_poscar`, `detect_space_group`, `symmetrize`, `coordination_polyhedron`, `bvs_report` | [crystal →](/moonMatlib/reference/crystal/) |
+| Chemical formula or precursor list; need stoichiometry, oxidation states, Shannon radii, synthesis batch balancing, perovskite tolerance factors, HEA descriptors, or 132 Magpie features | `composition` | `Composition::parse`, `guess_oxidation_states`, `balance_precursors`, `perovskite_tolerance_factors`, `hea_descriptors`, `magpie_features` | [composition →](/moonMatlib/reference/composition/) |
+| DFT formation energies or aqueous species data; need N-D convex hulls ($E_{\text{hull}}$), grand-potential hulls, battery voltage profiles, $E$–pH Pourbaix, Redlich–Kister miscibility gaps, or Ellingham equilibria | `thermo` | `PhaseDiagram::build`, `PhaseDiagram::evaluate`, `compute_voltage_profile`, `compute_pourbaix_diagram`, `RedlichKisterModel::find_miscibility_gap`, `EllinghamLine::new` | [thermo →](/moonMatlib/reference/thermo/) |
+| Candidate compositions or crystal structures; need featurization, PCA, GP cross-validation, pool/simplex Bayesian optimization, or multi-objective Pareto fronts | `discovery` | `featurize_composition`, `featurize_structure`, `fit_pca`, `cross_validate_gp`, `suggest_next_composition`, `optimize_composition_simplex`, `extract_pareto_front` | [discovery →](/moonMatlib/reference/discovery/) |
+| CIF 1.1, VASP `POSCAR`/`CONTCAR`, Quantum ESPRESSO `.in`/`.out`, or EXTXYZ file; need space group, Wyckoff sites, coordination polyhedra, BVS, or typed `Composition` | `crystal` | `CrystalStructure::from_cif`, `from_poscar`, `detect_space_group`, `symmetrize`, `composition`, `coordination_polyhedron`, `bvs_report` | [crystal →](/moonMatlib/reference/crystal/) |
 | Powder XRD `.xy`/`.xye`/`.xrdml` scan; need Rietveld (single/multi-phase), Le Bail, Scherrer/Williamson–Hall, 2D epitaxial RSM, or X-ray PDF $G(r)$ | `xrd` | `parse_xrdml`, `parse_xrd_xy`, `refine_rietveld`, `refine_multiphase_rietveld`, `refine_lebail`, `rsm_from_scans`, `simulate_pdf` | [xrd →](/moonMatlib/reference/xrd/) |
 | Thin-film X-ray or neutron reflectivity curve $R(q_z)$ / $R(2\theta)$; need thickness, SLD, and roughness | `xrr` | `Layer::from_structure`, `simulate_reflectivity`, `fit_reflectivity`, `compute_sld_profile` | [xrr →](/moonMatlib/reference/xrr/) |
 | Crystal structure + TEM accelerating voltage & zone axis `[u v w]`; need indexed SAED or stereographic projection | `tem` | `simulate_saed`, `stereographic_projection`, `interplanar_angle_deg`, `wulff_net_curves` | [tem →](/moonMatlib/reference/tem/) |
 | XPS VAMAS ISO 14976 (`.vms`) or `.xy` spectrum; need Shirley/Tougaard background, doublet deconvolution, and atomic % | `xps` | `parse_vamas`, `parse_xps_xy`, `shirley_background`, `add_spin_orbit_doublet`, `fit_xps`, `quantify_atomic_percent` | [xps →](/moonMatlib/reference/xps/) |
 | Transmission/fluorescence XAS scan + optional `feffNNNN.dat`; need Athena normalization, XANES LCF, AUTOBK $\chi(k)$, or EXAFS $R$-space fit | `xafs` | `XafsSpectrum::from_transmission`, `normalize_xafs`, `fit_xanes_lcf`, `extract_exafs`, `parse_feff_dat`, `fit_exafs_rspace` | [xafs →](/moonMatlib/reference/xafs/) |
 | Raman / FTIR spectrum; need cosmic-ray despiking, AsLS/SNIP baseline, peak fitting, graphene $L_a/L_D$, or Si stress | `raman` | `despike_whitaker_hayes`, `subtract_baseline_asls`, `fit_raman`, `graphene_defect_analysis`, `silicon_biaxial_stress_mpa` | [raman →](/moonMatlib/reference/raman/) |
+| UV-Vis transmittance/reflectance or thin-film optical stack; need Tauc bandgap, Urbach tail, Kubelka–Munk, dispersion models, Kramers–Kronig, or TMM thickness fitting | `optics` | `parse_uvvis_xy`, `fit_tauc_bandgap`, `fit_urbach_tail`, `kubelka_munk`, `kramers_kronig_eps2_to_eps1`, `simulate_tmm_spectrum`, `fit_tmm_thickness` | [optics →](/moonMatlib/reference/optics/) |
 | Electrochemical impedance $(f, Z', Z'')$ spectrum; need Lin-KK causality check, DRT inversion, or Randles / Dual-RC CNLS fit | `eis` | `kramers_kronig_check`, `compute_drt`, `fit_randles`, `fit_dual_rc`, `simulate_circuit` | [eis →](/moonMatlib/reference/eis/) |
+| Battery galvanostatic cycling, GITT pulses, CV scans, or polarization curves; need $dQ/dV$, $D_{\text{chem}}$, Randles–Ševčík, Dunn separation, $iR$/RHE conversion, or Tafel / Butler–Volmer fits | `electrochem` | `analyze_cycling`, `compute_dqdv`, `analyze_gitt_pulse`, `fit_randles_sevcik`, `dunn_capacitive_analysis`, `fit_tafel`, `fit_butler_volmer` | [electrochem →](/moonMatlib/reference/electrochem/) |
+| TGA mass-loss or DSC heat-flow thermograms; need DTG step analysis, enthalpy integration, $T_g$, crystallinity %, $C_p$, Kissinger, or FWO/KAS activation energies | `thermal` | `parse_tga_xy`, `analyze_tga`, `parse_dsc_xy`, `analyze_dsc_peak`, `analyze_glass_transition`, `kissinger_analysis`, `isoconversional_analysis` | [thermal →](/moonMatlib/reference/thermal/) |
+| $6 \times 6$ elastic stiffness tensor $C_{ij}$ or tensile stress–strain curve; need Born stability, VRH moduli, Vickers hardness, directional $E(\hat{\mathbf{n}})$, Debye temperature, or yield/Hollomon fit | `mechanics` | `ElasticTensor::cubic`, `is_born_stable`, `polycrystalline_moduli`, `young_polar_slice`, `acoustic_debye_from_structure`, `analyze_tensile`, `fit_hollomon` | [mechanics →](/moonMatlib/reference/mechanics/) |
+| $\text{N}_2$ 77 K / Ar 87 K / $\text{CO}_2$ 273 K gas physisorption isotherm; need Rouquerol BET area, $t$-plot micropore volume, BJH mesopore PSD, or Langmuir/Freundlich/Sips/DR fits | `sorption` | `parse_isotherm_xy`, `split_isotherm_branches`, `fit_bet`, `analyze_t_plot`, `bjh_pore_distribution`, `fit_langmuir`, `fit_dubinin_radushkevich` | [sorption →](/moonMatlib/reference/sorption/) |
 | AFM height map (Gwyddion GSF 1.0 binary or ASCII grid); need leveling, scar removal, ISO 25178 roughness, step heights, or grains | `afm` | `parse_gsf_bytes`, `level_plane`, `align_rows_median`, `remove_scars`, `surface_roughness`, `measure_step_height`, `detect_grains` | [afm →](/moonMatlib/reference/afm/) |
 | 8/12/16-bit TIFF/PNG/JPEG SEM micrograph; need bar removal, Otsu/adaptive segmentation, particle D10/D50/D90, or ASTM E112 grain size | `sem` | `SemImage::from_image_bytes`, `exclude_bottom_bar`, `otsu_threshold`, `analyze_particles`, `heyn_grain_size` | [sem →](/moonMatlib/reference/sem/) |
-| Any `moonMatlib` result ready for publication; need Nature/ACS SVG, multi-panel figures, PDF 1.4, EPS 3.0, or 300 DPI PNG/TIFF | `plot` | `compose_figure_svg`, `render_*_svg`, `plot_*_svg`, `export_pdf`, `export_eps`, `export_png`, `export_tiff` | [plot →](/moonMatlib/reference/plot/) |
+| Any `moonMatlib` result ready for publication; need Nature/ACS SVG, multi-panel figures (30 panel types), PDF 1.4, EPS 3.0, or 300 DPI PNG/TIFF | `plot` | `compose_figure_svg`, `render_*_svg`, `plot_*_svg`, `export_pdf`, `export_eps`, `export_png`, `export_tiff` | [plot →](/moonMatlib/reference/plot/) |
 
 ## Target & OS Support
 
-`moonMatlib` compiles cleanly across MoonBit backends (`wasm-gc` is the module's `preferred_target`) and runs natively on **Linux (x86\_64 / arm64)**, **macOS (Apple Silicon / Intel)**, and **Windows (x86\_64)** with zero C FFI.
+`moonMatlib` v0.2.0 compiles cleanly across all MoonBit backends (`wasm-gc` is the module's `preferred_target`) and runs natively on **Linux (x86\_64 / arm64)**, **macOS (Apple Silicon / Intel)**, and **Windows (x86\_64)** with zero C FFI.
 
 | Package | `wasm-gc` | `wasm` (linear) | `js` | `native` (Linux / macOS / Windows) | Notes |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| `crystal` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit; Browser / Node / Wasmtime / Native |
-| `xrd` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit; Browser / Node / Wasmtime / Native |
-| `xrr` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit; Browser / Node / Wasmtime / Native |
-| `tem` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit; Browser / Node / Wasmtime / Native |
-| `xps` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit; Browser / Node / Wasmtime / Native |
-| `xafs` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit; Browser / Node / Wasmtime / Native |
-| `raman` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit; Browser / Node / Wasmtime / Native |
-| `eis` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit; Browser / Node / Wasmtime / Native |
+| `composition`, `thermo`, `discovery` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit; Browser / Node / Wasmtime / Native |
+| `crystal`, `xrd`, `xrr`, `tem` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit; Browser / Node / Wasmtime / Native |
+| `xps`, `xafs`, `raman`, `optics` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit; Browser / Node / Wasmtime / Native |
+| `eis`, `electrochem`, `thermal`, `mechanics`, `sorption` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit; Browser / Node / Wasmtime / Native |
 | `afm` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit; Browser / Node / Wasmtime / Native |
 | `sem` | ✅ | ❌ | ✅ | ✅ | Uses `riantr/moonbit_image` (`+native+js+wasm-gc`); use `wasm-gc` for WebAssembly |
 | `plot` | ✅ | ❌ | ✅ | ✅ | Uses `riantr/moonbit_image` (`+native+js+wasm-gc`); all SVG/PDF/EPS/PNG/TIFF/JPEG/BMP export runs in memory |
 
 - **Native OSes**: Linux (`x86_64` / `arm64`), macOS (Apple Silicon / Intel), and Windows (`x86_64`).
-- **JS / Wasm Runtimes**: Browser, Node.js, Deno, Bun (`js`), and Browser / Node.js / Wasmtime (`wasm-gc`).
+- **JS / Wasm Runtimes**: Browser, Node.js, Deno, Bun (`js`), and Browser / Node.js / Wasmtime (`wasm-gc`, plus linear `wasm` for 17 of 19 packages).
 
 <Tabs>
   <TabItem label="Wasm-GC (Recommended)">
@@ -117,8 +122,8 @@ Start from the experimental file or physical problem you have in front of you:
   </TabItem>
   <TabItem label="Wasm (linear)">
     ```bash
-    # Supported for the 9 pure-computation packages (excludes sem & plot)
-    moon test --target wasm crystal xrd xrr tem xps xafs raman eis afm
+    # Supported for all 17 pure-computation packages (excludes sem & plot)
+    moon test --target wasm composition thermo discovery crystal xrd xrr tem xps xafs raman optics eis electrochem thermal mechanics sorption afm
     ```
   </TabItem>
   <TabItem label="JavaScript">
@@ -278,6 +283,6 @@ Passing a file prefix (`out/demo`) generates:
 
 ## Next Steps
 
-- Explore 8 copy-pasteable real-data recipes in [Practical Workflows & Recipes](/moonMatlib/guides/workflows/).
-- Check physical units, sign conventions, error types, and package dependencies in [Conventions, Units & Architecture](/moonMatlib/guides/architecture/).
-- Browse detailed API documentation starting with [crystal](/moonMatlib/reference/crystal/), [xrd](/moonMatlib/reference/xrd/), or [plot](/moonMatlib/reference/plot/).
+- Explore 12 copy-pasteable real-data recipes (including v0.2.0 composition, phase-diagram, electrochemistry, optics, thermal, mechanics, sorption, and Bayesian discovery pipelines) in [Practical Workflows & Recipes](/moonMatlib/guides/workflows/).
+- Check physical units, sign conventions, all 20 error types, and the 19-package dependency graph in [Conventions, Units & Architecture](/moonMatlib/guides/architecture/).
+- Browse detailed API documentation starting with [composition](/moonMatlib/reference/composition/), [thermo](/moonMatlib/reference/thermo/), [crystal](/moonMatlib/reference/crystal/), [xrd](/moonMatlib/reference/xrd/), or [plot](/moonMatlib/reference/plot/).

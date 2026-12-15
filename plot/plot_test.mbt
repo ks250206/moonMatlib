@@ -505,3 +505,690 @@ test "publication plotters for XAFS, XRR, XRD RSM, AFM, SEM, EIS, and Raman" {
   let png6 = @plot.export_png(multi6, dpi=96)
   assert_eq(png6[0], b'\x89')
 }
+
+///|
+test "publication plotters for v0.2.0 modules (thermo, electrochem, optics, thermal, mechanics, sorption, discovery)" {
+  // 1. Binary convex hull (Li-O)
+  let bin_pd = @thermo.PhaseDiagram::build([
+    @thermo.PhaseEntry::new("Li", "Li", -1.90),
+    @thermo.PhaseEntry::new("O2", "O", -4.95),
+    @thermo.PhaseEntry::new("Li2O", "Li2O", -4.75),
+    @thermo.PhaseEntry::new("Li2O2", "Li2O2", -4.90),
+    @thermo.PhaseEntry::new("LiO2", "LiO2", -4.55),
+    @thermo.PhaseEntry::new("Li2O-meta", "Li2O", -4.50),
+  ])
+  let bin_svg = @plot.render_binary_hull_svg(
+    bin_pd,
+    preset=@plot.NatureSingle,
+    title="Li–O Binary Hull",
+  )
+  assert_true(bin_svg.has_prefix("<svg "))
+  assert_true(bin_svg.contains("Li–O"))
+  assert_true(bin_svg.contains("<polygon"))
+  assert_true(bin_svg.contains("</svg>"))
+
+  // 2. Ternary phase diagram (Li-Fe-O)
+  let tern_pd = @thermo.PhaseDiagram::build([
+    @thermo.PhaseEntry::new("Li", "Li", -1.90),
+    @thermo.PhaseEntry::new("Fe", "Fe", -8.30),
+    @thermo.PhaseEntry::new("O2", "O", -4.95),
+    @thermo.PhaseEntry::new("Li2O", "Li2O", -4.75),
+    @thermo.PhaseEntry::new("FeO", "FeO", -7.85),
+    @thermo.PhaseEntry::new("Fe2O3", "Fe2O3", -7.90),
+    @thermo.PhaseEntry::new("LiFeO2", "LiFeO2", -6.95),
+    @thermo.PhaseEntry::new("LiFeO2-meta", "LiFeO2", -6.70),
+  ])
+  let tern_svg = @plot.render_ternary_phase_svg(
+    tern_pd,
+    preset=@plot.AcsSingle,
+    title="Li–Fe–O Ternary Phase Diagram",
+  )
+  assert_true(tern_svg.contains("Li"))
+  assert_true(tern_svg.contains("Fe"))
+  assert_true(tern_svg.contains("stroke-dasharray"))
+
+  // 3. 2D E-pH Pourbaix diagram (Fe-H2O)
+  let pbx_grid = @thermo.compute_pourbaix_diagram(
+    [
+      @thermo.PourbaixSpecies::new("Fe", "Fe", true, 0, 0.0, 1.0, 0.0, 0.0),
+      @thermo.PourbaixSpecies::new(
+        "Fe2+",
+        "Fe2+",
+        false,
+        2,
+        -0.88,
+        1.0,
+        0.0,
+        0.0,
+        log10_conc=-6.0,
+      ),
+      @thermo.PourbaixSpecies::new(
+        "Fe3+",
+        "Fe3+",
+        false,
+        3,
+        -0.11,
+        1.0,
+        0.0,
+        0.0,
+        log10_conc=-6.0,
+      ),
+      @thermo.PourbaixSpecies::new(
+        "Fe2O3", "Fe2O3", true, 0, -7.68, 2.0, 3.0, 0.0,
+      ),
+      @thermo.PourbaixSpecies::new(
+        "Fe3O4", "Fe3O4", true, 0, -10.52, 3.0, 4.0, 0.0,
+      ),
+    ],
+    n_ph=41,
+    n_e=41,
+  )
+  let pbx_svg = @plot.render_pourbaix_svg(
+    pbx_grid,
+    title="Fe–H_{2}O Pourbaix",
+    show_water_lines=true,
+  )
+  assert_true(pbx_svg.contains("vs. SHE"))
+  assert_true(pbx_svg.contains("pH"))
+
+  // 4. Electrochemistry: dQ/dV, Multi-scan CV, Tafel
+  let n_hc = 81
+  let hc_v : Array[Double] = []
+  let hc_q : Array[Double] = []
+  for i = 0; i < n_hc; i = i + 1 {
+    let v = 3.0 + i.to_double() * 0.0125
+    let q = 160.0 / (1.0 + @math.exp(-(v - 3.45) / 0.035))
+    hc_v.push(v)
+    hc_q.push(q)
+  }
+  let half_cycle = @electrochem.HalfCycle::new(hc_v, hc_q)
+  let dqdv = @electrochem.compute_dqdv(half_cycle)
+  let dqdv_svg = @plot.render_dqdv_svg(dqdv, title="LFP d*{Q}/d*{V}")
+  assert_true(dqdv_svg.contains("Voltage (V)"))
+
+  let make_cv = fn(rate : Double) -> @electrochem.CvScan raise {
+    let n_pts = 80
+    let pots : Array[Double] = []
+    let curs : Array[Double] = []
+    let amp = 0.004 * @math.pow(rate / 0.01, 0.5)
+    for i = 0; i < n_pts; i = i + 1 {
+      let e = -0.2 + i.to_double() / (n_pts - 1).to_double() * 1.0
+      let cur = amp * @math.exp(-((e - 0.35) / 0.08) * ((e - 0.35) / 0.08))
+      pots.push(e)
+      curs.push(cur)
+    }
+    for i = n_pts - 2; i >= 0; i = i - 1 {
+      let e = -0.2 + i.to_double() / (n_pts - 1).to_double() * 1.0
+      let cur = -amp * @math.exp(-((e - 0.25) / 0.08) * ((e - 0.25) / 0.08))
+      pots.push(e)
+      curs.push(cur)
+    }
+    @electrochem.CvScan::new(pots, curs, rate)
+  }
+  let cv_svg = @plot.render_cv_svg(
+    [
+      ("10 mV s^{-1}", make_cv(0.01)),
+      ("25 mV s^{-1}", make_cv(0.025)),
+      ("50 mV s^{-1}", make_cv(0.05)),
+    ],
+    title="Redox CV",
+  )
+  assert_true(cv_svg.contains("10 mV"))
+  assert_true(cv_svg.contains("50 mV"))
+
+  let taf_j : Array[Double] = []
+  let taf_eta : Array[Double] = []
+  for i = 0; i < 15; i = i + 1 {
+    let lj = -0.5 + i.to_double() * 0.15
+    let j = @math.pow(10.0, lj)
+    let eta = 0.18 + 0.060 * lj
+    taf_j.push(j)
+    taf_eta.push(eta)
+  }
+  let taf_fit = @electrochem.fit_tafel(taf_eta, taf_j)
+  let taf_svg = @plot.render_tafel_svg(
+    taf_eta,
+    taf_j,
+    taf_fit,
+    title="HER Tafel Plot",
+  )
+  assert_true(taf_svg.contains("mV dec"))
+
+  // 5. Optics: Tauc bandgap plot
+  let n_opt = 90
+  let opt_e : Array[Double] = []
+  let opt_a : Array[Double] = []
+  for i = 0; i < n_opt; i = i + 1 {
+    let e = 2.4 + i.to_double() * 0.02
+    let a = if e > 3.20 {
+      2500.0 * @math.pow(e - 3.20, 0.5) / e
+    } else {
+      20.0 * @math.exp((e - 3.20) / 0.06)
+    }
+    opt_e.push(e)
+    opt_a.push(a)
+  }
+  let tauc_res = @optics.fit_tauc_bandgap(
+    opt_e,
+    opt_a,
+    transition=@optics.DirectAllowed,
+    e_min_ev=3.30,
+    e_max_ev=3.95,
+  )
+  let tauc_svg = @plot.render_tauc_svg(tauc_res, title="TiO_{2} Tauc Plot")
+  assert_true(tauc_svg.contains("Photon Energy"))
+  assert_true(tauc_svg.contains("eV"))
+
+  // 6. Thermal: TGA/DTG & DSC (peak + Tg)
+  let n_tga = 100
+  let tga_t : Array[Double] = []
+  let tga_m : Array[Double] = []
+  for i = 0; i < n_tga; i = i + 1 {
+    let tc = 50.0 + i.to_double() * 6.5
+    let step1 = 22.0 / (1.0 + @math.exp(-(tc - 220.0) / 14.0))
+    let step2 = 34.0 / (1.0 + @math.exp(-(tc - 480.0) / 16.0))
+    tga_t.push(tc)
+    tga_m.push(100.0 - step1 - step2)
+  }
+  let tga_curve = @thermal.TgaCurve::new(tga_t, tga_m, heating_rate_k_min=10.0)
+  let tga_res = @thermal.analyze_tga(tga_curve)
+  let tga_svg = @plot.render_tga_svg(tga_curve, tga_res, title="TGA / DTG")
+  assert_true(tga_svg.contains("Mass (%)"))
+  assert_true(tga_svg.contains("DTG"))
+
+  let n_dsc = 120
+  let dsc_t : Array[Double] = []
+  let dsc_q : Array[Double] = []
+  for i = 0; i < n_dsc; i = i + 1 {
+    let tc = 40.0 + i.to_double() * 2.0
+    let tg_step = 0.25 / (1.0 + @math.exp(-(tc - 105.0) / 3.5))
+    let melt_pk = 2.4 * @math.exp(-((tc - 210.0) / 7.5) * ((tc - 210.0) / 7.5))
+    dsc_t.push(tc)
+    dsc_q.push(0.2 + tg_step + melt_pk)
+  }
+  let dsc_curve = @thermal.DscCurve::new(
+    dsc_t,
+    dsc_q,
+    heating_rate_k_min=10.0,
+    endo_up=true,
+  )
+  let dsc_tg = @thermal.analyze_glass_transition(dsc_curve, 75.0, 135.0)
+  let dsc_pk = @thermal.analyze_dsc_peak(dsc_curve, 175.0, 245.0)
+  let dsc_svg = @plot.render_dsc_svg(
+    dsc_curve,
+    peak=dsc_pk,
+    tg=dsc_tg,
+    title="Polymer DSC",
+  )
+  assert_true(dsc_svg.contains("Heat Flow"))
+  assert_true(dsc_svg.contains("J g"))
+
+  // 7. Mechanics: Stress-strain & directional Young's modulus polar plot
+  let ss_e : Array[Double] = []
+  let ss_s : Array[Double] = []
+  for i = 0; i <= 80; i = i + 1 {
+    let eps = i.to_double() * 0.0015
+    let sig = if eps <= 0.004 {
+      200000.0 * eps
+    } else {
+      let ep = eps - 0.004
+      800.0 + 380.0 * @math.pow(ep / 0.08, 0.35) - 900.0 * ep * ep
+    }
+    ss_e.push(eps)
+    ss_s.push(sig)
+  }
+  let ss_curve = @mechanics.StressStrainCurve::new(ss_e, ss_s)
+  let ss_props = @mechanics.analyze_tensile(ss_curve, elastic_max_strain=0.0035)
+  let ss_svg = @plot.render_stress_strain_svg(
+    ss_curve,
+    ss_props,
+    title="Alloy Tensile Curve",
+  )
+  assert_true(ss_svg.contains("Engineering Strain"))
+  assert_true(ss_svg.contains("UTS"))
+
+  let cu_c = @mechanics.ElasticTensor::cubic(168.4, 121.4, 75.4)
+  let (pol_ang, pol_e) = cu_c.young_polar_slice(
+    @crystal.Vec3::new(1.0, 0.0, 0.0),
+    @crystal.Vec3::new(0.0, 1.0, 0.0),
+    n_angles=72,
+  )
+  let pol_svg = @plot.render_elastic_polar_svg(
+    pol_ang,
+    pol_e,
+    plane_label="(001)",
+    title="Cu Young's Modulus",
+  )
+  assert_true(pol_svg.contains("(001)"))
+  assert_true(pol_svg.contains("GPa"))
+
+  // 8. Sorption: N2 Isotherm + BET + BJH
+  let iso_p : Array[Double] = [
+    0.02, 0.05, 0.08, 0.12, 0.16, 0.20, 0.25, 0.30, 0.40, 0.50, 0.60, 0.68, 0.74,
+    0.80, 0.86, 0.92, 0.96,
+  ]
+  let iso_n : Array[Double] = [
+    2.1, 3.0, 3.55, 4.10, 4.58, 5.05, 5.65, 6.30, 7.6, 9.2, 11.4, 15.8, 21.2, 24.0,
+    25.4, 26.5, 27.6,
+  ]
+  let iso = @sorption.Isotherm::new(iso_p, iso_n)
+  let bet_res = @sorption.fit_bet(iso, p_min=0.05, p_max=0.30)
+  let iso_svg = @plot.render_isotherm_svg(
+    iso,
+    bet=bet_res,
+    title="SBA-15 N_{2} Isotherm",
+  )
+  assert_true(iso_svg.contains("BET"))
+  let bjh_res = @sorption.bjh_pore_distribution(iso)
+  let bjh_svg = @plot.render_bjh_svg(bjh_res, title="BJH Mesopore PSD")
+  assert_true(bjh_svg.contains("Pore Diameter"))
+
+  // 9. Discovery: Multi-objective Pareto frontier
+  let objs : Array[Array[Double]] = [
+    [0.85, 0.20],
+    [0.72, 0.45],
+    [0.55, 0.72],
+    [0.32, 0.88],
+    [0.18, 0.94],
+    [0.40, 0.35],
+    [0.50, 0.42],
+    [0.25, 0.55],
+    [0.62, 0.30],
+    [0.45, 0.60],
+  ]
+  let labels : Array[String] = [
+    "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10",
+  ]
+  let pareto_res = @discovery.extract_pareto_front(
+    objs,
+    labels,
+    maximize=[true, true],
+    ref_point=[0.0, 0.0],
+  )
+  let pareto_svg = @plot.render_pareto_svg(
+    objs,
+    pareto_res,
+    x_label="Conductivity (S cm^{-1})",
+    y_label="Stability (eV)",
+    title="Materials Pareto Front",
+  )
+  assert_true(pareto_svg.contains("HV ="))
+  assert_true(pareto_svg.contains("Conductivity"))
+
+  // 10. Compose multi-panel figure with ALL 11 new FigurePanel variants & verify PDF + PNG exports!
+  let multi_v02 = @plot.compose_figure_svg(
+    [
+      @plot.BinaryHullPanel(bin_pd, "Li–O Hull"),
+      @plot.TernaryPhasePanel(tern_pd, "Li–Fe–O Ternary"),
+      @plot.PourbaixPanel(pbx_grid, "Fe–H_{2}O Pourbaix"),
+      @plot.DqdvPanel(dqdv, "d*{Q}/d*{V}"),
+      @plot.TafelPanel(taf_eta, taf_j, taf_fit, "HER Tafel"),
+      @plot.TaucPanel(tauc_res, "TiO_{2} Tauc"),
+      @plot.TgaPanel(tga_curve, tga_res, "TGA / DTG"),
+      @plot.StressStrainPanel(ss_curve, ss_props, "Tensile"),
+      @plot.ElasticPolarPanel(pol_ang, pol_e, "(001)", "Cu E(θ)"),
+      @plot.BjhPanel(bjh_res, "BJH PSD"),
+      @plot.ParetoPanel(
+        objs, pareto_res, "Conductivity", "Stability", "Pareto Front",
+      ),
+    ],
+    cols=3,
+    preset=@plot.Custom(183.0, 210.0),
+  )
+  assert_true(multi_v02.contains(">a</text>"))
+  assert_true(multi_v02.contains(">k</text>"))
+  let v02_pdf = @plot.export_pdf(multi_v02)
+  assert_true(v02_pdf.length() > 4000)
+  assert_eq(v02_pdf[0], b'%')
+  assert_eq(v02_pdf[1], b'P')
+  assert_eq(v02_pdf[2], b'D')
+  assert_eq(v02_pdf[3], b'F')
+
+  let v02_png = @plot.export_png(multi_v02, dpi=96)
+  assert_true(v02_png.length() > 4000)
+  assert_eq(v02_png[0], b'\x89')
+  assert_eq(v02_png[1], b'P')
+  assert_eq(v02_png[2], b'N')
+  assert_eq(v02_png[3], b'G')
+}
+
+///|
+test "v02_species_markup and v02_species_markup_with_charge handle oxyanions, cations, and hyphens" {
+  assert_eq(@plot.v02_species_markup("HFeO2-"), "HFeO_{2}^{-}")
+  assert_eq(@plot.v02_species_markup("Fe-oxide"), "Fe-oxide")
+  assert_eq(@plot.v02_species_markup("Fe2+"), "Fe^{2+}")
+  assert_eq(@plot.v02_species_markup("Fe3+"), "Fe^{3+}")
+  assert_eq(@plot.v02_species_markup("SO42-"), "SO_{4}^{2-}")
+  assert_eq(@plot.v02_species_markup("FeO42-"), "FeO_{4}^{2-}")
+  assert_eq(@plot.v02_species_markup("Fe2O3"), "Fe_{2}O_{3}")
+  assert_eq(@plot.v02_species_markup("Cr2O72-"), "Cr_{2}O_{7}^{2-}")
+  assert_eq(@plot.v02_species_markup("H+"), "H^{+}")
+  assert_eq(@plot.v02_species_markup("OH-"), "OH^{-}")
+  assert_eq(@plot.v02_species_markup("VO^2+"), "VO^{2+}")
+
+  assert_eq(@plot.v02_species_markup_with_charge("HFeO2-", -1), "HFeO_{2}^{-}")
+  assert_eq(@plot.v02_species_markup_with_charge("SO42-", -2), "SO_{4}^{2-}")
+  assert_eq(@plot.v02_species_markup_with_charge("FeO42-", -2), "FeO_{4}^{2-}")
+  assert_eq(@plot.v02_species_markup_with_charge("Fe-oxide", 0), "Fe-oxide")
+  assert_eq(@plot.v02_species_markup_with_charge("VO2+", 2), "VO^{2+}")
+  assert_eq(@plot.v02_species_markup_with_charge("VO2+", 1), "VO_{2}^{+}")
+
+  // Verify Pourbaix SVG renders oxyanions with subscripted stoichiometry and superscripted charge
+  let pbx_oxy = @thermo.compute_pourbaix_diagram(
+    [
+      @thermo.PourbaixSpecies::new("Fe", "Fe", true, 0, 0.0, 1.0, 0.0, 0.0),
+      @thermo.PourbaixSpecies::new(
+        "HFeO2-",
+        "HFeO2-",
+        false,
+        -1,
+        -3.93,
+        1.0,
+        2.0,
+        1.0,
+        log10_conc=-6.0,
+      ),
+      @thermo.PourbaixSpecies::new(
+        "FeO42-",
+        "FeO42-",
+        false,
+        -2,
+        -4.84,
+        1.0,
+        4.0,
+        0.0,
+        log10_conc=-6.0,
+      ),
+    ],
+    ph_min=8.0,
+    ph_max=14.0,
+    n_ph=25,
+    e_min_v=-1.2,
+    e_max_v=1.8,
+    n_e=25,
+  )
+  let pbx_oxy_svg = @plot.render_pourbaix_svg(pbx_oxy)
+  assert_true(pbx_oxy_svg.contains(@plot.render_sci_text("HFeO_{2}^{-}")))
+  assert_true(pbx_oxy_svg.contains(@plot.render_sci_text("FeO_{4}^{2-}")))
+  assert_true(!pbx_oxy_svg.contains(">42-<"))
+}
+
+///|
+test "binary/ternary phase diagram renderers validate element count and Pourbaix validates grid" {
+  // Unary, binary, ternary, and quaternary phase diagrams
+  let unary_pd = @thermo.PhaseDiagram::build([
+    @thermo.PhaseEntry::new("Fe", "Fe", -8.30),
+  ])
+  let binary_pd = @thermo.PhaseDiagram::build([
+    @thermo.PhaseEntry::new("Li", "Li", -1.90),
+    @thermo.PhaseEntry::new("O2", "O", -4.95),
+    @thermo.PhaseEntry::new("Li2O", "Li2O", -4.75),
+  ])
+  let ternary_pd = @thermo.PhaseDiagram::build([
+    @thermo.PhaseEntry::new("Li", "Li", -1.90),
+    @thermo.PhaseEntry::new("Fe", "Fe", -8.30),
+    @thermo.PhaseEntry::new("O2", "O", -4.95),
+    @thermo.PhaseEntry::new("LiFeO2", "LiFeO2", -6.95),
+  ])
+  let quat_pd = @thermo.PhaseDiagram::build([
+    @thermo.PhaseEntry::new("Li", "Li", 0.0),
+    @thermo.PhaseEntry::new("Ni", "Ni", 0.0),
+    @thermo.PhaseEntry::new("Mn", "Mn", 0.0),
+    @thermo.PhaseEntry::new("O", "O", 0.0),
+    @thermo.PhaseEntry::new("Li2NiMnO4", "Li2NiMnO4", -1.8),
+  ])
+
+  // Binary renderer rejects unary, ternary, and quaternary systems
+  assert_true(
+    (Ok(@plot.render_binary_hull_svg(unary_pd)) catch { e => Err(e) })
+    is Err(@plot.InvalidInput(_)),
+  )
+  assert_true(
+    (Ok(@plot.render_binary_hull_svg(ternary_pd)) catch { e => Err(e) })
+    is Err(@plot.InvalidInput(_)),
+  )
+  assert_true(
+    (Ok(@plot.render_binary_hull_svg(quat_pd)) catch { e => Err(e) })
+    is Err(@plot.InvalidInput(_)),
+  )
+
+  // Ternary renderer rejects binary and quaternary systems
+  assert_true(
+    (Ok(@plot.render_ternary_phase_svg(binary_pd)) catch { e => Err(e) })
+    is Err(@plot.InvalidInput(_)),
+  )
+  assert_true(
+    (Ok(@plot.render_ternary_phase_svg(quat_pd)) catch { e => Err(e) })
+    is Err(@plot.InvalidInput(_)),
+  )
+
+  // Pourbaix renderer rejects degenerate grids (non-increasing bounds or truncated data arrays)
+  let sp_min = [
+    @thermo.PourbaixSpecies::new("Fe", "Fe", true, 0, 0.0, 1.0, 0.0, 0.0),
+    @thermo.PourbaixSpecies::new("Fe2+", "Fe2+", false, 2, -0.88, 1.0, 0.0, 0.0),
+  ]
+  let bad_bounds_grid = @thermo.compute_pourbaix_diagram(
+    sp_min,
+    ph_min=0.0,
+    ph_max=14.0,
+    n_ph=2,
+    e_min_v=-1.0,
+    e_max_v=1.0,
+    n_e=2,
+  )
+  bad_bounds_grid.ph_values[1] = bad_bounds_grid.ph_values[0]
+  assert_true(
+    (Ok(@plot.render_pourbaix_svg(bad_bounds_grid)) catch { e => Err(e) })
+    is Err(@plot.InvalidInput(_)),
+  )
+  let bad_len_grid = @thermo.compute_pourbaix_diagram(
+    sp_min,
+    ph_min=0.0,
+    ph_max=14.0,
+    n_ph=2,
+    e_min_v=-1.0,
+    e_max_v=1.0,
+    n_e=2,
+  )
+  bad_len_grid.dominant_index.clear()
+  assert_true(
+    (Ok(@plot.render_pourbaix_svg(bad_len_grid)) catch { e => Err(e) })
+    is Err(@plot.InvalidInput(_)),
+  )
+}
+
+///|
+test "Pourbaix half-cell alignment, temperature-dependent water lines, and nA microelectrode CV" {
+  // 1. Half-cell alignment on 3x3 Pourbaix grid:
+  // Construct two pH-only (n_e = 0) species switching at pH ~ 3.5 so ix=0 (pH=0) is species 0
+  // and ix=1,2 (pH=7,14) are species 1 across every E row.
+  // For NatureSingle (width_pt = 89 * 2.834645669291339 = 252.28346, rect.x = 36.0, rect.w = 206.28346):
+  // Half-cell boundary between ix=0 and ix=1 is at rect.x + 0.25 * rect.w = 87.57 (NOT 104.76!).
+  let grid_align = @thermo.compute_pourbaix_diagram(
+    [
+      @thermo.PourbaixSpecies::new("Fe", "Fe", true, 0, 0.0, 1.0, 0.0, 0.0),
+      @thermo.PourbaixSpecies::new("FeO", "FeO", true, 0, -2.04, 1.0, 1.0, 0.0),
+    ],
+    ph_min=0.0,
+    ph_max=14.0,
+    n_ph=3,
+    e_min_v=-1.0,
+    e_max_v=1.0,
+    n_e=3,
+  )
+  // Verify ix=0 -> 0 and ix=1,2 -> 1 in every row (or force explicitly on the array):
+  for iy = 0; iy < 3; iy = iy + 1 {
+    grid_align.dominant_index[iy * 3 + 0] = 0
+    grid_align.dominant_index[iy * 3 + 1] = 1
+    grid_align.dominant_index[iy * 3 + 2] = 1
+  }
+  let align_svg = @plot.render_pourbaix_svg(
+    grid_align,
+    preset=@plot.NatureSingle,
+    show_water_lines=false,
+  )
+  assert_true(align_svg.contains("x1=\"87.57\""))
+  assert_true(!align_svg.contains("x1=\"104.76\""))
+
+  // 2. Temperature-dependent water OER/HER lines differ between 298.15 K and 373.15 K
+  let sp = [
+    @thermo.PourbaixSpecies::new("Fe", "Fe", true, 0, 0.0, 1.0, 0.0, 0.0),
+    @thermo.PourbaixSpecies::new(
+      "Fe2+",
+      "Fe2+",
+      false,
+      2,
+      -0.88,
+      1.0,
+      0.0,
+      0.0,
+      log10_conc=-6.0,
+    ),
+  ]
+  let g_298 = @thermo.compute_pourbaix_diagram(
+    sp,
+    n_ph=11,
+    n_e=11,
+    temp_k=298.15,
+  )
+  let g_373 = @thermo.compute_pourbaix_diagram(
+    sp,
+    n_ph=11,
+    n_e=11,
+    temp_k=373.15,
+  )
+  let svg_298 = @plot.render_pourbaix_svg(g_298, show_water_lines=true)
+  let svg_373 = @plot.render_pourbaix_svg(g_373, show_water_lines=true)
+  assert_true(svg_298 != svg_373)
+
+  // 3. nA-scale microelectrode CV (±5e-9 A) renders with nA units and non-collapsed vertical span
+  let n_pts = 60
+  let pots : Array[Double] = []
+  let curs : Array[Double] = []
+  let amp_a = 5.0e-9 // 5 nA
+  for i = 0; i < n_pts; i = i + 1 {
+    let e = -0.2 + i.to_double() / (n_pts - 1).to_double() * 1.0
+    let cur = amp_a * @math.exp(-((e - 0.35) / 0.08) * ((e - 0.35) / 0.08))
+    pots.push(e)
+    curs.push(cur)
+  }
+  for i = n_pts - 2; i >= 0; i = i - 1 {
+    let e = -0.2 + i.to_double() / (n_pts - 1).to_double() * 1.0
+    let cur = -amp_a * @math.exp(-((e - 0.25) / 0.08) * ((e - 0.25) / 0.08))
+    pots.push(e)
+    curs.push(cur)
+  }
+  let nano_cv = @electrochem.CvScan::new(pots, curs, 0.05)
+  let nano_svg = @plot.render_cv_svg(
+    [("50 mV s^{-1}", nano_cv)],
+    title="Microelectrode nA CV",
+  )
+  assert_true(nano_svg.contains("nA"))
+  // Verify the rendered polyline has substantial vertical spread (> 40 pt, not collapsed flat)
+  let marker = "<polyline points=\""
+  let chars = nano_svg.to_array()
+  let mchars = marker.to_array()
+  let mut pts_start : Int32 = -1
+  for i = 0; i + mchars.length() <= chars.length(); i = i + 1 {
+    let mut ok = true
+    for j = 0; j < mchars.length(); j = j + 1 {
+      if chars[i + j] != mchars[j] {
+        ok = false
+        break
+      }
+    }
+    if ok {
+      pts_start = i + mchars.length()
+      break
+    }
+  }
+  assert_true(pts_start > 0)
+  let mut pts_end = pts_start
+  while pts_end < chars.length() && chars[pts_end] != '"' {
+    pts_end += 1
+  }
+  let pts_buf = StringBuilder()
+  for i = pts_start; i < pts_end; i = i + 1 {
+    pts_buf.write_char(chars[i])
+  }
+  let pts_str = pts_buf.to_string()
+  let mut y_min_px = 1.0e9
+  let mut y_max_px = -1.0e9
+  for tok in pts_str.split(" ") {
+    if tok.is_empty() {
+      continue
+    }
+    let parts : Array[StringView] = []
+    for p in tok.split(",") {
+      parts.push(p)
+    }
+    if parts.length() == 2 {
+      let yv = @string.parse_double(parts[1])
+      if yv < y_min_px {
+        y_min_px = yv
+      }
+      if yv > y_max_px {
+        y_max_px = yv
+      }
+    }
+  }
+  assert_true(y_max_px - y_min_px > 40.0)
+}
+
+///|
+test "render_pourbaix_svg handles 12-species uniform grid and non-convex/non-uniform fallback" {
+  // 1. Uniform 12-species grid (exercises O(1) uniform centroid snap)
+  let species = plot_bench_pourbaix_12_species()
+  let grid = @thermo.compute_pourbaix_diagram(
+    species,
+    ph_min=0.0,
+    ph_max=14.0,
+    n_ph=40,
+    e_min_v=-2.0,
+    e_max_v=2.0,
+    n_e=40,
+    temp_k=298.15,
+  )
+  let svg_u = @plot.render_pourbaix_svg(grid, title="Fe–H_{2}O 12-species")
+  assert_true(svg_u.contains("<svg"))
+  assert_true(svg_u.contains("</svg>"))
+  assert_true(svg_u.contains("<rect "))
+  assert_true(svg_u.contains("<line "))
+
+  // 2. Synthetic non-convex ring + non-uniform pH spacing (exercises single-pass O(nx*ny) fallback)
+  let ring_species = [
+    @thermo.PourbaixSpecies::new("Core", "Fe", true, 0, 0.0, 1.0, 0.0, 0.0),
+    @thermo.PourbaixSpecies::new("Ring", "Fe2+", false, 2, -0.88, 1.0, 0.0, 0.0),
+  ]
+  let ring_grid = @thermo.compute_pourbaix_diagram(
+    ring_species,
+    ph_min=0.0,
+    ph_max=14.0,
+    n_ph=10,
+    e_min_v=-2.0,
+    e_max_v=2.0,
+    n_e=10,
+    temp_k=298.15,
+  )
+  let nx = ring_grid.nx_ph
+  let ny = ring_grid.ny_e
+  let non_unif_ph : Array[Double] = [
+    0.0, 0.5, 1.2, 2.5, 4.0, 6.0, 8.5, 10.5, 12.2, 14.0,
+  ]
+  for ix = 0; ix < nx; ix = ix + 1 {
+    ring_grid.ph_values[ix] = non_unif_ph[ix]
+  }
+  for iy = 0; iy < ny; iy = iy + 1 {
+    for ix = 0; ix < nx; ix = ix + 1 {
+      let in_ring = iy >= 1 &&
+        iy <= 8 &&
+        ix >= 1 &&
+        ix <= 8 &&
+        (iy == 1 || iy == 8 || ix == 1 || ix == 8)
+      ring_grid.dominant_index[iy * nx + ix] = if in_ring { 1 } else { 0 }
+    }
+  }
+  let svg_ring = @plot.render_pourbaix_svg(ring_grid, show_water_lines=false)
+  assert_true(svg_ring.contains("Core"))
+  assert_true(svg_ring.contains("Ring"))
+}

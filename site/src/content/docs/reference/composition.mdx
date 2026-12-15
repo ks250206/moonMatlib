@@ -1,0 +1,961 @@
+---
+title: composition — Formulas, Oxidation States, Descriptors & Precursor Batching
+description: Exhaustive API reference for ks250206/moonMatlib/composition covering chemical formula parsing with ASCII hydrate disambiguation, elemental tables (Z=1..103), expanded Shannon ionic radii, mixed-valence oxidation-state guessing, Goldschmidt/Bartel perovskite factors, HEA descriptors, 63-feature Magpie vectors, and NNLS precursor batch balancing.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**Package:** `ks250206/moonMatlib/composition`
+
+The `composition` package provides a pure-MoonBit chemical stoichiometry and composition-descriptor engine: zero-allocation formula parsing (supporting nested brackets, decimal stoichiometries, and disambiguated ASCII/Unicode hydrate adducts), curated IUPAC/Pettifor/Goldschmidt elemental property tables for $Z = 1\text{–}103$, expanded Shannon effective ionic radii, backtracking integer and mixed-valence oxidation-state assignment, **Goldschmidt $t$ / octahedral $\mu$ / Bartel $\tau$** perovskite formability factors, **High-Entropy Alloy (HEA)** solid-solution descriptors, deterministic **63-feature Magpie** ML feature vectors with explicit missing-property tracking, and **Lawson–Hanson NNLS** stoichiometric precursor batch balancing.
+
+## Target & OS Support
+
+| Target | Status | Notes |
+| --- | --- | --- |
+| `wasm-gc` | ✅ Supported | Browser / Node.js / Wasmtime |
+| `wasm` (linear) | ✅ Supported | Pure MoonBit |
+| `js` | ✅ Supported | Browser / Node.js / Deno / Bun |
+| `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — pure MoonBit, zero external C FFI |
+
+## Quick Start
+
+```moonbit
+fn main {
+  // 1. Parse complex solid-solution and hydrate formulas
+  let lsm = @composition.Composition::parse("La0.7Sr0.3MnO3") catch { _ => return }
+  let cuso4 = @composition.Composition::parse("CuSO4.5H2O") catch { _ => return }
+  println("LSM molar mass = \{lsm.molar_mass()} g/mol, CuSO4·5H2O = \{cuso4.molar_mass()} g/mol")
+
+  // 2. Mixed-valence oxidation-state inference (Mn = +3.3 in La0.7Sr0.3MnO3)
+  let guesses = @composition.guess_oxidation_states(lsm, max_results=3)
+  if !guesses.is_empty() {
+    println("Top oxidation guess (mixed=\{guesses[0].is_mixed_valence}): \{guesses[0].states}")
+  }
+
+  // 3. Perovskite tolerance factors using Shannon ionic radii (BaTiO3)
+  match (
+    @composition.shannon_ionic_radius("Ba", 2, coordination=12),
+    @composition.shannon_ionic_radius("Ti", 4, coordination=6),
+    @composition.shannon_ionic_radius("O", -2, coordination=6),
+  ) {
+    (Some(r_a), Some(r_b), Some(r_x)) => {
+      let pf = @composition.perovskite_tolerance_factors(r_a, r_b, r_x, n_a=2.0) catch {
+        _ => return
+      }
+      println("BaTiO3: t = \{pf.goldschmidt_t}, tau = \{pf.bartel_tau}, stable = \{pf.is_stable_perovskite}")
+    }
+    _ => ()
+  }
+
+  // 4. High-Entropy Alloy descriptors and 63-feature Magpie vector
+  let cantor = @composition.Composition::parse("CrMnFeCoNi") catch { _ => return }
+  let hea = @composition.hea_descriptors(cantor) catch { _ => return }
+  let magpie = @composition.magpie_features(cantor) catch { _ => return }
+  println(
+    "Cantor VEC = \{hea.vec}, delta = \{hea.atomic_size_mismatch_pct}%, Magpie dims = \{magpie.values.length()}",
+  )
+
+  // 5. Stoichiometric solid-state precursor batching (10 g of LiCoO2 with 5% Li excess)
+  let target = @composition.Composition::parse("LiCoO2") catch { _ => return }
+  let precursors = [
+    @composition.PrecursorSpec::new("Li2CO3", "Li2CO3", purity=0.995, excess_fraction=0.05) catch {
+      _ => return
+    },
+    @composition.PrecursorSpec::new("Co3O4", "Co3O4", purity=0.99) catch { _ => return },
+  ]
+  let batch = @composition.balance_precursors(target, precursors, 10.0) catch { _ => return }
+  println(
+    "Weigh \{batch.total_batch_mass_g} g total (calcination loss = \{batch.volatile_loss_pct}%)",
+  )
+}
+```
+
+---
+
+## Errors
+
+### `CompositionError`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) suberror CompositionError {
+  InvalidFormula(String)
+  UnknownElement(String)
+  InvalidAmount(String)
+  UnbalancedBatch(String)
+  InvalidParameter(String)
+}
+```
+
+| Variant | When Raised |
+| --- | --- |
+| `InvalidFormula(String)` | Empty formula, unmatched/unclosed brackets, unexpected characters, malformed numeric tokens, consecutive dots (`..`), or ambiguous double-dot adduct sequences (e.g., `"TiO1.5.2H2O"`). |
+| `UnknownElement(String)` | Unrecognized chemical symbol or atomic number outside `1..103`. |
+| `InvalidAmount(String)` | Empty entry list, zero/negative/non-finite stoichiometric amounts, weight fractions, or scale factor. |
+| `UnbalancedBatch(String)` | Empty precursor list, unsolvable/infeasible non-negative stoichiometry system, or residual exceeding `1e-6 * (1 + ||b||_2)` in `balance_precursors`. |
+| `InvalidParameter(String)` | Out-of-range parameters such as `purity` outside `(0, 1]`, negative `excess_fraction`, non-positive `target_mass_g`, blend/substitution fraction outside `[0, 1]`, missing element for `substitute`, non-positive radii/`n_a` or `|r_a / r_b - 1| < 1e-6` in `perovskite_tolerance_factors`, or missing electronegativity/melting point in `hea_descriptors`. |
+
+---
+
+## Types Reference
+
+### `Composition`
+
+Immutable chemical composition storing strictly positive elemental amounts in canonical order (ascending atomic number $Z$). All fields are private; interact via constructors, accessors, formatters, and algebraic methods.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct Composition {
+  // private fields
+}
+```
+
+### `ElementProperty`
+
+Curated elemental property metadata for elements $Z = 1\text{–}103$ (`H` through `Lr`).
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct ElementProperty {
+  z : Int32
+  symbol : String
+  atomic_weight : Double
+  covalent_radius_angstrom : Double
+  metallic_radius_angstrom : Double?
+  pauling_electronegativity : Double?
+  valence_electrons : Int32
+  group : Int32
+  period : Int32
+  mendeleev_number : Int32
+  melting_point_k : Double?
+  first_ionization_ev : Double?
+  common_oxidation_states : Array[Int32]
+  ionic_radius_6coord_angstrom : Double?
+}
+```
+
+| Field | Type | Unit / Source | Description |
+| --- | --- | --- | --- |
+| `z` | `Int32` | dimensionless | Atomic number $Z \in [1, 103]$. |
+| `symbol` | `String` | — | Canonical IUPAC element symbol (e.g., `"Fe"`, `"O"`). |
+| `atomic_weight` | `Double` | $\text{g/mol}$ | IUPAC (2021) standard atomic weight. |
+| `covalent_radius_angstrom` | `Double` | $\text{\AA}$ | Single-bond covalent radius (Cordero et al. 2008 / Pyykkö & Atsumi 2009). |
+| `metallic_radius_angstrom` | `Double?` | $\text{\AA}$ | Goldschmidt CN12 / Miracle & Senkov (2017) metallic radius (`None` for non-metals such as `H`, `B`, `C`, `N`, `O`, halogens, noble gases). |
+| `pauling_electronegativity` | `Double?` | Pauling scale | Pauling electronegativity (`None` for noble gases lacking standard values). |
+| `valence_electrons` | `Int32` | electrons | Valence electron count (Guo et al. 2011 $s+p+d$ VEC convention for alloys and inorganic solids). |
+| `group` | `Int32` | `1..18` | IUPAC periodic table group number. |
+| `period` | `Int32` | `1..7` | Periodic table period number. |
+| `mendeleev_number` | `Int32` | `1..103` | Pettifor (1984) chemical scale Mendeleev number. |
+| `melting_point_k` | `Double?` | $\text{K}$ | Standard melting point (CRC Handbook; `None` if unavailable at standard pressure, e.g., `He`). |
+| `first_ionization_ev` | `Double?` | $\text{eV}$ | First ionization energy (NIST Atomic Spectra Database). |
+| `common_oxidation_states` | `Array[Int32]` | elementary charge | Common oxidation states ordered by descending chemical prevalence (used by `guess_oxidation_states`). |
+| `ionic_radius_6coord_angstrom` | `Double?` | $\text{\AA}$ | Characteristic 6-coordinate Shannon (1976) effective ionic radius. |
+
+### `OxidationGuess`
+
+Candidate charge-neutral oxidation-state assignment returned by `guess_oxidation_states`, ranked by descending heuristic `score`.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct OxidationGuess {
+  states : Array[(String, Double)]
+  score : Double
+  is_mixed_valence : Bool
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `states` | `Array[(String, Double)]` | $e$ | Element `(symbol, oxidation_state)` pairs in canonical ascending-$Z$ order. Integer states for uniform assignments; one fractional average state when `is_mixed_valence == true` (e.g., `Fe = +8/3` in `Fe3O4`, `Mn = +3.5` in `LiMn2O4`, `Mn = +3.3` in `La0.7Sr0.3MnO3`). |
+| `score` | `Double` | dimensionless | Heuristic likelihood combining common-state rank priors and Pauling electronegativity ordering consistency. |
+| `is_mixed_valence` | `Bool` | — | `false` for pure integer assignments; `true` when one multivalent element adopts a charge-neutralizing fractional average between two same-sign common states. |
+
+### `PerovskiteFactors`
+
+Geometric and machine-learning-derived perovskite formability factors for $\text{ABX}_3$ compounds.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct PerovskiteFactors {
+  goldschmidt_t : Double
+  octahedral_mu : Double
+  bartel_tau : Double
+  is_stable_perovskite : Bool
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `goldschmidt_t` | `Double` | dimensionless | Goldschmidt tolerance factor $t = \dfrac{r_A + r_X}{\sqrt{2}\,(r_B + r_X)}$. |
+| `octahedral_mu` | `Double` | dimensionless | Octahedral factor $\mu = r_B / r_X$. |
+| `bartel_tau` | `Double` | dimensionless | Bartel et al. (2019, *Sci. Adv.*) tolerance factor $\tau$. |
+| `is_stable_perovskite` | `Bool` | — | Stability classification: `true` iff $r_A > r_B$ and $\tau < 4.18$. |
+
+### `HeaDescriptors`
+
+High-Entropy Alloy (HEA) empirical solid-solution descriptors returned by `hea_descriptors`.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct HeaDescriptors {
+  delta_s_mix_j_mol_k : Double
+  delta_s_mix_over_r : Double
+  vec : Double
+  atomic_size_mismatch_pct : Double
+  electronegativity_mismatch : Double
+  mean_radius_angstrom : Double
+  mean_melting_point_k : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `delta_s_mix_j_mol_k` | `Double` | $\text{J/(mol}\cdot\text{K)}$ | Ideal configurational mixing entropy $\Delta S_{\text{mix}} = -R \sum_i c_i \ln c_i$. |
+| `delta_s_mix_over_r` | `Double` | dimensionless | Dimensionless ideal mixing entropy $\Delta S_{\text{mix}} / R = -\sum_i c_i \ln c_i$. |
+| `vec` | `Double` | electrons/atom | Composition-weighted valence electron concentration $\text{VEC} = \sum_i c_i\,\text{VEC}_i$. |
+| `atomic_size_mismatch_pct` | `Double` | $\%$ | Atomic-size mismatch $\delta = 100\sqrt{\sum_i c_i (1 - r_i / \bar{r})^2}$ using Goldschmidt CN12 / Miracle–Senkov metallic radii (falling back to covalent radius only for non-metals lacking a metallic radius). |
+| `electronegativity_mismatch` | `Double` | Pauling scale | Pauling electronegativity standard deviation $\Delta\chi = \sqrt{\sum_i c_i (\chi_i - \bar{\chi})^2}$. |
+| `mean_radius_angstrom` | `Double` | $\text{\AA}$ | Composition-weighted mean radius $\bar{r} = \sum_i c_i r_i$. |
+| `mean_melting_point_k` | `Double` | $\text{K}$ | Rule-of-mixtures mean melting point $\bar{T}_m = \sum_i c_i T_{m,i}$. |
+
+### `MagpieFeatures`
+
+Deterministic, scale-invariant 63-feature Magpie composition vector for materials machine-learning workflows.
+
+```moonbit
+#derive(@debug.Debug)
+pub struct MagpieFeatures {
+  names : Array[String]
+  values : Array[Double]
+  missing_properties : Array[String]
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `names` | `Array[String]` | — | Length-63 ordered feature names (`60` property statistics + `num_elements`, `stoich_l2_norm`, `stoich_l3_norm`). |
+| `values` | `Array[Double]` | mixed | Length-63 feature values aligned with `names`. Any property missing for one or more constituent elements has all 6 of its statistics set to `NaN`. |
+| `missing_properties` | `Array[String]` | — | Names of elemental properties absent for at least one element in the composition (empty for typical inorganic solids). |
+
+### `PrecursorSpec`
+
+Validated reagent specification for solid-state or wet-chemical precursor batching.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct PrecursorSpec {
+  name : String
+  formula : Composition
+  purity : Double
+  excess_fraction : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `name` | `String` | — | Human-readable reagent identifier (e.g., `"Li2CO3"`). |
+| `formula` | `Composition` | — | Parsed reagent chemical formula. |
+| `purity` | `Double` | mass fraction | Active-compound mass fraction in $(0, 1]$ (e.g., `0.995` for $99.5\%$ purity). |
+| `excess_fraction` | `Double` | molar fraction | Additional molar excess $\ge 0$ (e.g., `0.05` for $5\%$ volatile-alkali excess). |
+
+### `BatchResult`
+
+Output of stoichiometric precursor batch balancing for a target product mass.
+
+```moonbit
+#derive(@debug.Debug)
+pub struct BatchResult {
+  target_mass_g : Double
+  target_moles : Double
+  precursor_masses_g : Array[(String, Double)]
+  precursor_moles : Array[(String, Double)]
+  total_batch_mass_g : Double
+  volatile_loss_pct : Double
+  residual_norm : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `target_mass_g` | `Double` | $\text{g}$ | Requested mass of final target product. |
+| `target_moles` | `Double` | $\text{mol}$ | Target formula-unit moles $n_{\text{target}} = m_{\text{target}} / M_{\text{target}}$. |
+| `precursor_masses_g` | `Array[(String, Double)]` | $\text{g}$ | Reagent masses `(name, mass_g)` to weigh on the balance, accounting for both `excess_fraction` and `purity`. |
+| `precursor_moles` | `Array[(String, Double)]` | $\text{mol}$ | Active reagent moles `(name, moles)` weighed, accounting for `excess_fraction`. |
+| `total_batch_mass_g` | `Double` | $\text{g}$ | Sum of all weighed precursor masses before calcination. |
+| `volatile_loss_pct` | `Double` | $\%$ | Expected calcination weight loss $100 \times (m_{\text{batch}} - m_{\text{target}}) / m_{\text{batch}}$. |
+| `residual_norm` | `Double` | $\text{mol}$ | Euclidean norm $\|A \mathbf{n}_{\text{stoich}} - \mathbf{b}_{\text{stoich}}\|_2$ of the non-volatile elemental balance residual. |
+
+---
+
+## Functions & Methods Reference
+
+### Formula Parsing & `Composition` Constructors
+
+#### `Composition::parse`
+
+```moonbit
+pub fn Composition::parse(formula : String) -> Composition raise CompositionError
+```
+
+Parses a chemical formula string into a canonical `Composition` (elements coalesced and sorted by ascending atomic number $Z$).
+
+Supported syntax and v0.2.0 parser guarantees:
+- **Nested brackets**: `()`, `[]`, and `{}` with arbitrary nesting and trailing multipliers (e.g., `Li(Ni0.8Mn0.1Co0.1)O2`, `Ca3(PO4)2`, `[Fe(CN)6]`, `((TiO2)0.8(SiO2)0.2)`).
+- **Exact decimal parsing**: Parses decimal stoichiometries (e.g., `La0.7Sr0.3MnO3`, `YBa2Cu3O6.95`, `Li1.5Al0.5Ge1.5(PO4)3`) using exact 64-bit integer mantissa accumulation divided by an exact power-of-10 table up to 15 significant/fractional digits, avoiding binary float accumulation drift, with automatic fallback to `@string.parse_double` for longer tokens.
+- **Unicode and ASCII adduct/hydrate separators**: Accepts `.`, `*`, `·` (U+00B7), `•` (U+2022), `∙` (U+2219), `⋅` (U+22C5), and `・` (U+30FB), plus arbitrary whitespace.
+- **ASCII period (`.`) hydrate & adduct disambiguation**:
+  - Single dot before a known solvate unit (`H2O2`, `H2O`, `D2O`, `NH3`, `HCl`, `HNO3`, `H2SO4`, `CH3OH`, `C2H5OH`) splits into stoichiometry + adduct multiplier when both sides are positive (e.g., `CuSO4.5H2O`, `Ni(NO3)2.6H2O`, `CoCl2.6NH3`).
+  - Trailing dot before an element/bracket acts as an adduct separator (e.g., `CuSO4.H2O`, `BaTiO3.SrTiO3`, `BaTiO2.95.SrTiO3`).
+  - Double-dot runs disambiguate `0.5.2H2O` (e.g., `Mg3Al(OH)8(CO3)0.5.2H2O`, leading integer part `0` $\to$ decimal stoichiometry `0.5` + adduct `2H2O`) versus `4.0.5H2O` (e.g., `CaSO4.0.5H2O`, middle segment `0` $\to$ integer stoichiometry `4` + decimal adduct `0.5H2O`).
+  - **Ambiguous double-dot rejection**: When both the first and second numeric segments are non-zero (e.g., `TiO1.5.2H2O`), raises `InvalidFormula` instead of silently guessing—separate adducts explicitly with `·` or `*`.
+  - Triple-dot runs parse decimal stoichiometry + `.` + decimal adduct coefficient (e.g., `BaTiO2.95.0.5SrTiO3`).
+
+```moonbit
+let c1 = @composition.Composition::parse("CuSO4.5H2O")
+let c2 = @composition.Composition::parse("Mg3Al(OH)8(CO3)0.5.2H2O")
+let c3 = @composition.Composition::parse("CaSO4.0.5H2O")
+let c4 = @composition.Composition::parse("Li(Ni0.8Mn0.1Co0.1)O2")
+```
+
+#### `Composition::from_amounts`
+
+```moonbit
+pub fn Composition::from_amounts(
+  entries : Array[(String, Double)],
+) -> Composition raise CompositionError
+```
+
+Constructs a `Composition` from explicit `(symbol, amount)` pairs (case-insensitive symbols). Duplicate symbols are summed; zero entries are dropped if total amount remains positive; negative, `NaN`, or infinite amounts raise `InvalidAmount`; unknown symbols raise `UnknownElement`.
+
+```moonbit
+let comp = @composition.Composition::from_amounts([("Fe", 2.0), ("O", 3.0)])
+```
+
+#### `Composition::from_atomic_fractions`
+
+```moonbit
+pub fn Composition::from_atomic_fractions(
+  entries : Array[(String, Double)],
+) -> Composition raise CompositionError
+```
+
+Constructs a normalized `Composition` (`total_atoms() == 1.0`) from atomic fractions or atomic percentages. Validates finite non-negative amounts with strictly positive sum.
+
+```moonbit
+let hea = @composition.Composition::from_atomic_fractions([
+  ("Cr", 20.0), ("Mn", 20.0), ("Fe", 20.0), ("Co", 20.0), ("Ni", 20.0),
+])
+```
+
+#### `Composition::from_weight_fractions`
+
+```moonbit
+pub fn Composition::from_weight_fractions(
+  entries : Array[(String, Double)],
+) -> Composition raise CompositionError
+```
+
+Constructs a 1-atom-normalized `Composition` (`total_atoms() == 1.0`) from weight fractions or weight percentages using exact IUPAC atomic weights:
+
+$$
+n_i = \frac{w_i}{M_i}, \qquad x_i = \frac{n_i}{\sum_j n_j}
+$$
+
+Raises `InvalidAmount` or `UnknownElement` on invalid inputs.
+
+```moonbit
+// 304 stainless steel approximate wt%
+let steel = @composition.Composition::from_weight_fractions([
+  ("Fe", 72.0), ("Cr", 19.0), ("Ni", 9.0),
+])
+```
+
+---
+
+### `Composition` Accessors, Fractions & Normalization
+
+#### `Composition::elements`
+
+```moonbit
+pub fn Composition::elements(self : Composition) -> Array[String]
+```
+
+Returns element symbols in canonical order (ascending atomic number $Z$).
+
+```moonbit
+let elems = comp.elements() // e.g., ["O", "Fe"] for Fe2O3
+```
+
+#### `Composition::entries`
+
+```moonbit
+pub fn Composition::entries(self : Composition) -> Array[(String, Double)]
+```
+
+Returns `(symbol, amount)` pairs in canonical order (ascending atomic number $Z$).
+
+```moonbit
+let pairs = comp.entries()
+```
+
+#### `Composition::amount`
+
+```moonbit
+pub fn Composition::amount(self : Composition, symbol : String) -> Double
+```
+
+Returns the stoichiometric amount of `symbol` in the formula unit (`0.0` if absent; case-insensitive lookup).
+
+```moonbit
+let n_o = comp.amount("O")
+```
+
+#### `Composition::contains`
+
+```moonbit
+pub fn Composition::contains(self : Composition, symbol : String) -> Bool
+```
+
+Returns `true` if `symbol` is present with a strictly positive amount.
+
+```moonbit
+let has_li = comp.contains("Li")
+```
+
+#### `Composition::num_elements`
+
+```moonbit
+pub fn Composition::num_elements(self : Composition) -> Int32
+```
+
+Returns the number of distinct chemical elements in `self`.
+
+```moonbit
+let k = comp.num_elements()
+```
+
+#### `Composition::total_atoms`
+
+```moonbit
+pub fn Composition::total_atoms(self : Composition) -> Double
+```
+
+Returns the total number of atoms in the formula unit as written, $\sum_i n_i$.
+
+```moonbit
+let natoms = comp.total_atoms()
+```
+
+#### `Composition::molar_mass`
+
+```moonbit
+pub fn Composition::molar_mass(self : Composition) -> Double
+```
+
+Returns the molar mass of the formula unit as written ($\text{g/mol}$) using IUPAC (2021) standard atomic weights: $M = \sum_i n_i M_i$.
+
+```moonbit
+let mm = comp.molar_mass()
+```
+
+#### `Composition::mean_atomic_weight`
+
+```moonbit
+pub fn Composition::mean_atomic_weight(self : Composition) -> Double
+```
+
+Returns the mean atomic weight per atom ($\text{g/mol}$ per atom): `self.molar_mass() / self.total_atoms()`.
+
+```moonbit
+let maw = comp.mean_atomic_weight()
+```
+
+#### `Composition::atomic_fraction`
+
+```moonbit
+pub fn Composition::atomic_fraction(
+  self : Composition,
+  symbol : String,
+) -> Double
+```
+
+Returns the atomic (molar) fraction $x_i = n_i / \sum_j n_j \in [0, 1]$ of `symbol` (`0.0` if absent).
+
+```moonbit
+let x_o = comp.atomic_fraction("O")
+```
+
+#### `Composition::atomic_fractions`
+
+```moonbit
+pub fn Composition::atomic_fractions(
+  self : Composition,
+) -> Array[(String, Double)]
+```
+
+Returns `(symbol, atomic_fraction)` pairs for all elements in canonical ascending-$Z$ order.
+
+```moonbit
+let fracs = comp.atomic_fractions()
+```
+
+#### `Composition::weight_fraction`
+
+```moonbit
+pub fn Composition::weight_fraction(
+  self : Composition,
+  symbol : String,
+) -> Double
+```
+
+Returns the weight (mass) fraction $w_i = n_i M_i / M \in [0, 1]$ of `symbol` (`0.0` if absent).
+
+```moonbit
+let w_fe = comp.weight_fraction("Fe")
+```
+
+#### `Composition::weight_fractions`
+
+```moonbit
+pub fn Composition::weight_fractions(
+  self : Composition,
+) -> Array[(String, Double)]
+```
+
+Returns `(symbol, weight_fraction)` pairs for all elements in canonical ascending-$Z$ order.
+
+```moonbit
+let wts = comp.weight_fractions()
+```
+
+#### `Composition::fractional_composition`
+
+```moonbit
+pub fn Composition::fractional_composition(self : Composition) -> Composition
+```
+
+Returns a new `Composition` normalized so that `total_atoms() == 1.0`.
+
+```moonbit
+let unit = comp.fractional_composition()
+```
+
+#### `Composition::reduced_composition`
+
+```moonbit
+pub fn Composition::reduced_composition(
+  self : Composition,
+) -> (Composition, Double)
+```
+
+Returns `(reduced, factor)` such that `reduced.scale(factor)` reproduces `self`:
+- For integer compositions, divides by the exact integer GCD (e.g., `Fe4O6` $\to$ `(Fe2O3, 2.0)`).
+- For small-denominator rational compositions (denominators `2..12` with reduced integer counts $\le 12$), reduces to small integers (e.g., `Fe0.4O0.6` $\to$ `(Fe2O3, 0.2)`).
+- For general decimal solid solutions (e.g., `La0.7Sr0.3MnO3`, `YBa2Cu3O6.95`), preserves the written formula unit with `factor = 1.0`.
+
+```moonbit
+let (red, factor) = comp.reduced_composition()
+```
+
+#### `Composition::almost_equals`
+
+```moonbit
+pub fn Composition::almost_equals(
+  self : Composition,
+  other : Composition,
+  tol~ : Double = 1.0e-6,
+) -> Bool
+```
+
+Compares two compositions by their normalized atomic fractions within absolute tolerance `tol` (default `1.0e-6`). Scale-invariant (`Fe2O3` equals `Fe4O6`).
+
+```moonbit
+let same = a.almost_equals(b, tol=1.0e-6)
+```
+
+---
+
+### Formula Formatting
+
+#### `Composition::hill_formula`
+
+```moonbit
+pub fn Composition::hill_formula(self : Composition) -> String
+```
+
+Formats `self` in the IUPAC Hill system: `C` first, `H` second (when `C` is present), then remaining elements alphabetically; if `C` is absent, all elements appear alphabetically.
+
+```moonbit
+let hill = comp.hill_formula() // e.g., "C6H12O6" or "Fe2O3"
+```
+
+#### `Composition::reduced_formula`
+
+```moonbit
+pub fn Composition::reduced_formula(self : Composition) -> String
+```
+
+Formats the reduced composition ordered by increasing Pauling electronegativity (matching the pymatgen convention; e.g., `Fe4O6` $\to$ `"Fe2O3"`, `BaTiO3` $\to$ `"BaTiO3"`).
+
+```moonbit
+let rf = comp.reduced_formula()
+```
+
+#### `Composition::anonymous_formula`
+
+```moonbit
+pub fn Composition::anonymous_formula(self : Composition) -> String
+```
+
+Formats the reduced composition in anonymous prototype notation with ascending stoichiometry (`A`, `B`, `C`, ...; e.g., `MgAl2O4` $\to$ `"AB2C4"`, `BaTiO3` $\to$ `"ABC3"`, `LiFePO4` $\to$ `"ABCD4"`).
+
+```moonbit
+let proto = comp.anonymous_formula()
+```
+
+#### `Composition::markup_formula`
+
+```moonbit
+pub fn Composition::markup_formula(self : Composition) -> String
+```
+
+Formats `self` (ordered by increasing Pauling electronegativity) with `_{...}` subscript markup compatible with `ks250206/moonMatlib/plot` scientific SVG text rendering (e.g., `"TiO_{2}"`, `"La_{0.7}Sr_{0.3}MnO_{3}"`).
+
+```moonbit
+let label = comp.markup_formula()
+```
+
+---
+
+### Composition Algebra & Chemical Transformations
+
+#### `Composition::add`
+
+```moonbit
+pub fn Composition::add(
+  self : Composition,
+  other : Composition,
+) -> Composition
+```
+
+Adds elemental amounts of `self` and `other` element-by-element in a single linear merge over ascending-$Z$ lists.
+
+```moonbit
+let hydrate = anhydrous.add(water)
+```
+
+#### `Composition::scale`
+
+```moonbit
+pub fn Composition::scale(
+  self : Composition,
+  factor : Double,
+) -> Composition raise CompositionError
+```
+
+Multiplies every elemental amount by a strictly positive finite `factor`. Raises `InvalidAmount` if `factor <= 0.0` or non-finite.
+
+```moonbit
+let supercell_comp = unit_comp.scale(4.0)
+```
+
+#### `Composition::blend`
+
+```moonbit
+pub fn Composition::blend(
+  self : Composition,
+  other : Composition,
+  x : Double,
+) -> Composition raise CompositionError
+```
+
+Linearly blends the **1-atom-normalized** (`fractional_composition()`) compositions of `self` and `other` for $x \in [0, 1]$:
+
+$$
+c_{\text{blend}}(x) = (1 - x)\,\hat{c}_{\text{self}} + x\,\hat{c}_{\text{other}}
+$$
+
+Raises `InvalidParameter` if `x` is non-finite or outside `[0, 1]`.
+
+<Aside type="note" title="Atomic-Fraction vs. Formula-Unit Blending">
+  Because both inputs are first normalized to `total_atoms() == 1.0`, `x` is an atomic-fraction weight when `self` and `other` have different numbers of atoms per formula unit. For formula-unit molar blending $(1 - x)\,c_1 + x\,c_2$, use `c1.scale(1.0 - x).add(c2.scale(x))`.
+</Aside>
+
+```moonbit
+let solid_soln = a.blend(b, 0.3)
+```
+
+#### `Composition::substitute`
+
+```moonbit
+pub fn Composition::substitute(
+  self : Composition,
+  from_symbol : String,
+  to_symbol : String,
+  fraction : Double,
+) -> Composition raise CompositionError
+```
+
+Replaces `fraction` $\in [0, 1]$ of `from_symbol` with an equal stoichiometric amount of `to_symbol` (case-insensitive). Raises `UnknownElement` for unrecognized symbols or `InvalidParameter` if `fraction` is outside `[0, 1]` or `from_symbol` is not present in `self`.
+
+```moonbit
+let lsm = @composition.Composition::parse("LaMnO3")
+let doped = lsm.substitute("La", "Sr", 0.3) // La0.7Sr0.3MnO3
+```
+
+---
+
+### Elemental Data & Expanded Shannon Ionic Radii
+
+#### `lookup_element_property`
+
+```moonbit
+pub fn lookup_element_property(
+  symbol : String,
+) -> ElementProperty raise CompositionError
+```
+
+Looks up curated elemental properties by chemical symbol (case-insensitive, whitespace-trimmed) for $Z = 1\text{–}103$ (`H` through `Lr`). Raises `UnknownElement` if not found.
+
+```moonbit
+let fe = @composition.lookup_element_property("Fe")
+```
+
+#### `lookup_element_property_by_z`
+
+```moonbit
+pub fn lookup_element_property_by_z(
+  z : Int32,
+) -> ElementProperty raise CompositionError
+```
+
+Looks up curated elemental properties by atomic number `z` in `1..103`. Raises `UnknownElement` if out of range.
+
+```moonbit
+let ti = @composition.lookup_element_property_by_z(22)
+```
+
+#### `shannon_ionic_radius`
+
+```moonbit
+pub fn shannon_ionic_radius(
+  symbol : String,
+  charge : Int32,
+  coordination~ : Int32 = 6,
+) -> Double?
+```
+
+Returns the Shannon (1976, *Acta Cryst.* A32, 751–767) effective ionic radius (IR scale, in $\text{\AA}$) for `(symbol, charge, coordination)` (default `coordination = 6`), or `None` if not tabulated.
+
+Coverage and spin-state conventions:
+- Covers alkali metals (`Li`–`Cs`), alkaline earths (`Mg`–`Ba`), rare earths & full lanthanide series (`Sc`, `Y`, `La`–`Lu`, including `Ce3+`/`Ce4+` and `Eu2+`/`Eu3+`), early transition metals (`Ti`, `Zr`, `Hf`, `V`, `Nb`, `Ta`, `Mo`, `W`), $3d$ transition metals (`Cr`, `Mn`, `Fe`, `Co`, `Ni`, `Cu`, `Zn`), $p$-block cations (`Al`, `Ga`, `In`, `Si`, `Ge`, `Sn`, `Sb`, `Pb`, `Bi`), and anions (`O2-`, `F-`, `Cl-`, `Br-`, `I-`, `S2-`, `N3-`).
+- `Sn2+` (CN=6) uses $1.15\;\text{\AA}$ (Travis et al. 2016 / Bartel et al. 2019) for halide perovskites.
+- $3d$ spin-state convention: `Mn2+`, `Mn3+`, `Fe2+`, `Fe3+`, and `Co2+` use **high-spin (HS)** radii; `Co3+` and `Ni3+` use **low-spin (LS)** radii (standard in layered cathodes such as $\text{LiCoO}_2$ and NMC).
+
+```moonbit
+let r_ba_12 = @composition.shannon_ionic_radius("Ba", 2, coordination=12) // Some(1.61)
+let r_o_6 = @composition.shannon_ionic_radius("O", -2)                    // Some(1.40)
+```
+
+---
+
+### Oxidation States & Charge Balance
+
+#### `is_charge_balanced`
+
+```moonbit
+pub fn is_charge_balanced(
+  comp : Composition,
+  states : Array[(String, Double)],
+  tol~ : Double = 1.0e-4,
+) -> Bool
+```
+
+Returns `true` iff every element in `comp` has a finite oxidation state in `states` and total formal charge satisfies:
+
+$$
+\left|\sum_i n_i q_i\right| \le \text{tol}
+$$
+
+Returns `false` if `tol < 0.0`, non-finite, or any element in `comp` is omitted.
+
+```moonbit
+let ok = @composition.is_charge_balanced(
+  @composition.Composition::parse("Fe3O4"),
+  [("Fe", 8.0 / 3.0), ("O", -2.0)],
+)
+```
+
+#### `guess_oxidation_states`
+
+```moonbit
+pub fn guess_oxidation_states(
+  comp : Composition,
+  max_results~ : Int32 = 5,
+  allow_mixed_valence~ : Bool = true,
+) -> Array[OxidationGuess]
+```
+
+Branch-and-bound backtracking search over `common_oxidation_states` to find charge-neutral assignments ($\lvert\sum_i n_i q_i\rvert \le 10^{-4}$):
+
+1. Pure elemental compositions ($k = 1$) immediately return oxidation state `0.0` with `score = 1.0`.
+2. First searches all pure integer uniform assignments (`is_mixed_valence = false`).
+3. When `allow_mixed_valence = true` (default) and no pure integer assignment exists, allows one multivalent element (with at least 2 common states) to adopt the exact charge-neutralizing fractional average $q_m$ strictly bracketed between two **same-sign** common oxidation states $q_{\text{lo}} < q_m < q_{\text{hi}}$ (e.g., $\text{Fe}_3\text{O}_4 \to \text{Fe}^{+8/3}$, $\text{LiMn}_2\text{O}_4 \to \text{Mn}^{+3.5}$, $\text{La}_{0.7}\text{Sr}_{0.3}\text{MnO}_3 \to \text{Mn}^{+3.3}$).
+4. Scores candidates by multiplying common-state rank priors and a Pauling electronegativity inversion penalty (`0.05` per cation/anion inversion where $\chi_{\text{cation}} > \chi_{\text{anion}} + 0.05$), returning up to `max_results` (default `5`) in descending `score` order.
+
+```moonbit
+let guesses = @composition.guess_oxidation_states(
+  @composition.Composition::parse("LiMn2O4"),
+  max_results=3,
+  allow_mixed_valence=true,
+)
+```
+
+---
+
+### Materials Descriptors (Perovskite, HEA, Magpie)
+
+#### `perovskite_tolerance_factors`
+
+```moonbit
+pub fn perovskite_tolerance_factors(
+  r_a : Double,
+  r_b : Double,
+  r_x : Double,
+  n_a~ : Double = 2.0,
+) -> PerovskiteFactors raise CompositionError
+```
+
+Computes Goldschmidt $t$, octahedral factor $\mu$, and Bartel et al. (2019, *Sci. Adv.*) tolerance factor $\tau$ from ionic radii $r_A, r_B, r_X$ ($\text{\AA}$) and A-site formal oxidation state $n_A$ (default `2.0`, e.g., $\text{Ba}^{2+}$ / $\text{Sr}^{2+}$ / $\text{Ca}^{2+}$; use `1.0` for halide perovskites like $\text{CsPbI}_3$):
+
+$$
+t = \frac{r_A + r_X}{\sqrt{2}\,(r_B + r_X)}, \qquad \mu = \frac{r_B}{r_X}, \qquad \tau = \frac{r_X}{r_B} - n_A \left(n_A - \frac{r_A / r_B}{\ln(r_A / r_B)}\right)
+$$
+
+Stability criterion: `is_stable_perovskite = (r_a > r_b) && (bartel_tau < 4.18)`.
+
+Raises `InvalidParameter` if any radius or `n_a` is non-positive/non-finite, or if $\lvert r_A / r_B - 1\rvert < 10^{-6}$ (guarding the $\ln(r_A / r_B) = 0$ pole in Bartel $\tau$).
+
+```moonbit
+let pf = @composition.perovskite_tolerance_factors(1.61, 0.605, 1.40, n_a=2.0)
+```
+
+#### `hea_descriptors`
+
+```moonbit
+pub fn hea_descriptors(
+  comp : Composition,
+) -> HeaDescriptors raise CompositionError
+```
+
+Computes standard High-Entropy Alloy (HEA) solid-solution descriptors from atomic fractions $c_i$:
+
+$$
+\frac{\Delta S_{\text{mix}}}{R} = -\sum_i c_i \ln c_i, \qquad \text{VEC} = \sum_i c_i\,\text{VEC}_i, \qquad \delta\;(\%) = 100\sqrt{\sum_i c_i \left(1 - \frac{r_i}{\bar{r}}\right)^2}, \qquad \Delta\chi = \sqrt{\sum_i c_i (\chi_i - \bar{\chi})^2}
+$$
+
+with $R = 8.31446261815324\;\text{J/(mol}\cdot\text{K)}$ and $\bar{T}_m = \sum_i c_i T_{m,i}$.
+
+Radii $r_i$ use **Goldschmidt CN12 / Miracle & Senkov (2017)** `metallic_radius_angstrom`, falling back to `covalent_radius_angstrom` only when an element has `metallic_radius_angstrom == None` (e.g., interstitial non-metals `C`, `N`, `B`, `Si`). Raises `InvalidParameter` if any constituent element lacks a Pauling electronegativity or standard melting point.
+
+```moonbit
+let hea = @composition.hea_descriptors(
+  @composition.Composition::parse("TiZrHfNbTa"),
+)
+```
+
+#### `magpie_features`
+
+```moonbit
+pub fn magpie_features(
+  comp : Composition,
+) -> MagpieFeatures raise CompositionError
+```
+
+Computes a deterministic, scale-invariant **63-feature Magpie** composition vector (Ward et al., *npj Comput. Mater.* **2**, 16028, 2016):
+
+- **60 elemental property statistics**: For each of 10 properties — `z`, `atomic_weight`, `covalent_radius`, `electronegativity`, `valence_electrons`, `group`, `period`, `mendeleev_number`, `melting_point_k`, `first_ionization_ev` — computes 6 statistics using normalized atomic fractions $f_i$:
+  - `mean`: $\bar{p} = \sum_i f_i p_i$
+  - `avg_dev`: Magpie weighted mean absolute deviation $\sum_i f_i \lvert p_i - \bar{p}\rvert$
+  - `std`: $\sqrt{\sum_i f_i (p_i - \bar{p})^2}$
+  - `min`: $\min_i p_i$
+  - `max`: $\max_i p_i$
+  - `range`: $\max_i p_i - \min_i p_i$
+- **3 stoichiometric features**: `num_elements` ($k$), `stoich_l2_norm` $= \left(\sum_i f_i^2\right)^{1/2}$, and `stoich_l3_norm` $= \left(\sum_i f_i^3\right)^{1/3}$.
+
+<Aside type="caution" title="Missing Property Handling">
+  Missing elemental properties (e.g., electronegativity or melting point for noble gases) are **never silently dropped or renormalized** over the remaining subset. Instead, the affected property name is appended to `missing_properties` and all 6 of its summary statistics in `values` are set to `NaN`.
+</Aside>
+
+```moonbit
+let feat = @composition.magpie_features(
+  @composition.Composition::parse("LiFePO4"),
+)
+println("Features: \{feat.names.length()}, missing: \{feat.missing_properties.length()}")
+```
+
+---
+
+### Stoichiometric Precursor Batching
+
+#### `PrecursorSpec::new`
+
+```moonbit
+pub fn PrecursorSpec::new(
+  name : String,
+  formula_str : String,
+  purity~ : Double = 1.0,
+  excess_fraction~ : Double = 0.0,
+) -> PrecursorSpec raise CompositionError
+```
+
+Constructs a validated `PrecursorSpec`. Raises `InvalidParameter` if `name` is empty, `purity` is not in $(0, 1]$, or `excess_fraction < 0.0` / non-finite, or formula parsing errors from `Composition::parse`.
+
+```moonbit
+let li2co3 = @composition.PrecursorSpec::new(
+  "Li2CO3",
+  "Li2CO3",
+  purity=0.995,
+  excess_fraction=0.05,
+)
+```
+
+#### `balance_precursors`
+
+```moonbit
+pub fn balance_precursors(
+  target : Composition,
+  precursors : Array[PrecursorSpec],
+  target_mass_g : Double,
+  volatile_elements~ : Array[String] = ["C", "H", "N", "O"],
+) -> BatchResult raise CompositionError
+```
+
+Computes exact precursor reagent weights to synthesize `target_mass_g` ($\text{g}$) of `target` from `precursors`.
+
+Algorithm and conventions:
+1. Excludes `volatile_elements` (default `["C", "H", "N", "O"]`, which exchange with the furnace atmosphere as $\text{CO}_2$, $\text{H}_2\text{O}$, $\text{NO}_x$, $\text{O}_2$ during calcination). If every element in the system is marked volatile (e.g., purely organic C/H/N/O synthesis), automatically balances all elements explicitly.
+2. Builds the unit-mole non-volatile stoichiometry system $A\mathbf{x} = \mathbf{b}$ with $\mathbf{x} \ge \mathbf{0}$. For square non-singular systems with a non-negative direct solution, solves via `@linalg.solve`; for underdetermined ($n_{\text{precursors}} > n_{\text{elements}}$), overdetermined, singular, or negative-direct systems, solves via scale-invariant **Lawson–Hanson Non-Negative Least Squares** (`@optimize.nnls`, `tol = 1e-12`).
+3. Verifies $\|A\mathbf{x} - \mathbf{b}\|_2 \le 10^{-6}(1 + \|\mathbf{b}\|_2)$ and $x_j \ge -10^{-7}$, raising `UnbalancedBatch` if no physically realizable non-negative batch exists.
+4. Scales by $n_{\text{target}} = m_{\text{target}} / M_{\text{target}}$ and applies each precursor's molar excess and reagent purity:
+
+$$
+n_j^{\text{weigh}} = x_j\,n_{\text{target}}\,(1 + \text{excess\_fraction}_j), \qquad m_j^{\text{weigh}} = \frac{n_j^{\text{weigh}}\,M_j}{\text{purity}_j}
+$$
+
+```moonbit
+let target = @composition.Composition::parse("BaTiO3")
+let batch = @composition.balance_precursors(
+  target,
+  [
+    @composition.PrecursorSpec::new("BaCO3", "BaCO3", purity=0.99),
+    @composition.PrecursorSpec::new("TiO2", "TiO2", purity=0.999),
+  ],
+  25.0,
+)
+```
+
+<Aside type="tip">
+  Use `Composition::markup_formula()` to pass publication-ready subscripted formulas (e.g., `"LiFePO_{4}"`) directly into `ks250206/moonMatlib/plot` titles and annotations, or feed parsed compositions into `ks250206/moonMatlib/thermo` for convex-hull phase stability and intercalation voltage calculations.
+</Aside>

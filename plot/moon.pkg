@@ -1,5 +1,6 @@
 import {
   "ks250206/moonMatlib/crystal",
+  "ks250206/moonMatlib/composition",
   "ks250206/moonMatlib/xrd",
   "ks250206/moonMatlib/xps",
   "ks250206/moonMatlib/tem",
@@ -9,9 +10,20 @@ import {
   "ks250206/moonMatlib/sem",
   "ks250206/moonMatlib/eis",
   "ks250206/moonMatlib/raman",
+  "ks250206/moonMatlib/thermo",
+  "ks250206/moonMatlib/electrochem",
+  "ks250206/moonMatlib/optics",
+  "ks250206/moonMatlib/thermal",
+  "ks250206/moonMatlib/mechanics",
+  "ks250206/moonMatlib/sorption",
+  "ks250206/moonMatlib/discovery",
   "riantr/moonbit_image" @img,
   "moonbitlang/core/math",
   "moonbitlang/core/string",
 }
+
+import {
+  "moonbitlang/core/bench",
+} for "test"
 
 supported_targets = "+native+js+wasm-gc"

@@ -1,0 +1,121 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "ks250206/moonMatlib/mechanics"
+
+import {
+  "ks250206/moonMatlib/crystal",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn analyze_tensile(StressStrainCurve, elastic_max_strain? : Double, offset_strain? : Double) -> TensileProperties raise MechanicsError
+
+pub fn engineering_to_true(StressStrainCurve) -> StressStrainCurve raise MechanicsError
+
+pub fn fit_hollomon(StressStrainCurve, Double, Double) -> HollomonResult raise MechanicsError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror MechanicsError {
+  InvalidTensor(String)
+  MechanicallyUnstable(String)
+  InvalidCurve(String)
+  InvalidParameter(String)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub struct AcousticProperties {
+  v_longitudinal_m_s : Double
+  v_transverse_m_s : Double
+  v_mean_m_s : Double
+  debye_temp_k : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub struct ElasticModuli {
+  bulk_voigt_gpa : Double
+  bulk_reuss_gpa : Double
+  bulk_hill_gpa : Double
+  shear_voigt_gpa : Double
+  shear_reuss_gpa : Double
+  shear_hill_gpa : Double
+  young_hill_gpa : Double
+  poisson_hill : Double
+  pugh_ratio : Double
+  is_ductile_pugh : Bool
+  universal_anisotropy : Double
+  zener_anisotropy : Double
+  born_stable : Bool
+}
+pub fn ElasticModuli::vickers_hardness_gpa(Self) -> VickersHardness
+
+#derive(Eq, @debug.Debug)
+pub struct ElasticTensor {
+  c : FixedArray[Double]
+}
+pub fn ElasticTensor::acoustic_debye(Self, Double, Double) -> AcousticProperties raise MechanicsError
+pub fn ElasticTensor::acoustic_debye_from_structure(Self, @crystal.CrystalStructure) -> AcousticProperties raise MechanicsError
+pub fn ElasticTensor::compliance(Self) -> FixedArray[Double] raise MechanicsError
+pub fn ElasticTensor::cubic(Double, Double, Double) -> Self
+pub fn ElasticTensor::directional_compressibility_tpa1(Self, @crystal.Vec3) -> Double raise MechanicsError
+pub fn ElasticTensor::directional_shear_gpa(Self, @crystal.Vec3, @crystal.Vec3) -> Double raise MechanicsError
+pub fn ElasticTensor::directional_young_gpa(Self, @crystal.Vec3) -> Double raise MechanicsError
+pub fn ElasticTensor::eigenvalues(Self) -> Array[Double] raise MechanicsError
+pub fn ElasticTensor::from_matrix(Array[Array[Double]]) -> Self raise MechanicsError
+pub fn ElasticTensor::get(Self, Int32, Int32) -> Double
+pub fn ElasticTensor::hexagonal(Double, Double, Double, Double, Double) -> Self
+pub fn ElasticTensor::is_born_stable(Self) -> Bool raise MechanicsError
+pub fn ElasticTensor::isotropic(Double, Double) -> Self raise MechanicsError
+pub fn ElasticTensor::monoclinic(Double, Double, Double, Double, Double, Double, Double, Double, Double, Double, Double, Double, Double) -> Self
+pub fn ElasticTensor::orthorhombic(Double, Double, Double, Double, Double, Double, Double, Double, Double) -> Self
+pub fn ElasticTensor::polycrystalline_moduli(Self) -> ElasticModuli raise MechanicsError
+pub fn ElasticTensor::tetragonal_high(Double, Double, Double, Double, Double, Double) -> Self
+pub fn ElasticTensor::young_extrema_gpa(Self, n_samples? : Int32) -> YoungExtrema raise MechanicsError
+pub fn ElasticTensor::young_polar_slice(Self, @crystal.Vec3, @crystal.Vec3, n_angles? : Int32) -> (Array[Double], Array[Double]) raise MechanicsError
+
+#derive(Eq, @debug.Debug)
+pub struct HollomonResult {
+  strength_coeff_k_mpa : Double
+  hardening_exponent_n : Double
+  r_squared : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub struct StressStrainCurve {
+  strain : Array[Double]
+  stress_mpa : Array[Double]
+}
+pub fn StressStrainCurve::new(Array[Double], Array[Double]) -> Self raise MechanicsError
+
+#derive(Eq, @debug.Debug)
+pub struct TensileProperties {
+  young_modulus_gpa : Double
+  yield_strength_02_mpa : Double
+  yield_strain : Double
+  uts_mpa : Double
+  uniform_elongation : Double
+  fracture_elongation : Double
+  toughness_mj_m3 : Double
+  resilience_mj_m3 : Double
+  elastic_r_squared : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub struct VickersHardness {
+  chen_gpa : Double
+  tian_gpa : Double
+  pugh_k : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub struct YoungExtrema {
+  e_min_gpa : Double
+  dir_min : @crystal.Vec3
+  e_max_gpa : Double
+  dir_max : @crystal.Vec3
+  anisotropy_ratio : Double
+}
+
+// Type aliases
+
+// Traits

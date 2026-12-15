@@ -1,0 +1,772 @@
+---
+title: thermal — TGA, DSC & Non-Isothermal Kinetics
+description: Exhaustive API reference for ks250206/moonMatlib/thermal covering TGA/DTG Savitzky-Golay decomposition analysis, ISO 11358 / ASTM E2550 onset/endset, ASTM E1356 DSC glass transition, ASTM E793 melting/crystallization peaks with linear & sigmoidal baselines, ASTM E1269 sapphire-standard Cp(T), and Kissinger/OFW/KAS kinetics.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**Package:** `ks250206/moonMatlib/thermal`
+
+The `thermal` package provides pure-MoonBit thermal analysis for **Thermogravimetric Analysis (TGA / DTG)**, **Differential Scanning Calorimetry (DSC / DTA)**, **ASTM E1269 sapphire-standard specific heat capacity $C_p(T)$**, and **non-isothermal reaction kinetics** (Kissinger, Ozawa–Flynn–Wall, and Kissinger–Akahira–Sunose).
+
+## Target & OS Support
+
+| Target | Status | Notes |
+| --- | --- | --- |
+| `wasm-gc` | ✅ Supported | Browser / Node.js / Wasmtime |
+| `wasm` (linear) | ✅ Supported | Pure MoonBit |
+| `js` | ✅ Supported | Browser / Node.js / Deno / Bun |
+| `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — pure MoonBit, zero external C FFI |
+
+<Aside type="caution" title="Heating-Scan Validation Convention (v0.2.0)">
+  All `thermal` curves represent **constant-rate heating scans** (`heating_rate_k_min > 0.0`). Both constructors (`TgaCurve::new`, `TgaCurve::from_mass_mg`, `DscCurve::new`) and text parsers (`parse_tga_xy`, `parse_dsc_xy`) preserve scan order, require non-decreasing `temp_c`, and collapse consecutive duplicate temperatures (e.g., slow ramps or quantized logger resolution) by averaging their corresponding signal values. Cooling scans and heat–cool–heat cycles (`temp_c[i] < temp_c[i - 1]`) are rejected with `ThermalError::InvalidCurve`. Analysis functions (`compute_dtg`, `analyze_tga`, `analyze_glass_transition`, `analyze_dsc_peak`) also re-verify strictly ascending `temp_c` on structs constructed directly.
+</Aside>
+
+## Quick Start
+
+```moonbit
+fn main {
+  // 1. Parse a 2-column TGA heating scan (temp_c, mass_pct) at 10 K/min
+  let tga_csv =
+    #|# Temp_C, Mass_pct
+    #|50.0, 100.0
+    #|100.0, 99.8
+    #|150.0, 99.5
+    #|200.0, 98.0
+    #|250.0, 91.5
+    #|300.0, 74.0
+    #|350.0, 52.0
+    #|400.0, 38.5
+    #|450.0, 34.2
+    #|500.0, 33.8
+    #|550.0, 33.7
+  let tga = @thermal.parse_tga_xy(tga_csv, 10.0) catch { _ => return }
+
+  // 2. Compute Savitzky-Golay DTG and ISO 11358 decomposition steps
+  let analysis = @thermal.analyze_tga(
+    tga,
+    smooth_window=5,
+    min_step_loss_pct=1.0,
+    dtg_threshold_fraction=0.05,
+  ) catch {
+    _ => return
+  }
+  println(
+    "Steps = \{analysis.steps.length()}, Total loss = \{analysis.total_mass_loss_pct} %, Residual = \{analysis.residual_mass_pct} %",
+  )
+
+  // 3. Kissinger activation energy from DTG peak temperatures across 4 heating rates
+  let kiss = @thermal.kissinger_analysis(
+    [5.0, 10.0, 20.0, 40.0],
+    [298.5, 312.0, 326.8, 342.4],
+  ) catch {
+    _ => return
+  }
+  println(
+    "E_a = \{kiss.activation_energy_kj_mol} +/- \{kiss.ea_esd_kj_mol} kJ/mol (R^2 = \{kiss.r_squared})",
+  )
+}
+```
+
+---
+
+## Errors
+
+### `ThermalError`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) suberror ThermalError {
+  InvalidCurve(String)
+  InvalidParameter(String)
+  AnalysisFailed(String)
+}
+```
+
+| Variant | When Raised |
+| --- | --- |
+| `InvalidCurve(String)` | Array length mismatch, fewer than the minimum required points, non-finite values, cooling or heat–cool–heat step (`temp_c[i] < temp_c[i - 1]`), fewer than 2 distinct ascending temperatures, curve shorter than `smooth_window`, or zero net mass loss in isoconversional analysis. |
+| `InvalidParameter(String)` | Non-positive or non-finite `heating_rate_k_min`, `initial_mass_mg`, `sample_mass_mg`, `sapphire_mass_mg`, `delta_hm_100_j_g`, or `sapphire_cp_j_g_k`; invalid `smooth_window` / `poly_order` / `dtg_threshold_fraction`; invalid temperature window (`t_low >= t_high` or fewer than 2 points in window); fewer than 3 heating rates or identical heating rates; or conversion $\alpha \notin (0, 1)$. |
+| `AnalysisFailed(String)` | Numerical differentiation, Simpson integration, linear/Kissinger/OFW/KAS regression, or baseline intersection fails (e.g., no measurable peak area or glass-transition step, non-negative kinetic slope, inflection tangent parallel to baseline, zero sapphire-minus-blank signal, or target conversion $\alpha$ not reached). |
+
+---
+
+## Constants
+
+| Name | Type | Value | Description |
+| --- | --- | --- | --- |
+| `GAS_CONST_J_MOL_K` | `Double` | `8.314462618` | Exact 2019 SI molar gas constant $R$ in $\text{J}\cdot\text{mol}^{-1}\cdot\text{K}^{-1}$. |
+
+```moonbit
+pub const GAS_CONST_J_MOL_K : Double = 8.314462618
+```
+
+---
+
+## Types Reference
+
+### `TgaCurve`
+
+Validated Thermogravimetric Analysis (TGA) heating-scan dataset stored in strictly ascending temperature order.
+
+```moonbit
+#derive(@debug.Debug)
+pub(all) struct TgaCurve {
+  temp_c : Array[Double]
+  mass_pct : Array[Double]
+  heating_rate_k_min : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `temp_c` | `Array[Double]` | $^{\circ}\text{C}$ | Strictly ascending sample temperature axis. |
+| `mass_pct` | `Array[Double]` | $\%$ | Sample mass expressed as a percentage of initial mass. |
+| `heating_rate_k_min` | `Double` | $\text{K}\cdot\text{min}^{-1}$ | Constant heating rate $\beta > 0$. |
+
+### `TgaStep`
+
+Single detected thermal decomposition or mass-loss step returned inside `TgaAnalysis.steps`.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) struct TgaStep {
+  onset_c : Double
+  peak_dtg_c : Double
+  endset_c : Double
+  mass_loss_pct : Double
+  max_dtg_pct_per_c : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `onset_c` | `Double` | $^{\circ}\text{C}$ | ISO 11358 / ASTM E2550 extrapolated onset temperature from the inflection-point tangent. |
+| `peak_dtg_c` | `Double` | $^{\circ}\text{C}$ | Sub-grid parabolically refined DTG peak (inflection) temperature $T_p$. |
+| `endset_c` | `Double` | $^{\circ}\text{C}$ | ISO 11358 extrapolated endset temperature from the inflection-point tangent. |
+| `mass_loss_pct` | `Double` | $\%$ | Step mass loss $m(T_{\text{start}}) - m(T_{\text{end}})$ between plateau/valley boundaries. |
+| `max_dtg_pct_per_c` | `Double` | $\%/^{\circ}\text{C}$ | Maximum mass-loss rate $(-dm/dT)_{\max}$ at `peak_dtg_c`. |
+
+### `TgaAnalysis`
+
+Complete TGA/DTG decomposition analysis summary returned by `analyze_tga`.
+
+```moonbit
+#derive(@debug.Debug)
+pub(all) struct TgaAnalysis {
+  dtg_pct_per_c : Array[Double]
+  steps : Array[TgaStep]
+  total_mass_loss_pct : Double
+  residual_mass_pct : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `dtg_pct_per_c` | `Array[Double]` | $\%/^{\circ}\text{C}$ | Derivative thermogravimetry curve $-dm/dT$ (positive for mass loss, negative for mass gain such as oxidation). |
+| `steps` | `Array[TgaStep]` | — | Detected decomposition steps in ascending temperature order with `mass_loss_pct >= min_step_loss_pct`. |
+| `total_mass_loss_pct` | `Double` | $\%$ | Net mass loss across the full scan: `mass_pct[0] - mass_pct[n - 1]`. |
+| `residual_mass_pct` | `Double` | $\%$ | Final residual mass percentage `mass_pct[n - 1]` (char/ash yield). |
+
+### `DscCurve`
+
+Validated Differential Scanning Calorimetry (DSC / DTA) heating-scan dataset stored in strictly ascending temperature order.
+
+```moonbit
+#derive(@debug.Debug)
+pub(all) struct DscCurve {
+  temp_c : Array[Double]
+  heat_flow_mw_mg : Array[Double]
+  heating_rate_k_min : Double
+  endo_up : Bool
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `temp_c` | `Array[Double]` | $^{\circ}\text{C}$ | Strictly ascending sample temperature axis. |
+| `heat_flow_mw_mg` | `Array[Double]` | $\text{mW}\cdot\text{mg}^{-1}$ | Specific heat flow ($1\;\text{mW}\cdot\text{mg}^{-1} = 1\;\text{W}\cdot\text{g}^{-1} = 1\;\text{J}\cdot\text{g}^{-1}\cdot\text{s}^{-1}$). |
+| `heating_rate_k_min` | `Double` | $\text{K}\cdot\text{min}^{-1}$ | Constant heating scan rate $\beta > 0$. |
+| `endo_up` | `Bool` | — | Sign convention: `true` if endothermic heat flow is positive (endo-up), `false` if exothermic heat flow is positive (exo-up). |
+
+### `GlassTransitionResult`
+
+Glass transition metrics following ASTM E1356 / ISO 11357-2 returned by `analyze_glass_transition`.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) struct GlassTransitionResult {
+  tg_midpoint_c : Double
+  tg_onset_c : Double
+  tg_endset_c : Double
+  delta_cp_j_g_k : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `tg_midpoint_c` | `Double` | $^{\circ}\text{C}$ | Half-step midpoint glass transition temperature $T_g$ where the DSC curve intersects the bisector of the glassy and rubbery baselines. |
+| `tg_onset_c` | `Double` | $^{\circ}\text{C}$ | Extrapolated onset temperature where the inflection tangent intersects the glassy baseline. |
+| `tg_endset_c` | `Double` | $^{\circ}\text{C}$ | Extrapolated endset temperature where the inflection tangent intersects the rubbery baseline. |
+| `delta_cp_j_g_k` | `Double` | $\text{J}\cdot\text{g}^{-1}\cdot\text{K}^{-1}$ | Specific heat capacity step $\Delta C_p = \Delta q(T_g) / (\beta / 60)$ across the transition (positive for a standard heating glass transition regardless of `endo_up`). |
+
+### `DscPeakResult`
+
+Melting or crystallization DSC peak integration result following ASTM E793 / ISO 11357-3 returned by `analyze_dsc_peak`.
+
+```moonbit
+#derive(@debug.Debug)
+pub(all) struct DscPeakResult {
+  onset_c : Double
+  peak_c : Double
+  endset_c : Double
+  enthalpy_j_g : Double
+  is_endothermic : Bool
+  baseline : Array[Double]
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `onset_c` | `Double` | $^{\circ}\text{C}$ | ASTM E794 extrapolated onset temperature from the leading-edge inflection tangent. |
+| `peak_c` | `Double` | $^{\circ}\text{C}$ | Sub-grid parabolically refined peak apex temperature $T_p$. |
+| `endset_c` | `Double` | $^{\circ}\text{C}$ | Extrapolated endset temperature from the trailing-edge inflection tangent. |
+| `enthalpy_j_g` | `Double` | $\text{J}\cdot\text{g}^{-1}$ | Integrated transition enthalpy $\Delta H$: positive for endothermic transitions (melting), negative for exothermic transitions (crystallization), independent of `endo_up`. |
+| `is_endothermic` | `Bool` | — | `true` when `enthalpy_j_g >= 0.0` (endothermic), `false` for exothermic peaks. |
+| `baseline` | `Array[Double]` | $\text{mW}\cdot\text{mg}^{-1}$ | Full-length array matching `curve.temp_c`: linear or sigmoidal baseline inside `[t_start_c, t_end_c]` in the curve's original `endo_up` polarity, and `curve.heat_flow_mw_mg` outside the window. |
+
+### `KissingerResult`
+
+Result of Kissinger (1957) non-isothermal activation energy regression returned by `kissinger_analysis`.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) struct KissingerResult {
+  activation_energy_kj_mol : Double
+  ea_esd_kj_mol : Double
+  pre_exponential_min1 : Double
+  slope : Double
+  intercept : Double
+  r_squared : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `activation_energy_kj_mol` | `Double` | $\text{kJ}\cdot\text{mol}^{-1}$ | Apparent activation energy $E_a = -\text{slope} \cdot R / 1000$. |
+| `ea_esd_kj_mol` | `Double` | $\text{kJ}\cdot\text{mol}^{-1}$ | 1-$\sigma$ standard error of $E_a$ propagated from the OLS slope standard error. |
+| `pre_exponential_min1` | `Double` | $\text{min}^{-1}$ | Pre-exponential (frequency) factor $A = (-\text{slope})\,e^{\text{intercept}}$ assuming first-order kinetics. |
+| `slope` | `Double` | $\text{K}$ | Linear regression slope $-E_a / R$ of $\ln(\beta / T_p^2)$ vs. $1 / T_p$. |
+| `intercept` | `Double` | dimensionless | Regression intercept $\ln(A R / E_a)$. |
+| `r_squared` | `Double` | dimensionless | Coefficient of determination $R^2$ of the Kissinger linear fit. |
+
+### `IsoconversionalResult`
+
+Model-free multi-heating-rate isoconversional analysis comparing Ozawa–Flynn–Wall (OFW) and Kissinger–Akahira–Sunose (KAS) apparent activation energies returned by `isoconversional_analysis`.
+
+```moonbit
+#derive(@debug.Debug)
+pub(all) struct IsoconversionalResult {
+  alpha : Array[Double]
+  ea_ofw_kj_mol : Array[Double]
+  ea_kas_kj_mol : Array[Double]
+  r2_ofw : Array[Double]
+  r2_kas : Array[Double]
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `alpha` | `Array[Double]` | dimensionless | Evaluated fractional conversions $\alpha \in (0, 1)$. |
+| `ea_ofw_kj_mol` | `Array[Double]` | $\text{kJ}\cdot\text{mol}^{-1}$ | Ozawa–Flynn–Wall apparent activation energy $E_a(\alpha)$ at each conversion level. |
+| `ea_kas_kj_mol` | `Array[Double]` | $\text{kJ}\cdot\text{mol}^{-1}$ | Kissinger–Akahira–Sunose apparent activation energy $E_a(\alpha)$ at each conversion level. |
+| `r2_ofw` | `Array[Double]` | dimensionless | $R^2$ of the OFW linear regression at each $\alpha$. |
+| `r2_kas` | `Array[Double]` | dimensionless | $R^2$ of the KAS linear regression at each $\alpha$. |
+
+---
+
+## Functions & Methods Reference
+
+### Curve Construction & XY/CSV Parsers
+
+#### `TgaCurve::new`
+
+```moonbit
+pub fn TgaCurve::new(
+  temp_c : Array[Double],
+  mass_pct : Array[Double],
+  heating_rate_k_min~ : Double = 10.0,
+) -> TgaCurve raise ThermalError
+```
+
+Constructs a validated `TgaCurve` for a heating scan from non-decreasing temperature ($^{\circ}\text{C}$) and percentage mass ($\%$) arrays. Consecutive duplicate temperatures are merged by averaging `mass_pct` so the stored `temp_c` is strictly ascending.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `temp_c` | `Array[Double]` | — | Non-decreasing temperature sequence ($^{\circ}\text{C}$). |
+| `mass_pct` | `Array[Double]` | — | Sample mass percentage ($\%$), same length as `temp_c`. |
+| `heating_rate_k_min~` | `Double` | `10.0` | Constant heating rate $\beta > 0$ ($\text{K}\cdot\text{min}^{-1}$). |
+
+**Edge cases:** Raises `InvalidCurve` for mismatched lengths, fewer than 2 distinct ascending temperatures, non-finite values, or any cooling step (`temp_c[i] < temp_c[i - 1]`). Raises `InvalidParameter` if `heating_rate_k_min <= 0.0` or non-finite.
+
+```moonbit
+let tga = @thermal.TgaCurve::new(
+  [50.0, 100.0, 100.0, 200.0, 300.0],
+  [100.0, 99.6, 99.4, 92.0, 55.0],
+  heating_rate_k_min=10.0,
+)
+// Consecutive duplicate at 100.0 C is averaged to 99.5 % (length == 4)
+```
+
+#### `TgaCurve::from_mass_mg`
+
+```moonbit
+pub fn TgaCurve::from_mass_mg(
+  temp_c : Array[Double],
+  mass_mg : Array[Double],
+  heating_rate_k_min~ : Double = 10.0,
+  initial_mass_mg? : Double,
+) -> TgaCurve raise ThermalError
+```
+
+Constructs a `TgaCurve` from raw sample mass in milligrams (`mass_mg`), normalizing to mass percentage:
+
+$$
+m_{\%}(T) = 100 \cdot \frac{m_{\text{mg}}(T)}{m_0}
+$$
+
+where $m_0$ is `initial_mass_mg` if provided, or `mass_mg[0]` when omitted. Delegates heating-scan validation and consecutive-duplicate averaging to `TgaCurve::new`.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `temp_c` | `Array[Double]` | — | Non-decreasing temperature sequence ($^{\circ}\text{C}$). |
+| `mass_mg` | `Array[Double]` | — | Raw sample mass in $\text{mg}$. |
+| `heating_rate_k_min~` | `Double` | `10.0` | Constant heating rate $\beta > 0$ ($\text{K}\cdot\text{min}^{-1}$). |
+| `initial_mass_mg?` | `Double` | `None` | Optional reference initial mass $m_0 > 0$ ($\text{mg}$); defaults to `mass_mg[0]`. |
+
+**Edge cases:** Raises `InvalidParameter` if $m_0 \le 0$ or non-finite; raises `InvalidCurve` on mismatched lengths, non-finite values, or cooling steps.
+
+```moonbit
+let tga = @thermal.TgaCurve::from_mass_mg(
+  [30.0, 150.0, 300.0, 500.0],
+  [12.50, 12.40, 8.10, 4.25],
+  heating_rate_k_min=20.0,
+  initial_mass_mg=12.50,
+)
+```
+
+#### `TgaCurve::length`
+
+```moonbit
+pub fn TgaCurve::length(self : TgaCurve) -> Int32
+```
+
+Returns the number of temperature points stored in `self`.
+
+```moonbit
+let n = tga.length()
+```
+
+#### `DscCurve::new`
+
+```moonbit
+pub fn DscCurve::new(
+  temp_c : Array[Double],
+  heat_flow_mw_mg : Array[Double],
+  heating_rate_k_min~ : Double = 10.0,
+  endo_up~ : Bool = true,
+) -> DscCurve raise ThermalError
+```
+
+Constructs a validated `DscCurve` for a heating scan from non-decreasing temperature ($^{\circ}\text{C}$) and specific heat flow ($\text{mW}\cdot\text{mg}^{-1}$). Consecutive duplicate temperatures are merged by averaging `heat_flow_mw_mg`; cooling steps are rejected with `InvalidCurve`.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `temp_c` | `Array[Double]` | — | Non-decreasing temperature sequence ($^{\circ}\text{C}$). |
+| `heat_flow_mw_mg` | `Array[Double]` | — | Specific heat flow ($\text{mW}\cdot\text{mg}^{-1} = \text{W}\cdot\text{g}^{-1}$). |
+| `heating_rate_k_min~` | `Double` | `10.0` | Constant heating rate $\beta > 0$ ($\text{K}\cdot\text{min}^{-1}$). |
+| `endo_up~` | `Bool` | `true` | `true` for endothermic-up polarity, `false` for exothermic-up polarity. |
+
+```moonbit
+let dsc = @thermal.DscCurve::new(
+  [20.0, 40.0, 60.0, 80.0, 100.0],
+  [0.12, 0.13, 0.19, 0.25, 0.26],
+  heating_rate_k_min=10.0,
+  endo_up=true,
+)
+```
+
+#### `DscCurve::length`
+
+```moonbit
+pub fn DscCurve::length(self : DscCurve) -> Int32
+```
+
+Returns the number of temperature points stored in `self`.
+
+```moonbit
+let n = dsc.length()
+```
+
+#### `parse_tga_xy`
+
+```moonbit
+pub fn parse_tga_xy(
+  text : String,
+  heating_rate_k_min : Double,
+  is_mass_mg~ : Bool = false,
+) -> TgaCurve raise ThermalError
+```
+
+Parses 2-column delimited (`space`, `tab`, `,`, or `;`) TGA heating-scan text (`temp_c, mass_pct`, or `temp_c, mass_mg` when `is_mass_mg=true`). Comment lines starting with `#`, `!`, `;`, or `//`, blank lines, and non-numeric header rows are automatically skipped.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `text` | `String` | — | Raw CSV/TSV/XY instrument export text. |
+| `heating_rate_k_min` | `Double` | — | Constant heating rate $\beta > 0$ ($\text{K}\cdot\text{min}^{-1}$). |
+| `is_mass_mg~` | `Bool` | `false` | When `true`, normalizes the second column via `TgaCurve::from_mass_mg`. |
+
+**Edge cases:** Preserves original file scan order (never re-sorts), so cooling or heat–cool–heat scans raise `InvalidCurve`. Consecutive duplicate temperatures are averaged; fewer than 2 numeric rows raises `InvalidCurve`.
+
+```moonbit
+let tga = @thermal.parse_tga_xy(raw_csv, 10.0, is_mass_mg=true)
+```
+
+#### `parse_dsc_xy`
+
+```moonbit
+pub fn parse_dsc_xy(
+  text : String,
+  heating_rate_k_min : Double,
+  endo_up~ : Bool = true,
+) -> DscCurve raise ThermalError
+```
+
+Parses 2-column delimited (`temp_c, heat_flow_mw_mg`) DSC heating-scan text, skipping comment (`#`, `!`, `;`, `//`) and header lines, preserving file scan order (rejecting cooling or heat–cool–heat scans with `InvalidCurve`), and averaging consecutive duplicate-temperature rows.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `text` | `String` | — | Raw CSV/TSV/XY instrument export text. |
+| `heating_rate_k_min` | `Double` | — | Constant heating rate $\beta > 0$ ($\text{K}\cdot\text{min}^{-1}$). |
+| `endo_up~` | `Bool` | `true` | Endothermic-up (`true`) or exothermic-up (`false`) sign convention. |
+
+```moonbit
+let dsc = @thermal.parse_dsc_xy(raw_dsc_tsv, 10.0, endo_up=false)
+```
+
+---
+
+### TGA & DTG Analysis
+
+#### `compute_dtg`
+
+```moonbit
+pub fn compute_dtg(
+  curve : TgaCurve,
+  smooth_window~ : Int32 = 9,
+  poly_order~ : Int32 = 2,
+) -> Array[Double] raise ThermalError
+```
+
+Computes the **Derivative Thermogravimetry (DTG)** mass-loss rate in $\%/^{\circ}\text{C}$ using a Savitzky–Golay local polynomial first-derivative filter (`@signal.savgol_filter_xy`, supporting both uniform and non-uniform temperature grids):
+
+$$
+\operatorname{DTG}(T) = -\frac{dm_{\%}}{dT}
+$$
+
+Positive DTG values indicate mass loss; negative values indicate mass gain (e.g., high-temperature oxidation).
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `curve` | `TgaCurve` | — | Strictly ascending TGA heating scan. |
+| `smooth_window~` | `Int32` | `9` | Odd Savitzky–Golay window length ($\ge 3$ and $\le \text{curve.length()}$). |
+| `poly_order~` | `Int32` | `2` | Local polynomial order satisfying $1 \le \text{poly\_order} < \text{smooth\_window}$. |
+
+**Edge cases:** Re-validates strictly ascending `curve.temp_c` (raises `InvalidCurve` on cooling/duplicate steps or if `smooth_window > curve.length()`). Raises `InvalidParameter` for even/small `smooth_window` or invalid `poly_order`.
+
+```moonbit
+let dtg = @thermal.compute_dtg(tga, smooth_window=9, poly_order=2)
+```
+
+#### `analyze_tga`
+
+```moonbit
+pub fn analyze_tga(
+  curve : TgaCurve,
+  smooth_window~ : Int32 = 9,
+  min_step_loss_pct~ : Double = 1.0,
+  dtg_threshold_fraction~ : Double = 0.05,
+) -> TgaAnalysis raise ThermalError
+```
+
+Performs full multi-step TGA/DTG decomposition analysis on a heating scan:
+1. Computes DTG ($-dm/dT$) via `compute_dtg` using cubic Savitzky–Golay (`poly_order = 3`) when `smooth_window >= 5`, or quadratic (`poly_order = 2`) when `smooth_window == 3`.
+2. Segments active mass-loss regions where $\operatorname{DTG}(T) \ge f_{\text{thresh}} \cdot \operatorname{DTG}_{\max}$, detects prominent peaks via `@signal.find_peaks`, and splits partially overlapping decomposition steps at intervening DTG valleys.
+3. Expands each segment outward to its plateau/valley boundaries (until DTG drops below $0.5\%$ of the step peak or begins rising toward a neighbor) and filters out minor fluctuations with mass loss below `min_step_loss_pct`.
+4. Refines `peak_dtg_c` ($T_p$) and `max_dtg_pct_per_c` ($r_{\max}$) via 3-point Lagrange parabolic vertex interpolation and computes **ISO 11358 / ASTM E2550** extrapolated onset and endset temperatures from the inflection-point tangent:
+
+$$
+T_{\text{onset}} = T_p - \frac{m(T_{\text{start}}) - m(T_p)}{r_{\max}}, \qquad T_{\text{endset}} = T_p + \frac{m(T_p) - m(T_{\text{end}})}{r_{\max}}
+$$
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `curve` | `TgaCurve` | — | Strictly ascending TGA heating scan. |
+| `smooth_window~` | `Int32` | `9` | Odd Savitzky–Golay window length ($\ge 3$). |
+| `min_step_loss_pct~` | `Double` | `1.0` | Minimum step mass loss ($\%$, $\ge 0$) required to report a `TgaStep`. |
+| `dtg_threshold_fraction~` | `Double` | `0.05` | Fraction of global max DTG strictly in $(0, 1)$ defining active decomposition intervals. |
+
+**Edge cases:** If the curve has no positive mass-loss rate ($\operatorname{DTG}_{\max} \le 10^{-12}$), returns an empty `steps` array with exact `total_mass_loss_pct` and `residual_mass_pct`. Raises `InvalidParameter` if `min_step_loss_pct < 0.0` or `dtg_threshold_fraction` is outside $(0, 1)$.
+
+```moonbit
+let res = @thermal.analyze_tga(
+  tga,
+  smooth_window=9,
+  min_step_loss_pct=2.0,
+  dtg_threshold_fraction=0.05,
+)
+for step in res.steps {
+  println("Onset=\{step.onset_c} C, Peak=\{step.peak_dtg_c} C, Loss=\{step.mass_loss_pct} %")
+}
+```
+
+---
+
+### DSC Analysis & Specific Heat Capacity
+
+#### `analyze_glass_transition`
+
+```moonbit
+pub fn analyze_glass_transition(
+  curve : DscCurve,
+  t_low_c : Double,
+  t_high_c : Double,
+) -> GlassTransitionResult raise ThermalError
+```
+
+Analyzes a glass transition inside `[t_low_c, t_high_c]` following **ASTM E1356 / ISO 11357-2**:
+1. Normalizes heat flow to endothermic-up polarity using `curve.endo_up`.
+2. Locates the steepest transition inflection $(T_{\text{infl}}, s_{\text{infl}})$ from a smooth derivative $dq/dT$ (Savitzky–Golay cubic window of 5 or 7 points).
+3. Fits OLS linear baselines $q_g(T) = a_g + b_g T$ (glassy) and $q_r(T) = a_r + b_r T$ (rubbery) on the outer $30\%$ of the window on each side of $T_{\text{infl}}$ (at least 3 points where available).
+4. Solves for the half-step midpoint $T_g$ intersecting the bisector $q_{\text{mid}}(T) = \tfrac{1}{2}\left(q_g(T) + q_r(T)\right)$, intersects the inflection tangent with $q_g(T)$ and $q_r(T)$ for $T_{g,\text{onset}}$ and $T_{g,\text{endset}}$, and evaluates the specific heat capacity jump:
+
+$$
+\Delta C_p = \frac{q_r(T_g) - q_g(T_g)}{\beta / 60} \qquad \left[\text{J}\cdot\text{g}^{-1}\cdot\text{K}^{-1}\right]
+$$
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `curve` | `DscCurve` | Strictly ascending DSC heating scan. |
+| `t_low_c` | `Double` | Lower bound of the glass-transition analysis window ($^{\circ}\text{C}$). |
+| `t_high_c` | `Double` | Upper bound of the glass-transition analysis window ($^{\circ}\text{C}$, must satisfy `t_low_c < t_high_c`). |
+
+**Edge cases:** Requires at least 6 points inside `[t_low_c, t_high_c]` (otherwise `InvalidCurve`). Raises `AnalysisFailed` if glassy/rubbery baseline regions have fewer than 2 points, no midpoint intersection or measurable heat-flow step ($\lvert\Delta q\rvert \le 10^{-12}$) exists, or the inflection tangent is parallel to either baseline.
+
+```moonbit
+let tg = @thermal.analyze_glass_transition(dsc, 60.0, 140.0)
+println("Tg = \{tg.tg_midpoint_c} C, Delta Cp = \{tg.delta_cp_j_g_k} J/(g*K)")
+```
+
+#### `analyze_dsc_peak`
+
+```moonbit
+pub fn analyze_dsc_peak(
+  curve : DscCurve,
+  t_start_c : Double,
+  t_end_c : Double,
+  sigmoidal_baseline~ : Bool = false,
+) -> DscPeakResult raise ThermalError
+```
+
+Integrates a DSC melting (endothermic) or crystallization (exothermic) peak over `[t_start_c, t_end_c]` following **ASTM E793 / ISO 11357-3** and **ASTM E794**:
+- **Linear baseline (`sigmoidal_baseline = false`)**: straight line joining $(T_{\text{start}}, q_{\text{start}})$ and $(T_{\text{end}}, q_{\text{end}})$.
+- **Iterative tangential sigmoidal baseline (`sigmoidal_baseline = true`)**: fits endpoint-anchored left/right OLS tangents $b_L(T)$ and $b_R(T)$ and iterates up to 100 steps (tolerance $10^{-9} q_{\text{scale}}$) to account for a $\Delta C_p$ step across the phase transition:
+
+$$
+b^{(k+1)}(T) = \left(1 - \alpha^{(k)}(T)\right) b_L(T) + \alpha^{(k)}(T)\, b_R(T), \qquad \alpha^{(k)}(T) = \frac{\int_{T_{\text{start}}}^{T}\!\left(q - b^{(k)}\right)dT'}{\int_{T_{\text{start}}}^{T_{\text{end}}}\!\left(q - b^{(k)}\right)dT'}
+$$
+
+- **Enthalpy integration**: evaluated via composite Simpson quadrature (`@integrate.simpson`) in endothermic-up sign convention:
+
+$$
+\Delta H = \frac{60}{\beta} \int_{T_{\text{start}}}^{T_{\text{end}}} \left(q(T) - q_{\text{bg}}(T)\right)\,dT \qquad \left[\text{J}\cdot\text{g}^{-1}\right]
+$$
+
+- **Onset, Apex, Endset**: `peak_c` is refined with 3-point parabolic interpolation; `onset_c` and `endset_c` are extrapolated to the baseline from the steepest leading-edge and trailing-edge inflection tangents.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `curve` | `DscCurve` | — | Strictly ascending DSC heating scan. |
+| `t_start_c` | `Double` | — | Lower integration limit ($^{\circ}\text{C}$). |
+| `t_end_c` | `Double` | — | Upper integration limit ($^{\circ}\text{C}$, must satisfy `t_start_c < t_end_c`). |
+| `sigmoidal_baseline~` | `Bool` | `false` | `false` for linear baseline; `true` for iterative tangential sigmoidal baseline. |
+
+**Edge cases:** Requires at least 5 points inside `[t_start_c, t_end_c]` (`InvalidCurve`). Raises `AnalysisFailed` if the integrated peak area is effectively zero ($\le 10^{-15}$). `enthalpy_j_g` is always positive for endothermic melting and negative for exothermic crystallization, regardless of `curve.endo_up`.
+
+```moonbit
+let melt = @thermal.analyze_dsc_peak(
+  dsc,
+  145.0,
+  185.0,
+  sigmoidal_baseline=true,
+)
+println("Tm onset=\{melt.onset_c} C, peak=\{melt.peak_c} C, Delta H=\{melt.enthalpy_j_g} J/g")
+```
+
+#### `crystallinity_percent`
+
+```moonbit
+pub fn crystallinity_percent(
+  delta_hm_j_g : Double,
+  delta_hm_100_j_g : Double,
+  delta_hc_j_g~ : Double = 0.0,
+) -> Double raise ThermalError
+```
+
+Computes the degree of crystallinity $X_c$ ($\%$) for a semi-crystalline polymer:
+
+$$
+X_c\;(\%) = 100 \cdot \frac{\lvert\Delta H_m\rvert - \lvert\Delta H_c\rvert}{\Delta H_m^0}
+$$
+
+Taking absolute values makes the result invariant to whether cold-crystallization enthalpy $\Delta H_c$ is supplied as a negative (exothermic) or positive magnitude.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `delta_hm_j_g` | `Double` | — | Measured melting enthalpy $\Delta H_m$ ($\text{J}\cdot\text{g}^{-1}$). |
+| `delta_hm_100_j_g` | `Double` | — | Reference melting enthalpy $\Delta H_m^0 > 0$ of $100\%$ crystalline polymer ($\text{J}\cdot\text{g}^{-1}$, e.g., $93.0$ for PLLA, $293.0$ for PE). |
+| `delta_hc_j_g~` | `Double` | `0.0` | Optional cold-crystallization enthalpy $\Delta H_c$ ($\text{J}\cdot\text{g}^{-1}$). |
+
+**Edge cases:** Raises `InvalidParameter` if any enthalpy is non-finite or `delta_hm_100_j_g <= 0.0`.
+
+```moonbit
+// PLLA sample with melting 42.5 J/g and cold crystallization -14.0 J/g (Delta H_m^0 = 93.0 J/g)
+let xc = @thermal.crystallinity_percent(42.5, 93.0, delta_hc_j_g=-14.0)
+```
+
+#### `compute_specific_heat_cp`
+
+```moonbit
+pub fn compute_specific_heat_cp(
+  sample_mw : Array[Double],
+  blank_mw : Array[Double],
+  sapphire_mw : Array[Double],
+  sapphire_cp_j_g_k : Array[Double],
+  sample_mass_mg : Double,
+  sapphire_mass_mg : Double,
+) -> Array[Double] raise ThermalError
+```
+
+Computes sample specific heat capacity $C_p(T)$ in $\text{J}\cdot\text{g}^{-1}\cdot\text{K}^{-1}$ using the **ASTM E1269** three-run sapphire-standard ratio method:
+
+$$
+C_{p,\text{sample}}(T) = C_{p,\text{sapphire}}(T) \cdot \frac{m_{\text{sapphire}}}{m_{\text{sample}}} \cdot \frac{q_{\text{sample}}(T) - q_{\text{blank}}(T)}{q_{\text{sapphire}}(T) - q_{\text{blank}}(T)}
+$$
+
+Because the heat-flow ratio cancels the DSC cell calibration constant and sign polarity, both `endo_up` and `exo_up` raw heat-flow arrays ($\text{mW}$) work directly as long as all three runs share the same temperature grid, heating rate, and polarity.
+
+| Parameter | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `sample_mw` | `Array[Double]` | $\text{mW}$ | Sample pan DSC heat flow $q_{\text{sample}}(T)$. |
+| `blank_mw` | `Array[Double]` | $\text{mW}$ | Empty reference/blank pan heat flow $q_{\text{blank}}(T)$. |
+| `sapphire_mw` | `Array[Double]` | $\text{mW}$ | Synthetic $\alpha\text{-Al}_2\text{O}_3$ sapphire standard heat flow $q_{\text{sapphire}}(T)$. |
+| `sapphire_cp_j_g_k` | `Array[Double]` | $\text{J}\cdot\text{g}^{-1}\cdot\text{K}^{-1}$ | Tabulated reference $C_{p,\text{sapphire}}(T) > 0$ at each temperature channel. |
+| `sample_mass_mg` | `Double` | $\text{mg}$ | Sample mass $m_{\text{sample}} > 0$. |
+| `sapphire_mass_mg` | `Double` | $\text{mg}$ | Sapphire standard mass $m_{\text{sapphire}} > 0$. |
+
+**Edge cases:** Raises `InvalidCurve` for empty, mismatched, or non-finite input arrays; `InvalidParameter` for non-positive masses or `sapphire_cp_j_g_k[i] <= 0.0`; `AnalysisFailed` if $\lvert q_{\text{sapphire}}(T_i) - q_{\text{blank}}(T_i) \rvert \le 10^{-15}$.
+
+```moonbit
+let cp = @thermal.compute_specific_heat_cp(
+  [2.15, 2.38, 2.60],
+  [0.10, 0.12, 0.14],
+  [3.45, 3.72, 3.98],
+  [0.775, 0.850, 0.910],
+  10.2,
+  25.4,
+)
+```
+
+---
+
+### Non-Isothermal Kinetics
+
+#### `kissinger_analysis`
+
+```moonbit
+pub fn kissinger_analysis(
+  heating_rates_k_min : Array[Double],
+  peak_temps_c : Array[Double],
+) -> KissingerResult raise ThermalError
+```
+
+Performs **Kissinger (1957)** non-isothermal activation energy regression from peak temperatures $T_p$ (supplied in $^{\circ}\text{C}$ and converted internally to $\text{K}$ via $T_K = T_C + 273.15$) measured at constant heating rates $\beta$ ($\text{K}\cdot\text{min}^{-1}$):
+
+$$
+\ln\!\left(\frac{\beta}{T_p^2}\right) = \ln\!\left(\frac{A R}{E_a}\right) - \frac{E_a}{R}\cdot\frac{1}{T_p}
+$$
+
+Using OLS regression (`@stats.linregress`) of $\ln(\beta / T_p^2)$ against $1 / T_p$, extracts $E_a = -\text{slope} \cdot R / 1000$ ($\text{kJ}\cdot\text{mol}^{-1}$), its 1-$\sigma$ ESD, pre-exponential factor $A = (-\text{slope})\,e^{\text{intercept}}$ ($\text{min}^{-1}$), and $R^2$.
+
+| Parameter | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `heating_rates_k_min` | `Array[Double]` | $\text{K}\cdot\text{min}^{-1}$ | At least 3 positive heating rates $\beta_i$. |
+| `peak_temps_c` | `Array[Double]` | $^{\circ}\text{C}$ | Corresponding DTG or DSC peak temperatures $T_{p,i}$ ($> -273.15\;^{\circ}\text{C}$). |
+
+**Edge cases:** Raises `InvalidParameter` for mismatched lengths, fewer than 3 points, non-positive $\beta$, or temperatures at/below absolute zero. Raises `AnalysisFailed` if OLS fails or the fitted slope is non-negative (peak temperature must shift upward with higher heating rates).
+
+```moonbit
+let res = @thermal.kissinger_analysis(
+  [2.0, 5.0, 10.0, 20.0],
+  [284.0, 298.5, 312.0, 326.8],
+)
+```
+
+#### `isoconversional_analysis`
+
+```moonbit
+pub fn isoconversional_analysis(
+  curves : Array[TgaCurve],
+  alphas~ : Array[Double] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9],
+) -> IsoconversionalResult raise ThermalError
+```
+
+Performs model-free multi-heating-rate isoconversional kinetic analysis across at least 3 `TgaCurve` heating scans recorded at distinct heating rates. For each curve, fractional conversion is normalized as:
+
+$$
+\alpha(T) = \frac{m_0 - m(T)}{m_0 - m_f}
+$$
+
+and the temperature $T_k(\alpha)$ (in $\text{K}$) at which each curve crosses target conversion $\alpha$ is linearly interpolated, then regressed simultaneously by two integral isoconversional methods:
+- **Ozawa–Flynn–Wall (OFW)** (Doyle integral approximation, factor $1.052$):
+
+$$
+\ln(\beta) = C_{\text{OFW}} - 1.052\,\frac{E_a(\alpha)}{R}\cdot\frac{1}{T(\alpha)}
+$$
+
+- **Kissinger–Akahira–Sunose (KAS)** (Coats–Redfern approximation):
+
+$$
+\ln\!\left(\frac{\beta}{T(\alpha)^2}\right) = C_{\text{KAS}} - \frac{E_a(\alpha)}{R}\cdot\frac{1}{T(\alpha)}
+$$
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `curves` | `Array[TgaCurve]` | — | At least 3 TGA heating curves with distinct `heating_rate_k_min` and positive net mass loss. |
+| `alphas~` | `Array[Double]` | `[0.1, 0.2, ..., 0.9]` | Non-empty array of target fractional conversions strictly in $(0, 1)$. |
+
+**Edge cases:** Raises `InvalidParameter` if fewer than 3 curves, identical heating rates, empty `alphas`, or any $\alpha \notin (0, 1)$. Raises `InvalidCurve` if any curve has zero net mass loss ($m_0 - m_f \le 10^{-9}$). Raises `AnalysisFailed` if a target $\alpha$ is not reached or either OFW/KAS regression produces a non-negative slope.
+
+```moonbit
+let iso = @thermal.isoconversional_analysis(
+  [tga_5k, tga_10k, tga_20k, tga_40k],
+  alphas=[0.1, 0.3, 0.5, 0.7, 0.9],
+)
+for i = 0; i < iso.alpha.length(); i = i + 1 {
+  println("alpha=\{iso.alpha[i]}: OFW=\{iso.ea_ofw_kj_mol[i]} kJ/mol, KAS=\{iso.ea_kas_kj_mol[i]} kJ/mol")
+}
+```
+
+<Aside type="tip">
+  Render publication-quality TGA/DTG dual-axis curves and annotated DSC thermograms directly with `@plot.render_tga_svg(tga, analysis)` and `@plot.render_dsc_svg(dsc, peak=melt, tg=tg)`.
+</Aside>

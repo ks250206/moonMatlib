@@ -1,17 +1,17 @@
 ---
 title: moonMatlib
-description: Pure MoonBit materials science library for crystallography, XRD/Rietveld/RSM/PDF, XPS, XAFS, XRR/NRR, TEM, AFM, SEM, EIS, Raman, and Nature/ACS publication plotting.
+description: Pure MoonBit materials science library (v0.2.0) for composition, thermodynamics, crystallography, diffraction, spectroscopy, optics, electrochemistry, thermal analysis, mechanics, sorption, microscopy, Bayesian discovery, and Nature/ACS publication plotting.
 template: splash
 hero:
   title: moonMatlib
-  tagline: Pure MoonBit materials science library — crystallography, diffraction, spectroscopy, microscopy, electrochemistry, and publication-grade Nature/ACS plotting on Native, Wasm-GC, and JS with zero C FFI.
+  tagline: Pure MoonBit materials science library (v0.2.0) — 19 composable packages spanning composition, phase diagrams, crystallography, diffraction, spectroscopy, optics, electrochemistry, thermal/mechanical/sorption analysis, Bayesian discovery, and Nature/ACS plotting on Native, Wasm-GC, Wasm, and JS with zero C FFI.
   actions:
     - text: Quick Start
       link: /moonMatlib/guides/getting-started/
       icon: right-arrow
       variant: primary
     - text: API Reference
-      link: /moonMatlib/reference/crystal/
+      link: /moonMatlib/reference/composition/
       icon: open-book
       variant: secondary
     - text: GitHub
@@ -20,7 +20,11 @@ hero:
       variant: minimal
 ---
 
-import { Card, CardGrid } from '@astrojs/starlight/components';
+import { Card, CardGrid, Aside } from '@astrojs/starlight/components';
+
+<Aside type="tip" title="v0.2.0 — 19 Packages · Powered by moonScienceCore@0.3.1 · Zero C FFI">
+  **New in v0.2.0:** 8 brand-new materials science packages (`composition`, `thermo`, `electrochem`, `optics`, `thermal`, `mechanics`, `sorption`, `discovery`), `CrystalStructure::composition`, and 14 new publication SVG plotters + 11 new `FigurePanel` variants in `plot`. All **19 packages** run identically on **Native (Linux x86\_64/arm64, macOS Apple Silicon/Intel, Windows x86\_64)**, **Wasm-GC**, and **JavaScript**, and **17 of 19** (all except `sem` &amp; `plot`) also support linear **`wasm`**.
+</Aside>
 
 ## Publication-Ready Showcase
 
@@ -43,11 +47,30 @@ All three figures below were generated directly by `examples/pub_figure` using p
 
 ## Package Overview
 
-`moonMatlib` is organized into **11 focused packages** covering the full experimental and computational materials characterization workflow.
+`moonMatlib` v0.2.0 is organized into **19 focused packages** covering the full experimental, computational, and inverse-design materials science workflow.
+
+### Composition, Thermodynamics &amp; Discovery
+
+<CardGrid>
+  <Card title="composition — Formulas, Stoichiometry & Descriptors" icon="puzzle">
+    Formula parsing (nested groups, hydrates, fractions), Hill/anonymous/markup formatting, Shannon ionic radii, oxidation-state inference, synthesis precursor batch balancing, Goldschmidt/Bartel perovskite tolerance factors, HEA descriptors, and 132-feature Magpie vectors.
+    [Explore composition →](/moonMatlib/reference/composition/)
+  </Card>
+  <Card title="thermo — N-D Phase Diagrams, Pourbaix & Ellingham" icon="random">
+    Arbitrary-dimension convex-hull stability ($E_{\text{hull}}$, decomposition reactions, chemical potentials), grand-potential open-element hulls, battery intercalation voltage profiles, aqueous $E$–pH Pourbaix diagrams, Redlich–Kister miscibility gaps, and Ellingham $p_{\text{O}_2}$ equilibria.
+    [Explore thermo →](/moonMatlib/reference/thermo/)
+  </Card>
+  <Card title="discovery — Featurizers, GP Bayesian Opt & Pareto" icon="rocket">
+    Composition &amp; crystal-structure featurizers (Magpie + radial/bond descriptors), standard scaling &amp; PCA, Gaussian Process cross-validation, pool &amp; continuous simplex Bayesian optimization (EI/UCB/PI), and multi-objective Pareto frontiers with hypervolume.
+    [Explore discovery →](/moonMatlib/reference/discovery/)
+  </Card>
+</CardGrid>
+
+### Diffraction &amp; Structure
 
 <CardGrid>
   <Card title="crystal — Crystallography & DFT I/O" icon="puzzle">
-    All 230 space groups (530 ITC settings, exhaustively group-axiom verified), 3,467 Wyckoff positions, exact rational `SymOp`, anisotropic ADPs (`AnisoU`), Niggli reduction, P1 space-group detection, coordination polyhedra, Bond Valence Sums, and CIF / POSCAR / QE / EXTXYZ I/O.
+    All 230 space groups (530 ITC settings, exhaustively group-axiom verified), 3,467 Wyckoff positions, exact rational `SymOp`, anisotropic ADPs (`AnisoU`), Niggli reduction, P1 space-group detection, coordination polyhedra, Bond Valence Sums, `CrystalStructure::composition`, and CIF / POSCAR / QE / EXTXYZ I/O.
     [Explore crystal →](/moonMatlib/reference/crystal/)
   </Card>
   <Card title="xrd — Rietveld, Le Bail, RSM & PDF" icon="bars">
@@ -62,6 +85,11 @@ All three figures below were generated directly by `examples/pub_figure` using p
     Relativistic electron wavelength (80–300 kV), Mott–Bethe electron scattering factors, zone-axis SAED simulation with Ewald excitation errors and thin-foil relrods, 7-crystal-system stereographic projections, and Wulff nets.
     [Explore tem →](/moonMatlib/reference/tem/)
   </Card>
+</CardGrid>
+
+### Spectroscopy &amp; Optics
+
+<CardGrid>
   <Card title="xps — X-ray Photoelectron Spectroscopy" icon="sun">
     Linear, iterative Shirley, and Tougaard backgrounds; Weideman Faddeeva Voigt, CasaXPS GL/SGL, and Doniach–Šunjić lineshapes; spin-orbit doublet constraints; Scofield RSF atomic-% quantification; and XY/VAMAS ISO 14976 parsers.
     [Explore xps →](/moonMatlib/reference/xps/)
@@ -74,10 +102,40 @@ All three figures below were generated directly by `examples/pub_figure` using p
     Whitaker–Hayes cosmic-ray despiking, AsLS &amp; SNIP baselines, Savitzky–Golay smoothing, Lorentzian / Gaussian / PseudoVoigt / Breit–Wigner–Fano fitting, Stokes/anti-Stokes thermometry, graphene Cançado $L_a/L_D$, and Si biaxial stress.
     [Explore raman →](/moonMatlib/reference/raman/)
   </Card>
+  <Card title="optics — Tauc Bandgap, TMM & Kramers–Kronig" icon="sun">
+    UV-Vis / Kubelka–Munk diffuse reflectance, automated Tauc optical bandgap &amp; Urbach tail fitting, Drude / Lorentz / Tauc–Lorentz / Cauchy / Sellmeier dispersion, Kramers–Kronig transforms, and Abeles transfer-matrix thin-film reflectance/transmittance fitting.
+    [Explore optics →](/moonMatlib/reference/optics/)
+  </Card>
+</CardGrid>
+
+### Electrochemistry, Thermal, Mechanics &amp; Sorption
+
+<CardGrid>
   <Card title="eis — Impedance, CNLS, Lin-KK & DRT" icon="seti:clock">
     Composable equivalent-circuit AST (R, C, L, CPE, semi-infinite &amp; finite Warburg, Series/Parallel), Randles &amp; dual-RC CNLS fitting, Linear Kramers–Kronig causality checks, and Tikhonov-regularized DRT inversion.
     [Explore eis →](/moonMatlib/reference/eis/)
   </Card>
+  <Card title="electrochem — Battery Cycling, dQ/dV, CV & Tafel" icon="setting">
+    Galvanostatic cycling &amp; Coulombic efficiency, Savitzky–Golay $dQ/dV$ &amp; $dV/dQ$, GITT solid-state diffusivity, CV Randles–Ševčík / Dunn capacitive separation / $b$-value / $C_{dl}$ ECSA, $iR$ &amp; RHE conversion, and Tafel / Butler–Volmer kinetics.
+    [Explore electrochem →](/moonMatlib/reference/electrochem/)
+  </Card>
+  <Card title="thermal — TGA/DTG, DSC, Tg & Kinetics" icon="bars">
+    TGA/DTG mass-loss step detection, DSC endothermic/exothermic enthalpy integration, polymer glass transition ($T_g$) &amp; crystallinity %, sapphire-method $C_p$, Kissinger activation energy, and Flynn–Wall–Ozawa / KAS isoconversional kinetics.
+    [Explore thermal →](/moonMatlib/reference/thermal/)
+  </Card>
+  <Card title="mechanics — Elastic Tensors, VRH, Debye & Tensile" icon="puzzle">
+    Full $6 \times 6$ Voigt stiffness/compliance tensors, Born mechanical stability, Voigt–Reuss–Hill polycrystalline moduli, Pugh/Chen/Tian Vickers hardness, directional Young's/shear/compressibility surfaces, acoustic Debye temperature, and tensile / Hollomon plasticity.
+    [Explore mechanics →](/moonMatlib/reference/mechanics/)
+  </Card>
+  <Card title="sorption — BET, BJH, t-Plot, DR & Isotherms" icon="document">
+    Physisorption isotherm parsing &amp; branch splitting ($\text{N}_2$ 77 K, Ar 87 K, $\text{CO}_2$ 273 K), Rouquerol-consistent BET surface area, Harkins–Jura / Halsey $t$-plot micropore volume, Kelvin/BJH mesopore size distributions, and Langmuir / Freundlich / Sips / Dubinin–Radushkevich fits.
+    [Explore sorption →](/moonMatlib/reference/sorption/)
+  </Card>
+</CardGrid>
+
+### Microscopy &amp; Publication Plots
+
+<CardGrid>
   <Card title="afm — AFM Surface Metrology" icon="document">
     Gwyddion-style plane/polynomial leveling, row alignment, scar removal, ISO 25178 areal roughness ($S_a, S_q, S_z, S_{sk}, S_{ku}$), line profiles &amp; atomic step heights, grain segmentation, and height–height correlation $H(r)$.
     [Explore afm →](/moonMatlib/reference/afm/)
@@ -87,7 +145,7 @@ All three figures below were generated directly by `examples/pub_figure` using p
     [Explore sem →](/moonMatlib/reference/sem/)
   </Card>
   <Card title="plot — Nature / ACS Multi-Format Export" icon="approve-check">
-    Exact Nature/ACS physical presets, NPG &amp; Okabe–Ito palettes, VESTA-style 3D crystal rendering with polyhedra &amp; ORTEP ellipsoids, domain plotters for every package, multi-panel composition, and pure-MoonBit SVG / PDF / EPS / PNG / TIFF / JPEG / BMP export.
+    Exact Nature/ACS physical presets, NPG &amp; Okabe–Ito palettes, VESTA-style 3D crystal rendering, domain plotters for every package (30 `FigurePanel` variants including hulls, Pourbaix, dQ/dV, CV, Tafel, Tauc, TGA/DSC, stress–strain, elastic polar, BET/BJH, Pareto), and pure-MoonBit SVG / PDF / EPS / PNG / TIFF / JPEG / BMP export.
     [Explore plot →](/moonMatlib/reference/plot/)
   </Card>
 </CardGrid>
