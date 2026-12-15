@@ -694,3 +694,109 @@ println("Front indices = \{pareto.front_indices}, HV = \{pareto.hypervolume}")
 <Aside type="tip" title="パレートフロントの可視化">
   `@plot.render_pareto_svg(objectives, pareto, x_label="Conductivity", y_label="Cost")` により、全候補点と非劣パレートフロント・階段線を論文品質 SVG として可視化できます。
 </Aside>
+
+---
+
+### スケーラブル Sparse GP・制約付き BO・並列バッチ推薦 (v0.4.0)
+
+#### `SparseSurrogate`
+
+`@bayes.SparseGaussianProcess` に基づく標準化済み誘導点 Sparse GP サロゲート（学習 $O(N M^2 + M^3)$、予測 $O(M^2)$）です。
+
+```moonbit
+pub struct SparseSurrogate {
+  scaler : StandardScaler
+  n_train : Int32
+  n_inducing : Int32
+  // private fields
+}
+```
+
+#### `ConstrainedCompositionResult`
+
+`optimize_composition_constrained` が返す制約付き組成最適化結果です。
+
+```moonbit
+pub struct ConstrainedCompositionResult {
+  best_weights : Array[Double]
+  best_composition : @composition.Composition
+  best_y : Double
+  best_feasible : Bool
+  history_weights : Array[Array[Double]]
+  history_y : Array[Double]
+  history_constraints : Array[Array[Double]]
+}
+```
+
+#### `fit_sparse_gp_surrogate`
+
+```moonbit
+pub fn fit_sparse_gp_surrogate(
+  x : Array[Array[Double]],
+  y : Array[Double],
+  n_inducing : Int32,
+  noise_var? : Double = 1.0e-3,
+  seed? : UInt64 = 42UL,
+) -> SparseSurrogate raise DiscoveryError
+```
+
+大規模材料データセット向けに k-means 誘導点 Sparse GP（Matérn-5/2 カーネル）を特徴量・目的変数自動標準化付きで学習します。
+
+#### `SparseSurrogate::predict_one` / `SparseSurrogate::predict`
+
+```moonbit
+pub fn SparseSurrogate::predict_one(
+  self : SparseSurrogate,
+  x_star : Array[Double],
+) -> (Double, Double) raise DiscoveryError
+
+pub fn SparseSurrogate::predict(
+  self : SparseSurrogate,
+  x_test : Array[Array[Double]],
+) -> (Array[Double], Array[Double]) raise DiscoveryError
+```
+
+元の目的変数単位で予測平均・予測標準偏差 `(mean, std)`（単一）または `(means, stds)`（バッチ）を返します。
+
+#### `optimize_composition_constrained`
+
+```moonbit
+pub fn optimize_composition_constrained(
+  endmembers : Array[@composition.Composition],
+  objective : (@composition.Composition) -> Double,
+  constraints : Array[(@composition.Composition) -> Double],
+  n_init? : Int32 = 8,
+  n_iter? : Int32 = 20,
+  maximize? : Bool = true,
+  seed? : UInt64 = 42UL,
+) -> ConstrainedCompositionResult raise DiscoveryError
+```
+
+不等式制約 `constraints[j](comp) <= 0.0`（希少元素上限・コスト上限など）の下で、端成分組成単体上の材料特性を Expected Feasible Improvement（`@bayes.constrained_bo`）により最適化します。
+
+```moonbit
+let res = @discovery.optimize_composition_constrained(
+  endmembers,
+  fn(c) { performance(c) },
+  [fn(c) { c.fraction("Co") - 0.10 }],
+  n_init=8,
+  n_iter=20,
+  maximize=true,
+)
+```
+
+#### `suggest_batch_compositions`
+
+```moonbit
+pub fn suggest_batch_compositions(
+  endmembers : Array[@composition.Composition],
+  observed_weights : Array[Array[Double]],
+  observed_y : Array[Double],
+  batch_size : Int32,
+  maximize? : Bool = true,
+  xi? : Double = 0.01,
+  seed? : UInt64 = 42UL,
+) -> Array[(Array[Double], @composition.Composition)] raise DiscoveryError
+```
+
+Kriging Believer（`@bayes.suggest_batch_kriging_believer`）を用い、コンビナトリアル並列合成キャンペーン向けに多様な `batch_size` 件の候補 `(weights, Composition)` を一括提案します。

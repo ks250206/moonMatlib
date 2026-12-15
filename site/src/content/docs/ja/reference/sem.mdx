@@ -395,6 +395,22 @@ pub fn gaussian_blur(
 let blurred = @sem.gaussian_blur(clean_roi, sigma_px=1.2)
 ```
 
+#### `gaussian_blur_gpu` (v0.4.0)
+
+```moonbit
+pub fn gaussian_blur_gpu(
+  img : SemImage,
+  sigma_px? : Double = 1.0,
+  prefer_gpu? : Bool = true,
+) -> SemImage raise SemError
+```
+
+`moonScienceCore/gpu::gaussian_blur2d` を用いた GPU 高速化 2 次元等方ガウシアン平滑化です（WebGPU 非対応環境ではマルチスレッド SIMD / CPU へ自動フォールバック）。`pixel_size_nm` を保持したまま大判 SEM 像のノイズ除去を高速実行します。
+
+```moonbit
+let blurred_gpu = @sem.gaussian_blur_gpu(clean_roi, sigma_px=1.2, prefer_gpu=true)
+```
+
 #### `median_filter`
 
 ```moonbit

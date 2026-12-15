@@ -599,6 +599,39 @@ let fit = @raman.fit_raman(
 println("Converged: \{fit.converged}, R^2: \{fit.r_squared}")
 ```
 
+#### `GaussianMapFitResult` / `batch_fit_gaussian_map` (v0.4.0)
+
+```moonbit
+pub struct GaussianMapFitResult {
+  amplitudes : Array[Double]
+  centers_cm1 : Array[Double]
+  fwhms_cm1 : Array[Double]
+  backgrounds : Array[Double]
+  backend : String
+}
+
+pub fn batch_fit_gaussian_map(
+  shift_cm1 : Array[Double],
+  spectra_intensities : Array[Array[Double]],
+  initial_peaks : Array[(Double, Double, Double, Double)],
+  max_iter? : Int32 = 25,
+  prefer_gpu? : Bool = true,
+) -> GaussianMapFitResult raise RamanError
+```
+
+共通のラマンシフト軸 `shift_cm1` を持つハイパースペクトルラマンマップ（複数スペクトル）を、`@gpu.batch_fit_gaussian1d`（WebGPU コンピュートシェーダ、非対応環境ではマルチスレッド SIMD / CPU 自動フォールバック）により一括ガウシアンフィッティングします。`initial_peaks` の各要素は `(amplitude, center_cm1, fwhm_cm1, background)` を指定します。
+
+```moonbit
+let map_fit = @raman.batch_fit_gaussian_map(
+  shift_cm1,
+  spectra_map,
+  initial_peaks,
+  max_iter=25,
+  prefer_gpu=true,
+)
+println("Backend: \{map_fit.backend}, center[0] = \{map_fit.centers_cm1[0]} cm^-1")
+```
+
 ---
 
 ### 材料物性評価関数

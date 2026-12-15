@@ -1,7 +1,7 @@
 # moonMatlib
 
 <p align="center">
-  <strong>C FFI 不要の Pure MoonBit 材料科学・物性解析ライブラリ（v0.3.0）</strong><br/>
+  <strong>C FFI 不要の Pure MoonBit 材料科学・物性解析ライブラリ（v0.4.0・WebGPU / マルチスレッド SIMD 加速対応）</strong><br/>
   <strong>Native（Linux / macOS / Windows）</strong>・<strong>Wasm-GC</strong>・<strong>Wasm（linear）</strong>・<strong>JavaScript</strong> で同一コードがそのまま動作します。
 </p>
 
@@ -27,9 +27,9 @@
 
 ## 概要
 
-**moonMatlib** v0.3.0 は、[`ks250206/moonScienceCore@0.4.0`](https://mooncakes.io/docs/ks250206/moonScienceCore) を数値計算基盤とし、化学組成・熱力学相図・結晶構造・回折・分光・光学・電気化学・熱分析・力学・ガス吸着・顕微鏡解析・ベイズ材料探索から Nature / ACS 準拠の論文図作成までを一貫して扱える、**全 19 パッケージ構成**の Pure MoonBit ライブラリです。
+**moonMatlib** v0.4.0 は、[`ks250206/moonScienceCore@0.6.0`](https://mooncakes.io/docs/ks250206/moonScienceCore) を数値計算基盤とし、化学組成・熱力学相図・結晶構造・回折・分光・光学・電気化学・熱分析・力学・ガス吸着・顕微鏡解析・ベイズ材料探索から Nature / ACS 準拠の論文図作成までを一貫して扱える、**全 19 パッケージ構成**の Pure MoonBit ライブラリです。
 
-> **v0.3.0 の主な変更点:** `ks250206/moonScienceCore@0.4.0` に完全統合し、基盤数値カーネル（`LowerConvexHullND`, `kramers_kronig`, `OnlineLinRegress`, 双対 Gram 行列 `pca`/`StandardScaler`, `parse_xy_columns`, `@complex.Complex`, `@vector.Vec3`, `@matrix.Mat3`, `@units`, `@numeric`, `@roots`, `@interpolate`, `@fft.czt`）を直接委譲することで **2,500 行以上の重複コードを削減**しました。`@crystal.Vec3`・`@eis.Complex` はそれぞれ `@vector.Vec3`・`@complex.Complex` の `pub using` 再エクスポート（`@crystal.wrap_unit`・`@eis.complex_phase_deg` 付属）へ統一されています。
+> **v0.4.0 の主な新機能:** `ks250206/moonScienceCore@0.6.0`（42 WGSL シェーダ WebGPU コンピュート・コマンドバッチ化・永続マルチスレッド SIMD・疎 GP・制約付き/バッチ BO）へ追随。`discovery::fit_sparse_gp_surrogate`（`SparseSurrogate`）、`discovery::optimize_composition_constrained`（制約付き組成最適化）、`discovery::suggest_batch_compositions`（並列合成バッチ推薦）、`raman::batch_fit_gaussian_map`（GPU/SIMD ハイパースペクトルラマン一括フィット）、`sem::gaussian_blur_gpu`（WebGPU/SIMD SEM デノイズ）を追加しました。
 >
 > **破壊的変更と移行ガイド（v0.2.0 → v0.3.0）:**
 > - `@eis.Complex` は `pub using @complex {type Complex}` となりました：`z.abs()` → `z.norm()`、`z.add/sub/mul/div(w)` → `+`/`-`/`*`/`/`、`z.phase_deg()` → `@eis.complex_phase_deg(z)` へ置き換えてください。
@@ -121,7 +121,7 @@ flowchart LR
 
 ## クイックスタート
 
-`moon.mod` に `ks250206/moonMatlib@0.3.0` を追加し、必要なパッケージをインポートして利用します。
+`moon.mod` に `ks250206/moonMatlib@0.4.0` を追加し、必要なパッケージをインポートして利用します。
 
 ```moonbit
 // 1. 空間群から結晶構造を生成し、型付き Composition の取得および論文品質 PDF / PNG 出力
@@ -175,7 +175,7 @@ moon run examples/pub_figure --target native -- figure
 
 ## 開発・テスト
 
-`moonMatlib` v0.3.0 は mooncakes.io の [`ks250206/moonScienceCore@0.4.0`](https://mooncakes.io/docs/ks250206/moonScienceCore) に依存します：
+`moonMatlib` v0.4.0 は mooncakes.io の [`ks250206/moonScienceCore@0.6.0`](https://mooncakes.io/docs/ks250206/moonScienceCore) に依存します：
 
 ```bash
 # mooncakes.io から依存関係を同期

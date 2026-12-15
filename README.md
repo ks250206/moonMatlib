@@ -1,7 +1,7 @@
 # moonMatlib
 
 <p align="center">
-  <strong>A pure MoonBit materials science &amp; characterization library (v0.3.0) — zero mandatory C FFI.</strong><br/>
+  <strong>A pure MoonBit materials science &amp; characterization library (v0.4.0) — zero mandatory C FFI, optional WebGPU &amp; multi-threaded SIMD acceleration.</strong><br/>
   Runs identically across <strong>Native (Linux / macOS / Windows)</strong>, <strong>Wasm-GC</strong>, <strong>Wasm (linear)</strong>, and <strong>JavaScript</strong>.
 </p>
 
@@ -27,9 +27,9 @@
 
 ## Overview
 
-**moonMatlib** v0.3.0 provides **19 composable Pure MoonBit packages** built on [`ks250206/moonScienceCore@0.4.0`](https://mooncakes.io/docs/ks250206/moonScienceCore) covering chemical composition & descriptors, N-D phase diagrams & Pourbaix/Ellingham thermodynamics, crystallography, diffraction & scattering, spectroscopy & optics, electrochemistry, thermal analysis, mechanics, gas sorption, microscopy, Bayesian materials discovery, and Nature/ACS publication-quality plotting.
+**moonMatlib** v0.4.0 provides **19 composable Pure MoonBit packages** built on [`ks250206/moonScienceCore@0.6.0`](https://mooncakes.io/docs/ks250206/moonScienceCore) covering chemical composition & descriptors, N-D phase diagrams & Pourbaix/Ellingham thermodynamics, crystallography, diffraction & scattering, spectroscopy & optics, electrochemistry, thermal analysis, mechanics, gas sorption, microscopy, Bayesian materials discovery, and Nature/ACS publication-quality plotting.
 
-> **What's New in v0.3.0:** Aligned with `ks250206/moonScienceCore@0.4.0`, delegating foundational numerical kernels (`LowerConvexHullND`, `kramers_kronig`, `OnlineLinRegress`, dual-Gram `pca`/`StandardScaler`, `parse_xy_columns`, `@complex.Complex`, `@vector.Vec3`, `@matrix.Mat3`, `@units`, `@numeric`, `@roots`, `@interpolate`, and `@fft.czt`) directly to `moonScienceCore` (**−2,500+ duplicate LOC eliminated**). `@crystal.Vec3` and `@eis.Complex` are now zero-overhead `pub using` re-exports of `@vector.Vec3` and `@complex.Complex` (paired with `@crystal.wrap_unit` and `@eis.complex_phase_deg`).
+> **What's New in v0.4.0:** Upgraded to `ks250206/moonScienceCore@0.6.0` (WebGPU compute with 42 WGSL shaders, command batching, persistent multi-threaded AVX-512/AVX2 SIMD fallback, Sparse GP, constrained & batch BO). Added `discovery::fit_sparse_gp_surrogate` (`SparseSurrogate`), `discovery::optimize_composition_constrained` (Expected Feasible Improvement), `discovery::suggest_batch_compositions` (Kriging Believer parallel synthesis), `raman::batch_fit_gaussian_map` (GPU/SIMD hyperspectral Raman map fitting), and `sem::gaussian_blur_gpu` (WebGPU/SIMD SEM denoising).
 >
 > **Breaking Changes (v0.2.0 → v0.3.0):**
 > - `@eis.Complex` is now `pub using @complex {type Complex}`: replace `z.abs()` with `z.norm()`, `z.add/sub/mul/div(w)` with `+`/`-`/`*`/`/`, and `z.phase_deg()` with `@eis.complex_phase_deg(z)`.
@@ -121,7 +121,7 @@ All figures below were computed and rendered directly in pure MoonBit (zero Pyth
 
 ## Quick Start
 
-Add `ks250206/moonMatlib@0.3.0` to your `moon.mod` and import the packages you need:
+Add `ks250206/moonMatlib@0.4.0` to your `moon.mod` and import the packages you need:
 
 ```moonbit
 // 1. Build a space-group crystal structure, inspect its typed Composition, and export PDF & PNG
@@ -175,7 +175,7 @@ moon run examples/pub_figure --target native -- figure
 
 ## Development
 
-`moonMatlib` v0.3.0 depends on [`ks250206/moonScienceCore@0.4.0`](https://mooncakes.io/docs/ks250206/moonScienceCore) from mooncakes.io — no sibling checkout is required:
+`moonMatlib` v0.4.0 depends on [`ks250206/moonScienceCore@0.6.0`](https://mooncakes.io/docs/ks250206/moonScienceCore) from mooncakes.io — no sibling checkout is required:
 
 ```bash
 # Sync dependencies from mooncakes.io
