@@ -1,0 +1,694 @@
+---
+title: discovery — マテリアルズ・インフォマティクス・自律ベイズ探索
+description: ks250206/moonMatlib/discovery パッケージの完全 API リファレンス。63 次元 Magpie 組成記述子・82 次元結晶構造/RDF 記述子、StandardScaler、双対グラム行列と零空間補完を備えた PCA、データリークなしの k-fold / LOO ガウス過程交差検証、プール型ベイズ最適化、連続組成単体最適化、および 2 次元超体積付き多目的パレート最適化。
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**パッケージ:** `ks250206/moonMatlib/discovery`
+
+`ks250206/moonMatlib/discovery` は、`ks250206/moonScienceCore/bayes` を基盤とする Pure MoonBit 製のマテリアルズ・インフォマティクス／自律材料探索パッケージです。**63 次元 Magpie 組成記述子**、**82 次元**（デフォルト）の結晶構造＋動径分布関数（RDF）記述子、`StandardScaler` 標準化、$n < d$ における双対グラム行列高速化と零空間補完を備えた **PCA**、データリークを排した目標層化 **$k$-fold / 1 個抜き（LOO）ガウス過程交差検証**、**プール型ベイズ最適化**（EI / UCB / PI）、**連続組成単体（シンプレックス）ベイズ最適化**、および厳密な 2 次元超体積評価を含む**多目的パレート最適化**を提供します。
+
+## 対応ターゲット・対応 OS
+
+| ターゲット | 対応 | 動作環境・備考 |
+| :--- | :---: | :--- |
+| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
+| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム（Pure MoonBit） |
+| **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
+| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
+
+## クイックスタート
+
+```moonbit
+fn main {
+  // 1. 酸化物組成プールに対するベイズ探索（63 次元 Magpie 記述子）
+  let observed = [
+    (@composition.Composition::parse("TiO2"), 3.20),
+    (@composition.Composition::parse("ZrO2"), 5.10),
+    (@composition.Composition::parse("ZnO"), 3.37),
+    (@composition.Composition::parse("SnO2"), 3.60),
+  ] catch {
+    _ => return
+  }
+  let candidates = [
+    @composition.Composition::parse("HfO2"),
+    @composition.Composition::parse("In2O3"),
+    @composition.Composition::parse("Ga2O3"),
+  ] catch {
+    _ => return
+  }
+  let suggestion = @discovery.suggest_next_composition(
+    observed,
+    candidates,
+    maximize=true,
+    acquisition=@discovery.ExpectedImprovement(0.01),
+    noise_var=1.0e-4,
+  ) catch {
+    _ => return
+  }
+  println("次に合成すべき候補材料: \{suggestion.best_label}")
+
+  // 2. 3 成分ペロブスカイト組成単体上の連続ベイズ最適化
+  let endmembers = [
+    @composition.Composition::parse("BaTiO3"),
+    @composition.Composition::parse("SrTiO3"),
+    @composition.Composition::parse("CaTiO3"),
+  ] catch {
+    _ => return
+  }
+  let (opt_res, best_comp) = @discovery.optimize_composition_simplex(
+    endmembers,
+    fn(comp) {
+      let ba = comp.fraction("Ba")
+      let sr = comp.fraction("Sr")
+      // Ba0.7Sr0.2Ca0.1TiO3 付近で最大となる模擬誘電特性目的関数
+      1.0 - (ba - 0.14) * (ba - 0.14) - (sr - 0.04) * (sr - 0.04)
+    },
+    n_init=6,
+    n_iter=12,
+    maximize=true,
+    seed=42UL,
+  ) catch {
+    _ => return
+  }
+  println(
+    "最適組成 = \{best_comp.reduced_formula()}, y = \{opt_res.best_y}",
+  )
+}
+```
+
+---
+
+## エラー型
+
+### `DiscoveryError`
+
+```moonbit
+pub(all) suberror DiscoveryError {
+  InvalidData(String)
+  InvalidParameter(String)
+  ModelFailed(String)
+}
+```
+
+| バリアント | 送出条件 |
+| :--- | :--- |
+| `InvalidData(String)` | 空または行長不揃いの特徴行列、非有限値（入力または目的関数返り値）、学習・評価・ラベル配列間の次元不一致、Magpie 元素物性データの欠損（希ガスの電気陰性度・融点など）、サイト数 0 または格子体積が 0 以下の結晶構造、`fit_pca` / `cross_validate_gp` でサンプル数が 2 未満の場合。 |
+| `InvalidParameter(String)` | 0 以下の `rdf_r_max` / `bond_cutoff`、`rdf_n_bins < 1`、`[1, d]` 外の `n_components`、`n_folds == 1`、負の `noise_var`、負の UCB `kappa`、非有限の `xi` / `ref_point`、端成分数または目的関数数が 2 未満、`maximize` / `ref_point` 長の不一致、不正な `n_init` / `n_iter`。 |
+| `ModelFailed(String)` | 対称固有値分解（`@linalg.eigh`）、ガウス過程フィット（`@bayes.GaussianProcess`）、正規分布 CDF/PDF 評価、ベイズ最適化（`@bayes.bayesian_optimize`, `@bayes.multi_objective_bo`）、または 2 次元超体積計算（`@bayes.hypervolume_2d`）が数値的に失敗した場合。 |
+
+---
+
+## 型リファレンス
+
+### `FeatureVector`
+
+`featurize_composition` または `featurize_structure` が返すラベル付き数値記述子ベクトル。
+
+```moonbit
+pub struct FeatureVector {
+  label : String
+  names : Array[String]
+  values : Array[Double]
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `label` | `String` | 材料識別ラベル（既定では `reduced_formula()` または `structure.name`）。 |
+| `names` | `Array[String]` | `values` と 1 対 1 対応する記述子名の配列。 |
+| `values` | `Array[Double]` | 有限値の数値記述子配列。 |
+
+### `StandardScaler`
+
+平均 0・分散 1 の特徴量標準化器（$z_j = (x_j - \mu_j) / \sigma_j$）。定数列・ゼロ分散列（$\sigma_j \le 10^{-12}$）には安全に `stds[j] = 1.0` を割り当てます。
+
+```moonbit
+pub struct StandardScaler {
+  means : Array[Double]
+  stds : Array[Double]
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `means` | `Array[Double]` | 各特徴列の標本平均 $\mu_j = \frac{1}{n}\sum_{i=1}^n x_{ij}$。 |
+| `stds` | `Array[Double]` | 各特徴列の母標準偏差 $\sigma_j$（$\sigma_j \le 10^{-12}$ のとき `1.0`）。 |
+
+### `PcaResult`
+
+標準化特徴行列に対する主成分分析（PCA）のフィット結果。
+
+```moonbit
+pub struct PcaResult {
+  scaler : StandardScaler
+  components : Array[Array[Double]]
+  explained_variance : Array[Double]
+  explained_variance_ratio : Array[Double]
+  transformed : Array[Array[Double]]
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `scaler` | `StandardScaler` | 学習時の `StandardScaler`（`PcaResult::project` が自動再利用）。 |
+| `components` | `Array[Array[Double]]` | 上位 `n_components` 本の正規直交主成分軸（$k \times d$、最大絶対値成分の符号で決定論的に正規化）。 |
+| `explained_variance` | `Array[Double]` | 降順の標本共分散固有値 $\lambda_k \ge 0$（補完された零空間軸は `0.0`）。 |
+| `explained_variance_ratio` | `Array[Double]` | 各主成分の寄与率 $\lambda_k / \sum_m \lambda_m$。 |
+| `transformed` | `Array[Array[Double]]` | 学習データを上位 `n_components` 軸へ射影した座標（$n \times k$）。 |
+
+### `AcquisitionKind`
+
+プール型ベイズ最適化に用いる解析的獲得関数戦略。
+
+```moonbit
+pub(all) enum AcquisitionKind {
+  ExpectedImprovement(Double)
+  UpperConfidenceBound(Double)
+  ProbabilityOfImprovement(Double)
+}
+```
+
+| バリアント | 評価式（最大化時 $\Delta = \mu - y^* - \xi$、最小化時 $\Delta = y^* - \mu - \xi$、$z = \Delta / \sigma$） | パラメータ |
+| :--- | :--- | :--- |
+| `ExpectedImprovement(xi)` | $\operatorname{EI}(x) = \Delta\,\Phi(z) + \sigma\,\phi(z)$（$\sigma \le 10^{-12}$ のとき $\max(\Delta, 0)$） | 探索マージン $\xi$（有限値、例: `0.01`）。 |
+| `UpperConfidenceBound(kappa)` | 最大化時 $\mu + \kappa\,\sigma$、最小化時 $\kappa\,\sigma - \mu$（常に大きいほど高優先度となる負の LCB） | 探索重み $\kappa \ge 0$（例: `2.0`）。 |
+| `ProbabilityOfImprovement(xi)` | $\operatorname{PI}(x) = \Phi(z)$（$\sigma \le 10^{-12}$ のとき指示関数 $\mathbf{1}[\Delta > 0]$） | 探索マージン $\xi$（有限値）。 |
+
+### `SurrogatePrediction`
+
+1 候補材料に対するガウス過程事後予測と獲得関数スコア。
+
+```moonbit
+pub struct SurrogatePrediction {
+  label : String
+  mean : Double
+  std : Double
+  acquisition_score : Double
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `label` | `String` | 候補材料ラベル。 |
+| `mean` | `Double` | 元の物性スケールに戻した GP 予測平均 $\mu(x)$。 |
+| `std` | `Double` | 元の物性スケールに戻した GP 予測標準偏差 $\sigma(x) \ge 0$。 |
+| `acquisition_score` | `Double` | 獲得関数スコア（`maximize` の真偽によらず大きいほど推奨度が高い）。 |
+
+### `PoolSuggestion`
+
+離散候補プール全体に対するベイズ最適化の推薦結果。
+
+```moonbit
+pub struct PoolSuggestion {
+  best_index : Int32
+  best_label : String
+  predictions : Array[SurrogatePrediction]
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `best_index` | `Int32` | 最大の `acquisition_score` をもつ候補の 0 始まりインデックス。 |
+| `best_label` | `String` | 最優先候補のラベル（`predictions[best_index].label`）。 |
+| `predictions` | `Array[SurrogatePrediction]` | 入力候補順と 1 対 1 対応する全予測結果。 |
+
+### `CvValidationResult`
+
+`cross_validate_gp` によるフォールド外（out-of-fold）交差検証指標および予測結果。
+
+```moonbit
+pub struct CvValidationResult {
+  n_folds : Int32
+  rmse : Double
+  mae : Double
+  r_squared : Double
+  y_true : Array[Double]
+  y_pred : Array[Double]
+  y_std : Array[Double]
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `n_folds` | `Int32` | 実際に実行されたフォールド数（LOO CV では $n$）。 |
+| `rmse` | `Double` | 二乗平均平方根誤差 $\sqrt{\frac{1}{n}\sum_i (\hat{y}_i - y_i)^2}$。 |
+| `mae` | `Double` | 平均絶対誤差 $\frac{1}{n}\sum_i \lvert\hat{y}_i - y_i\rvert$。 |
+| `r_squared` | `Double` | フォールド外決定係数 $R^2 = 1 - \text{SS}_{\text{res}} / \text{SS}_{\text{tot}}$。 |
+| `y_true` | `Array[Double]` | 入力順に整列した真の目的変数配列。 |
+| `y_pred` | `Array[Double]` | 入力順に整列したフォールド外 GP 予測平均。 |
+| `y_std` | `Array[Double]` | 入力順に整列したフォールド外 GP 予測標準偏差。 |
+
+### `ContinuousOptResult`
+
+`optimize_composition_simplex` が返す連続ベイズ最適化履歴と最適解。
+
+```moonbit
+pub struct ContinuousOptResult {
+  best_x : Array[Double]
+  best_y : Double
+  history_x : Array[Array[Double]]
+  history_y : Array[Double]
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `best_x` | `Array[Double]` | 最適な端成分の**化学式単位モル分率** $w$（$w_k \ge 0$, $\sum_k w_k = 1$）。 |
+| `best_y` | `Double` | 元の符号での最良目的関数値。 |
+| `history_x` | `Array[Array[Double]]` | 評価された全単体モル分率ベクトル（`n_init + n_iter` 件）。 |
+| `history_y` | `Array[Double]` | 対応する目的関数値（元の符号）。 |
+
+### `MultiObjectiveOptResult`
+
+`optimize_composition_pareto` が返すパレート最適組成群・評価履歴・支配超体積。
+
+```moonbit
+pub struct MultiObjectiveOptResult {
+  pareto_weights : Array[Array[Double]]
+  pareto_compositions : Array[@composition.Composition]
+  pareto_objectives : Array[Array[Double]]
+  history_weights : Array[Array[Double]]
+  history_objectives : Array[Array[Double]]
+  hypervolume : Double
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `pareto_weights` | `Array[Array[Double]]` | 非劣パレート解ごとの端成分**化学式単位モル分率** $w$。 |
+| `pareto_compositions` | `Array[@composition.Composition]` | `pareto_weights` に対応する混合組成 `Composition`。 |
+| `pareto_objectives` | `Array[Array[Double]]` | 元の座標・符号でのパレートフロント目的値ベクトル。 |
+| `history_weights` | `Array[Array[Double]]` | 全評価点の単体モル分率ベクトル履歴。 |
+| `history_objectives` | `Array[Array[Double]]` | 全評価点の目的値ベクトル履歴（元の符号）。 |
+| `hypervolume` | `Double` | `@bayes.multi_objective_bo` が算出した支配超体積指標。 |
+
+### `ParetoResult`
+
+`extract_pareto_front` により既存の多目的データセットから抽出された非劣パレートフロント。
+
+```moonbit
+pub struct ParetoResult {
+  front_indices : Array[Int32]
+  front_labels : Array[String]
+  front_objectives : Array[Array[Double]]
+  hypervolume : Double?
+}
+```
+
+| フィールド | 型 | 説明 |
+| :--- | :--- | :--- |
+| `front_indices` | `Array[Int32]` | 非劣フロントに属する入力行の 0 始まりインデックス。 |
+| `front_labels` | `Array[String]` | パレート最適材料のラベル配列。 |
+| `front_objectives` | `Array[Array[Double]]` | 元の座標でのパレート最適目的値ベクトル。 |
+| `hypervolume` | `Double?` | 2 目的問題かつ `ref_point` 指定時に `@bayes.hypervolume_2d` で算出した厳密 2 次元超体積（`Some(hv)`）。それ以外は `None`。 |
+
+---
+
+## 関数・メソッドリファレンス
+
+### 材料記述子抽出（フィーチャライザ）
+
+#### `featurize_composition`
+
+```moonbit
+pub fn featurize_composition(
+  comp : @composition.Composition,
+  label~ : String = "",
+) -> FeatureVector raise DiscoveryError
+```
+
+`@composition.magpie_features` を用いて、決定論的かつスケール不変な **63 次元 Magpie 組成記述子**を生成します。
+- **60 個の元素物性統計量**: 10 種の元素物性（`z`, `atomic_weight`, `covalent_radius`, `electronegativity`, `valence_electrons`, `group`, `period`, `mendeleev_number`, `melting_point_k`, `first_ionization_ev`）に対する組成比加重 `mean`・`avg_dev`（$\sum_i f_i \lvert p_i - \bar{p}\rvert$）・`std`・`min`・`max`・`range`。
+- **3 個の化学量論ノルム**: `num_elements`、`stoich_l2_norm` $= \left(\sum_i f_i^2\right)^{1/2}$、`stoich_l3_norm` $= \left(\sum_i f_i^3\right)^{1/3}$。
+
+<Aside type="caution" title="欠損元素物性に対する明示的エラー送出">
+  希ガスのポーリング電気陰性度や融点など、構成元素に必須の元素物性が欠損している場合、暗黙に除外・再正規化することは一切せず、欠損物性名を列挙した `DiscoveryError::InvalidData` を明示的に送出します。
+</Aside>
+
+`label` が空文字列のときは `comp.reduced_formula()` が採用されます。化学式を定数倍（例: `TiO2` と `Ti2O4`）しても同一の記述子ベクトルとなります。
+
+```moonbit
+let comp = @composition.Composition::parse("LiFePO4")
+let fv = @discovery.featurize_composition(comp)
+println("\{fv.label}: \{fv.values.length()} Magpie features") // 63
+```
+
+#### `featurize_structure`
+
+```moonbit
+pub fn featurize_structure(
+  structure : @crystal.CrystalStructure,
+  rdf_r_max~ : Double = 6.0,
+  rdf_n_bins~ : Int32 = 12,
+  bond_cutoff~ : Double = 3.0,
+) -> FeatureVector raise DiscoveryError
+```
+
+組成＋結晶構造＋動径分布関数（RDF）を統合した長さ **$63 + 7 + \texttt{rdf\_n\_bins}$**（デフォルト `rdf_n_bins = 12` で **82 次元**）の記述子ベクトルを生成します。
+- **63 次元 Magpie 組成記述子**: `structure.expanded_sites()` から組成を抽出して算出（未知元素や物性欠損時は `InvalidData`）。
+- **7 個の結晶構造記述子**: `density_g_cm3`、`volume_per_atom_a3`（$V_{\text{cell}} / N_{\text{atoms}}$）、`packing_fraction`（共有結合半径球体積比 $\frac{4}{3}\pi \sum_i w_i r_{\text{cov}, i}^3 / V_{\text{cell}}$）、`mean_coordination_number`（`bond_cutoff` 以内の平均配位数）、`mean_nn_distance_a`（平均最近接距離 $\text{\AA}$）、`space_group_number`、`is_centrosymmetric`（`1.0` / `0.0`）。
+- **`rdf_n_bins` 個の正規化 RDF ヒストグラム**（`rdf_bin_0` 〜 `rdf_bin_{k-1}`）: $[0, \texttt{rdf\_r\_max}]$（$\text{\AA}$）上で理想気体ペア密度により正規化された $g(r)$ ビン:
+
+$$
+g_k = \frac{\text{pair\_count}_k}{N_{\text{atoms}} \left(\dfrac{N_{\text{atoms}}}{V_{\text{cell}}}\right) \dfrac{4}{3}\pi\left(r_{k+1}^3 - r_k^3\right)}
+$$
+
+| パラメータ | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `structure` | `@crystal.CrystalStructure` | 必須 | 展開サイト数が正かつ格子体積が正の結晶構造。 |
+| `rdf_r_max` | `Double` | `6.0` | RDF 計算の最大距離（$\text{\AA}$、有限かつ $> 0$）。 |
+| `rdf_n_bins` | `Int32` | `12` | 等間隔動径シェル分割数（$\ge 1$）。 |
+| `bond_cutoff` | `Double` | `3.0` | `mean_coordination_number` 算出用結合カットオフ距離（$\text{\AA}$、有限かつ $> 0$）。 |
+
+```moonbit
+let fv = @discovery.featurize_structure(
+  silicon_structure,
+  rdf_r_max=6.0,
+  rdf_n_bins=12,
+  bond_cutoff=2.6,
+)
+println("\{fv.label}: \{fv.values.length()} features") // 82
+```
+
+---
+
+### 特徴量標準化・主成分分析（PCA）
+
+#### `StandardScaler::fit`
+
+```moonbit
+pub fn StandardScaler::fit(
+  x : Array[Array[Double]],
+) -> StandardScaler raise DiscoveryError
+```
+
+$n \times d$ 特徴行列 `x` から各列の標本平均と母標準偏差を学習します。分散が極めて小さい定数列（$\sigma_j \le 10^{-12}$）は `stds[j] = 1.0` とし、変換結果が安全に `0.0` となるよう保護します。
+
+```moonbit
+let scaler = @discovery.StandardScaler::fit(feature_matrix)
+```
+
+#### `StandardScaler::transform_one`
+
+```moonbit
+pub fn StandardScaler::transform_one(
+  self : StandardScaler,
+  v : Array[Double],
+) -> Array[Double] raise DiscoveryError
+```
+
+単一の特徴ベクトル `v` を $z_j = (v_j - \mu_j) / \sigma_j$ で標準化します。次元不一致または非有限値では `InvalidData` を送出します。
+
+```moonbit
+let z_one = scaler.transform_one(fv.values)
+```
+
+#### `StandardScaler::transform`
+
+```moonbit
+pub fn StandardScaler::transform(
+  self : StandardScaler,
+  x : Array[Array[Double]],
+) -> Array[Array[Double]] raise DiscoveryError
+```
+
+特徴行列 `x` を一括で標準化します。
+
+```moonbit
+let z_batch = scaler.transform(feature_matrix)
+```
+
+#### `fit_pca`
+
+```moonbit
+pub fn fit_pca(
+  x : Array[Array[Double]],
+  n_components~ : Int32 = 2,
+) -> PcaResult raise DiscoveryError
+```
+
+$n \times d$ 行列 `x`（$n \ge 2$, $1 \le \texttt{n\_components} \le d$）に対して厳密な主成分分析を実行します。
+1. `StandardScaler` で特徴行列を標準化行列 $Z$ へ変換します。
+2. サンプル数と特徴次元に応じて最適な対称固有値分解（`@linalg.eigh`）経路を自動選択します。
+   - **双対グラム行列経路（$n < d$、63〜82 次元記述子＋少数実験データで高速）:** $n \times n$ グラム行列 $G = \dfrac{1}{n-1} Z Z^T$ を固有値分解し、再直交化付きで主成分軸 $v_k = Z^T u_k / \lVert Z^T u_k \rVert_2$ を復元します。$\operatorname{rank}(Z)$ を超える零固有値成分が要求された場合は、修正 Gram–Schmidt 法による正規直交**零空間補完**を行います。
+   - **主共分散行列経路（$n \ge d$）:** $d \times d$ 共分散行列 $C = \dfrac{1}{n-1} Z^T Z$ の上三角を累積構成し、上位 `n_components` 本の固有ベクトルを抽出します。
+3. 各主成分軸は最大絶対値要素が正となるよう決定論的に符号正規化されます。
+
+```moonbit
+let pca = @discovery.fit_pca(feature_matrix, n_components=2)
+println("Explained variance ratios: \{pca.explained_variance_ratio}")
+```
+
+#### `PcaResult::project`
+
+```moonbit
+pub fn PcaResult::project(
+  self : PcaResult,
+  x : Array[Array[Double]],
+) -> Array[Array[Double]] raise DiscoveryError
+```
+
+未知サンプル行列 `x` を学習済み `self.scaler` で標準化し、`self.components` 上の $k$ 次元主成分空間へ射影します。
+
+```moonbit
+let coords_new = pca.project(new_feature_matrix)
+```
+
+---
+
+### サロゲート検証・プール型ベイズ最適化
+
+#### `cross_validate_gp`
+
+```moonbit
+pub fn cross_validate_gp(
+  x : Array[Array[Double]],
+  y : Array[Double],
+  n_folds~ : Int32 = 5,
+  noise_var~ : Double = 1.0e-4,
+) -> CvValidationResult raise DiscoveryError
+```
+
+Matérn-5/2 ガウス過程サロゲートに対して、決定論的な**目標層化巡回 $k$-fold 交差検証**（`n_folds >= n` または `n_folds <= 0` のときは厳密な **Leave-One-Out（LOO）交差検証**）を実行します。
+
+| パラメータ | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `x` | `Array[Array[Double]]` | 必須 | 特徴行列（$n \times d$, $n \ge 2$）。 |
+| `y` | `Array[Double]` | 必須 | 目的物性値配列（長さ $n$、すべて有限値）。 |
+| `n_folds` | `Int32` | `5` | フォールド数（$\ge 2$、または $\le 0$ / $\ge n$ で LOO CV。`1` は `InvalidParameter`）。 |
+| `noise_var` | `Double` | `1.0e-4` | 元の物性スケールでの観測ノイズ分散 $\sigma_n^2 \ge 0$。 |
+
+実装仕様:
+- **データリーク完全防止:** 特徴量の標準化（`StandardScaler`）および目的変数の正規化はすべて各学習フォールド内部のみで適合します。
+- **決定論的層化:** 標本を `y` 昇順（同値は元インデックス昇順）に並べて `rank % k_folds` で振り分け、全フォールドが目的変数全域を均一にカバーします。
+- **自動カーネル適合:** `@bayes.GaussianProcess::fit_auto`（`KernelFamily::Matern52Family`）を用い、学習点数 $n_{\text{train}} < 3$ または周辺尤度最適化失敗時は $l = \sqrt{d_{\text{active}}}$ の固定長スケール GP へフォールバックします。
+
+```moonbit
+let cv = @discovery.cross_validate_gp(x_mat, y_vals, n_folds=5, noise_var=1.0e-4)
+println("5-fold CV: RMSE = \{cv.rmse}, MAE = \{cv.mae}, R^2 = \{cv.r_squared}")
+
+// 1 個抜き（Leave-One-Out）交差検証
+let loo = @discovery.cross_validate_gp(x_mat, y_vals, n_folds=0)
+```
+
+#### `suggest_next_candidate`
+
+```moonbit
+pub fn suggest_next_candidate(
+  observed_x : Array[Array[Double]],
+  observed_y : Array[Double],
+  candidate_x : Array[Array[Double]],
+  candidate_labels : Array[String],
+  maximize~ : Bool = true,
+  acquisition~ : AcquisitionKind = ExpectedImprovement(0.01),
+  noise_var~ : Double = 1.0e-4,
+) -> PoolSuggestion raise DiscoveryError
+```
+
+任意の特徴ベクトル集合に対するプール型ガウス過程ベイズ最適化を実行します。`observed_x` / `observed_y` を標準化して `ks250206/moonScienceCore/bayes` の自動 Matérn-5/2 GP サロゲートを学習し、`candidate_x` 各点の事後予測 $(\mu_i, \sigma_i)$ と厳密解析的獲得スコア（EI / UCB / PI）を返します。
+
+| パラメータ | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `observed_x` | `Array[Array[Double]]` | 必須 | 既知材料の特徴行列（$n_{\text{obs}} \times d$）。 |
+| `observed_y` | `Array[Double]` | 必須 | 既知材料の観測物性値（長さ $n_{\text{obs}}$）。 |
+| `candidate_x` | `Array[Array[Double]]` | 必須 | 未測定候補プールの特徴行列（$n_{\text{cand}} \times d$）。 |
+| `candidate_labels` | `Array[String]` | 必須 | `candidate_x` に対応する候補名配列。 |
+| `maximize` | `Bool` | `true` | `true` で最大化、`false` で最小化。 |
+| `acquisition` | `AcquisitionKind` | `ExpectedImprovement(0.01)` | 獲得関数戦略。 |
+| `noise_var` | `Double` | `1.0e-4` | 観測ノイズ分散 $\sigma_n^2 \ge 0$。 |
+
+```moonbit
+let sug = @discovery.suggest_next_candidate(
+  obs_x,
+  obs_y,
+  cand_x,
+  ["CandA", "CandB", "CandC"],
+  maximize=true,
+  acquisition=@discovery.UpperConfidenceBound(2.0),
+)
+```
+
+#### `suggest_next_composition`
+
+```moonbit
+pub fn suggest_next_composition(
+  observed : Array[(@composition.Composition, Double)],
+  candidates : Array[@composition.Composition],
+  maximize~ : Bool = true,
+  acquisition~ : AcquisitionKind = ExpectedImprovement(0.01),
+  noise_var~ : Double = 1.0e-4,
+) -> PoolSuggestion raise DiscoveryError
+```
+
+`featurize_composition` と `suggest_next_candidate` を統合した高レベル API です。観測済み・候補の `@composition.Composition` をすべて 63 次元 Magpie 記述子へ変換し、Matérn-5/2 GP により次に合成すべき組成を提案します（候補ラベルは `reduced_formula()`）。
+
+```moonbit
+let sug = @discovery.suggest_next_composition(
+  observed_pairs,
+  candidate_compositions,
+  maximize=false,
+  acquisition=@discovery.ExpectedImprovement(0.01),
+)
+```
+
+#### `PoolSuggestion::ranked_indices`
+
+```moonbit
+pub fn PoolSuggestion::ranked_indices(self : PoolSuggestion) -> Array[Int32]
+```
+
+`acquisition_score` の**降順**（同点時はインデックス昇順で決定論的に解決）に並べた全候補インデックス配列を返します。上位 $k$ 件のバッチ合成提案に便利です。
+
+```moonbit
+let top_order = sug.ranked_indices()
+let best_pred = sug.predictions[top_order[0]]
+```
+
+---
+
+### 連続組成単体最適化・多目的パレート最適化
+
+#### `optimize_composition_simplex`
+
+```moonbit
+pub fn optimize_composition_simplex(
+  endmembers : Array[@composition.Composition],
+  objective : (@composition.Composition) -> Double,
+  n_init~ : Int32 = 8,
+  n_iter~ : Int32 = 20,
+  maximize~ : Bool = true,
+  seed~ : UInt64 = 42UL,
+) -> (ContinuousOptResult, @composition.Composition) raise DiscoveryError
+```
+
+端成分 `endmembers`（$k \ge 2$）が張る $(k - 1)$ 次元組成単体上で、`@bayes.bayesian_optimize`（Matérn-5/2 カーネル、EI $\xi = 0.01$、各反復 256 候補）による連続ベイズ最適化を実行します。
+
+内部では単位超立方体座標 $u \in [0, 1]^{k-1}$ を Beta スティックブレーキング変換により単体 $\Delta^{k-1} = \{w \in \mathbb{R}_{\ge 0}^k : \sum_{m=1}^k w_m = 1\}$ 上へ一様測度で全射写像します。
+
+$$
+s_j = 1 - (1 - u_j)^{\frac{1}{k - 1 - j}}, \qquad w_j = s_j \prod_{m < j} (1 - s_m)
+$$
+
+| パラメータ | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `endmembers` | `Array[@composition.Composition]` | 必須 | 単体を張る端成分組成配列（$k \ge 2$）。 |
+| `objective` | `(@composition.Composition) -> Double` | 必須 | スカラー物性評価関数（`NaN`/`Inf` を返すと `InvalidData`）。 |
+| `n_init` | `Int32` | `8` | 初期探索点数（$\ge 1$）。 |
+| `n_iter` | `Int32` | `20` | 逐次ベイズ最適化反復回数（$\ge 0$）。 |
+| `maximize` | `Bool` | `true` | `true` で最大化、`false` で最小化。 |
+| `seed` | `UInt64` | `42UL` | 再現可能な決定論的乱数シード。 |
+
+<Aside type="note" title="化学式単位モル分率ブレンドと原子分率ブレンドの違い">
+  `optimize_composition_simplex` および `optimize_composition_pareto` の重み $w_k$ は**化学式単位モル分率**（$\sum_k w_k \cdot \text{endmembers}[k]$）として端成分の記述式単位を保持したまま混合します（例: $0.5\,\text{Fe}_2\text{O}_3 + 0.5\,\text{MgO} \to \text{FeMg}_{0.5}\text{O}_2$）。これに対し、`@composition.Composition::blend` は各端成分を 1 原子へ正規化してから**原子分率**で混合します。$\text{BaTiO}_3 / \text{SrTiO}_3 / \text{CaTiO}_3$ のように全端成分の `total_atoms()` が等しい場合、両者の定義は完全に一致します。
+</Aside>
+
+```moonbit
+let (res, best_comp) = @discovery.optimize_composition_simplex(
+  endmembers,
+  objective_fn,
+  n_init=8,
+  n_iter=20,
+  maximize=true,
+  seed=42UL,
+)
+```
+
+#### `optimize_composition_pareto`
+
+```moonbit
+pub fn optimize_composition_pareto(
+  endmembers : Array[@composition.Composition],
+  objectives : (@composition.Composition) -> Array[Double],
+  n_objectives : Int32,
+  maximize~ : Array[Bool] = [],
+  n_init~ : Int32 = 8,
+  n_iter~ : Int32 = 16,
+  ref_point? : Array[Double],
+  seed~ : UInt64 = 42UL,
+) -> MultiObjectiveOptResult raise DiscoveryError
+```
+
+端成分組成単体上で `@bayes.multi_objective_bo` を用いた多目的ベイズ最適化を実行し、トレードオフ関係にある `n_objectives >= 2` 個の材料特性に対するパレートフロントを探索します（重み $w_k$ は同じく化学式単位モル分率です）。
+
+| パラメータ | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `endmembers` | `Array[@composition.Composition]` | 必須 | 端成分組成配列（$k \ge 2$）。 |
+| `objectives` | `(@composition.Composition) -> Array[Double]` | 必須 | 長さ `n_objectives` の有限値配列を返す多目的評価関数。 |
+| `n_objectives` | `Int32` | 必須 | 目的関数の個数（$\ge 2$）。 |
+| `maximize` | `Array[Bool]` | `[]` | 各目的の最適化方向（`true` = 最大化、`false` = 最小化）。空配列では全目的を最小化。 |
+| `n_init` | `Int32` | `8` | 初期探索点数（$\ge 1$）。 |
+| `n_iter` | `Int32` | `16` | 多目的ベイズ最適化反復回数（$\ge 0$）。 |
+| `ref_point` | `Array[Double]?` | `None` | 元の目的座標系における任意の超体積参照点（長さ `n_objectives`）。 |
+| `seed` | `UInt64` | `42UL` | 決定論的乱数シード。 |
+
+```moonbit
+let mobo = @discovery.optimize_composition_pareto(
+  endmembers,
+  fn(comp) { [conductivity(comp), cost_usd_kg(comp)] },
+  2,
+  maximize=[true, false],
+  n_init=8,
+  n_iter=16,
+  ref_point=[0.0, 500.0],
+  seed=42UL,
+)
+println("Pareto size = \{mobo.pareto_compositions.length()}, HV = \{mobo.hypervolume}")
+```
+
+#### `extract_pareto_front`
+
+```moonbit
+pub fn extract_pareto_front(
+  objectives : Array[Array[Double]],
+  labels : Array[String],
+  maximize~ : Array[Bool] = [],
+  ref_point? : Array[Double],
+) -> ParetoResult raise DiscoveryError
+```
+
+評価済みの $n \times m$ 多目的データセットから `@bayes.pareto_front` により非劣パレートフロントを抽出し、非劣インデックス（`front_indices`）・ラベル（`front_labels`）・元の目的値ベクトル（`front_objectives`）を返します。
+
+| パラメータ | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `objectives` | `Array[Array[Double]]` | 必須 | 目的値行列（$n \times m$、すべて有限値）。 |
+| `labels` | `Array[String]` | 必須 | `objectives` の各行に対応する材料ラベル。 |
+| `maximize` | `Array[Bool]` | `[]` | 各目的の方向（`true` = 最大化、`false` = 最小化）。空配列では全目的を最小化。 |
+| `ref_point` | `Array[Double]?` | `None` | 元の座標系における参照点。2 目的問題（$m = 2$）で指定した場合、`@bayes.hypervolume_2d` により厳密な 2 次元支配超体積を計算し `ParetoResult.hypervolume` に `Some(hv)` を格納します（省略時または $m \ne 2$ では `None`）。 |
+
+```moonbit
+let objectives = [[4.2, 120.0], [5.1, 210.0], [3.8, 180.0], [5.5, 340.0]]
+let labels = ["Alloy-A", "Alloy-B", "Alloy-C", "Alloy-D"]
+let pareto = @discovery.extract_pareto_front(
+  objectives,
+  labels,
+  maximize=[true, false],
+  ref_point=[0.0, 500.0],
+)
+println("Front indices = \{pareto.front_indices}, HV = \{pareto.hypervolume}")
+```
+
+<Aside type="tip" title="パレートフロントの可視化">
+  `@plot.render_pareto_svg(objectives, pareto, x_label="Conductivity", y_label="Cost")` により、全候補点と非劣パレートフロント・階段線を論文品質 SVG として可視化できます。
+</Aside>

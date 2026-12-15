@@ -1,0 +1,116 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "ks250206/moonMatlib/thermal"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const GAS_CONST_J_MOL_K : Double = 8.314462618
+
+pub fn analyze_dsc_peak(DscCurve, Double, Double, sigmoidal_baseline? : Bool) -> DscPeakResult raise ThermalError
+
+pub fn analyze_glass_transition(DscCurve, Double, Double) -> GlassTransitionResult raise ThermalError
+
+pub fn analyze_tga(TgaCurve, smooth_window? : Int32, min_step_loss_pct? : Double, dtg_threshold_fraction? : Double) -> TgaAnalysis raise ThermalError
+
+pub fn compute_dtg(TgaCurve, smooth_window? : Int32, poly_order? : Int32) -> Array[Double] raise ThermalError
+
+pub fn compute_specific_heat_cp(Array[Double], Array[Double], Array[Double], Array[Double], Double, Double) -> Array[Double] raise ThermalError
+
+pub fn crystallinity_percent(Double, Double, delta_hc_j_g? : Double) -> Double raise ThermalError
+
+pub fn isoconversional_analysis(Array[TgaCurve], alphas? : Array[Double]) -> IsoconversionalResult raise ThermalError
+
+pub fn kissinger_analysis(Array[Double], Array[Double]) -> KissingerResult raise ThermalError
+
+pub fn parse_dsc_xy(String, Double, endo_up? : Bool) -> DscCurve raise ThermalError
+
+pub fn parse_tga_xy(String, Double, is_mass_mg? : Bool) -> TgaCurve raise ThermalError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror ThermalError {
+  InvalidCurve(String)
+  InvalidParameter(String)
+  AnalysisFailed(String)
+}
+
+// Types and methods
+#derive(@debug.Debug)
+pub(all) struct DscCurve {
+  temp_c : Array[Double]
+  heat_flow_mw_mg : Array[Double]
+  heating_rate_k_min : Double
+  endo_up : Bool
+}
+pub fn DscCurve::length(Self) -> Int32
+pub fn DscCurve::new(Array[Double], Array[Double], heating_rate_k_min? : Double, endo_up? : Bool) -> Self raise ThermalError
+
+#derive(@debug.Debug)
+pub(all) struct DscPeakResult {
+  onset_c : Double
+  peak_c : Double
+  endset_c : Double
+  enthalpy_j_g : Double
+  is_endothermic : Bool
+  baseline : Array[Double]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct GlassTransitionResult {
+  tg_midpoint_c : Double
+  tg_onset_c : Double
+  tg_endset_c : Double
+  delta_cp_j_g_k : Double
+}
+
+#derive(@debug.Debug)
+pub(all) struct IsoconversionalResult {
+  alpha : Array[Double]
+  ea_ofw_kj_mol : Array[Double]
+  ea_kas_kj_mol : Array[Double]
+  r2_ofw : Array[Double]
+  r2_kas : Array[Double]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct KissingerResult {
+  activation_energy_kj_mol : Double
+  ea_esd_kj_mol : Double
+  pre_exponential_min1 : Double
+  slope : Double
+  intercept : Double
+  r_squared : Double
+}
+
+#derive(@debug.Debug)
+pub(all) struct TgaAnalysis {
+  dtg_pct_per_c : Array[Double]
+  steps : Array[TgaStep]
+  total_mass_loss_pct : Double
+  residual_mass_pct : Double
+}
+
+#derive(@debug.Debug)
+pub(all) struct TgaCurve {
+  temp_c : Array[Double]
+  mass_pct : Array[Double]
+  heating_rate_k_min : Double
+}
+pub fn TgaCurve::from_mass_mg(Array[Double], Array[Double], heating_rate_k_min? : Double, initial_mass_mg? : Double) -> Self raise ThermalError
+pub fn TgaCurve::length(Self) -> Int32
+pub fn TgaCurve::new(Array[Double], Array[Double], heating_rate_k_min? : Double) -> Self raise ThermalError
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TgaStep {
+  onset_c : Double
+  peak_dtg_c : Double
+  endset_c : Double
+  mass_loss_pct : Double
+  max_dtg_pct_per_c : Double
+}
+
+// Type aliases
+
+// Traits

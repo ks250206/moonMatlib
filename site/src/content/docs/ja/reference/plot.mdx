@@ -1,6 +1,6 @@
 ---
 title: plot — Nature / ACS 論文品質プロット & マルチフォーマット出力
-description: ks250206/moonMatlib/plot パッケージの完全 API リファレンス。Nature/ACS 物理寸法プリセット、NPG/Okabe-Ito パレット、配位多面体・ORTEP 楕円体対応の VESTA 風 3D→2D 結晶レンダラー、全 10 解析ドメインのプロッタ、マルチパネル合成 compose_figure_svg、Pure MoonBit による SVG/PDF/EPS/PNG/TIFF/JPEG/BMP 出力を網羅。
+description: ks250206/moonMatlib/plot（v0.2.0）パッケージの完全 API リファレンス。Nature/ACS 物理寸法プリセット、NPG/Okabe-Ito パレット、配位多面体・ORTEP 楕円体対応の VESTA 風 3D→2D 結晶レンダラー、全 18 解析ドメインのプロッタ（v0.2.0 の 14 新プロッタ・全 30 FigurePanel バリアント対応）、マルチパネル合成 compose_figure_svg、Pure MoonBit による SVG/PDF/EPS/PNG/TIFF/JPEG/BMP 出力を網羅。
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -100,6 +100,22 @@ pub(all) suberror ExportError {
 | :--- | :--- |
 | `InvalidSvg(msg)` | 入力 SVG が不正、`<svg>` ヘッダが欠落、または `viewBox` / 物理寸法が解析不能。 |
 | `EncodeFailed(msg)` | 画像エンコーダ（`riantr/moonbit_image`）またはベクタ出力シリアライザが変換に失敗。 |
+
+### `PlotError` *（v0.2.0 新規）*
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) suberror PlotError {
+  InvalidInput(String)
+}
+pub impl Show for PlotError
+```
+
+`render_binary_hull_svg`・`render_ternary_phase_svg`・`render_pourbaix_svg` および `compose_figure_svg`（これらのパネルを合成した場合）が送出するエラー型です。
+
+| バリアント | 発生原因 |
+| :--- | :--- |
+| `InvalidInput(msg)` | 相図の元素数不一致（2 元系以外を `render_binary_hull_svg` へ渡した、または 3 元系以外を `render_ternary_phase_svg` へ渡した）、空の `PhaseDiagram.entries`、または退化した Pourbaix グリッド（`nx_ph < 2` または `ny_e < 2`）。 |
 
 ---
 
@@ -610,10 +626,21 @@ pub(all) enum FigurePanel {
   EisNyquistPanel(@eis.EisSpectrum, @eis.EisSpectrum?, EisPlotConfig)
   EisDrtPanel(@eis.DrtResult, EisPlotConfig)
   RamanPanel(@raman.RamanSpectrum, @raman.RamanFitResult, RamanPlotConfig)
+  BinaryHullPanel(@thermo.PhaseDiagram, String)
+  TernaryPhasePanel(@thermo.PhaseDiagram, String)
+  PourbaixPanel(@thermo.PourbaixGrid, String)
+  DqdvPanel(@electrochem.DifferentialCapacity, String)
+  TafelPanel(Array[Double], Array[Double], @electrochem.TafelResult, String)
+  TaucPanel(@optics.TaucResult, String)
+  TgaPanel(@thermal.TgaCurve, @thermal.TgaAnalysis, String)
+  StressStrainPanel(@mechanics.StressStrainCurve, @mechanics.TensileProperties, String)
+  ElasticPolarPanel(Array[Double], Array[Double], String, String)
+  BjhPanel(@sorption.BjhResult, String)
+  ParetoPanel(Array[Array[Double]], @discovery.ParetoResult, String, String, String)
 }
 ```
 
-`compose_figure_svg` に渡す異種混在パネル記述子です。`moonMatlib` の全解析領域に対応する 19 バリアントを提供します。
+`compose_figure_svg` に渡す異種混在パネル記述子です。`moonMatlib` の全解析・材料探索領域に対応する **全 30 バリアント**（v0.1.0 の 19 種＋v0.2.0 で追加の 11 種）を提供します。
 
 | バリアント | 対応する単体関数 | パネル内容 |
 | :--- | :--- | :--- |
@@ -636,6 +663,17 @@ pub(all) enum FigurePanel {
 | `EisNyquistPanel` | `render_eis_nyquist_svg` | EIS ナイキスト線図（$-Z''$ 対 $Z'$） |
 | `EisDrtPanel` | `render_eis_drt_svg` | EIS 緩和時間分布（DRT）スペクトル |
 | `RamanPanel` | `render_raman_svg` | ラマン分光波形分離フィット |
+| `BinaryHullPanel` | `render_binary_hull_svg` | 2 元系凸包相図（第 2 引数はタイトル、`PlotError` 送出可） |
+| `TernaryPhasePanel` | `render_ternary_phase_svg` | 3 元系正三角形 Gibbs 相図＋タイライン（第 2 引数はタイトル、`PlotError` 送出可） |
+| `PourbaixPanel` | `render_pourbaix_svg` | 水溶液 $E$–pH Pourbaix 図＋水安定領域線（第 2 引数はタイトル、`PlotError` 送出可） |
+| `DqdvPanel` | `render_dqdv_svg` | 電池微分容量 $dQ/dV$ プロット（第 2 引数はタイトル） |
+| `TafelPanel` | `render_tafel_svg` | 電極触媒 Tafel プロット $\eta$ 対 $\log_{10}\lvert j \rvert$（引数: `eta_v, j_ma, fit, title`） |
+| `TaucPanel` | `render_tauc_svg` | 光学 Tauc プロット＋接線外挿・$E_g$ バッジ（第 2 引数はタイトル） |
+| `TgaPanel` | `render_tga_svg` | 2 軸 TGA 質量 % ＋ DTG 曲線・減量ステップ注釈（第 3 引数はタイトル） |
+| `StressStrainPanel` | `render_stress_strain_svg` | 公称応力–ひずみ曲線＋0.2% 耐力・UTS 指標（第 3 引数はタイトル） |
+| `ElasticPolarPanel` | `render_elastic_polar_svg` | 方位依存ヤング率 2D 極座標図（引数: `angles_deg, young_gpa, plane_label, title`） |
+| `BjhPanel` | `render_bjh_svg` | BJH メソ細孔径分布 $dV/d\log D$ 対 $D$（第 2 引数はタイトル） |
+| `ParetoPanel` | `render_pareto_svg` | 2D 多目的パレートフロント散布図＋ハイパーボリューム（引数: `objectives, pareto, x_label, y_label, title`） |
 
 #### `ExportFormat`
 
@@ -783,14 +821,18 @@ pub fn sample_colormap_hex(cmap : ColorMap, t_in : Double) -> String
 
 正規化値 `t_in`（`[0.0, 1.0]` にクランプ）に対応する `cmap` の `#RRGGBB` 文字列を返します。
 
-#### `render_sci_text` & `xml_escape`
+#### `render_sci_text`, `v02_species_markup`, `v02_species_markup_with_charge` & `xml_escape`
 
 ```moonbit
 pub fn render_sci_text(s : String) -> String
+pub fn v02_species_markup(name : String) -> String
+pub fn v02_species_markup_with_charge(name : String, charge : Int32) -> String
 pub fn xml_escape(s : String) -> String
 ```
 
 - `render_sci_text`: コンパクトな科学記法（`_{sub}` 下付き、`^{sup}` 上付き、`*{ital}` 斜体）を SVG `<tspan>` 要素へ変換し、通常テキストは安全に XML エスケープします。
+- `v02_species_markup` *（v0.2.0 新規）*: プレーンな化学種文字列（例: `"Fe2+"`, `"Fe2O3"`, `"HFeO2-"`, `"SO42-"`, `"Fe-oxide"`）を `render_sci_text` 用の科学記法（`"Fe^{2+}"`, `"Fe_{2}O_{3}"`, `"HFeO_{2}^{-}"`, `"SO_{4}^{2-}"`, `"Fe-oxide"`）へ自動変換します。既存の `_{` / `^{` マークアップや途中のハイフンはそのまま保持されます。
+- `v02_species_markup_with_charge` *（v0.2.0 新規）*: 明示的な整数形式電荷 `charge` を用いて化学種文字列を整形します（`2-`, `3+`, `^2-`, `++`, `--` 等の末尾電荷表記を除去した上で組成数字を下付きにし、最後に `^{...}` を付与）。Pourbaix 図の多原子イオン表記の曖昧性を排除します。
 - `xml_escape`: `&`, `<`, `>`, `"`, `'` を XML エンティティへエスケープします。
 
 #### `fmt_fixed` & `fmt_tick`
@@ -1327,6 +1369,156 @@ let hist_svg = @plot.render_sem_histogram_svg(stats, preset=@plot.NatureSingle, 
 
 ---
 
+### v0.2.0 新規ドメインプロッタ（熱力学・電気化学・光学・熱分析・力学・吸着・材料探索）
+
+v0.2.0 で追加された各材料科学パッケージ向けに、一貫した `JournalPreset` スタイルと化学種マークアップ（`v02_species_markup` / `v02_species_markup_with_charge`）を備えた 14 種の論文品質 SVG プロッタを提供します。
+
+#### 熱力学プロッタ（`thermo`）
+
+```moonbit
+pub fn render_binary_hull_svg(
+  pd : @thermo.PhaseDiagram,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String raise PlotError
+
+pub fn render_ternary_phase_svg(
+  pd : @thermo.PhaseDiagram,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String raise PlotError
+
+pub fn render_pourbaix_svg(
+  grid : @thermo.PourbaixGrid,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+  show_water_lines~ : Bool = true,
+) -> String raise PlotError
+```
+
+- `render_binary_hull_svg`: 2 元系生成エネルギー凸包（$\Delta H_f$ [$\text{eV/atom}$] 対原子分率 $x_B$）を安定凸包線、安定相（塗りマーカー）、不安定相（白抜きマーカー）、化学式ラベル付きで描画します。`pd.elements.length() != 2` または `pd.entries` が空のとき `PlotError::InvalidInput` を送出します。
+- `render_ternary_phase_svg`: 3 元系正三角形 Gibbs 相図を安定三角形ファセット／タイライン、安定・不安定相マーカー、頂点元素ラベル付きで描画します。`pd.elements.length() != 3` または `pd.entries` が空のとき `PlotError::InvalidInput` を送出します。
+- `render_pourbaix_svg`: 2D 水溶液 $E$（V vs. SHE）対 pH 安定領域図を領域塗り分け・相境界・自動配置化学種ラベル（`v02_species_markup_with_charge` 使用）・任意の HER/OER 水安定領域破線（`show_water_lines=true`）付きで描画します。`grid.nx_ph < 2` または `grid.ny_e < 2` のとき `PlotError::InvalidInput` を送出します。
+
+#### 電気化学プロッタ（`electrochem`）
+
+```moonbit
+pub fn render_dqdv_svg(
+  dqdv : @electrochem.DifferentialCapacity,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String
+
+pub fn render_cv_svg(
+  scans : Array[(String, @electrochem.CvScan)],
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String
+
+pub fn render_tafel_svg(
+  overpotential_v : Array[Double],
+  current_density_ma_cm2 : Array[Double],
+  fit : @electrochem.TafelResult,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String
+```
+
+- `render_dqdv_svg`: 電池微分容量曲線 $dQ/dV$ 対セル電圧 $V$ をゼロ基準線と酸化還元ピーク位置マーク付きで描画します。
+- `render_cv_svg`: 複数ラベル付きサイクリックボルタモグラム `(label, CvScan)`（$j$ 対 $E$）をカテゴリ色分け・凡例付きで重ね描きします。
+- `render_tafel_svg`: 電極触媒の過電圧 $\eta$ 対 $\log_{10}\lvert j \rvert$ を、フィット済み Tafel 直線、Tafel 勾配（$\text{mV/dec}$）、交換電流密度 $j_0$ バッジ付きで描画します。
+
+#### 光学・熱分析プロッタ（`optics`, `thermal`）
+
+```moonbit
+pub fn render_tauc_svg(
+  res : @optics.TaucResult,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String
+
+pub fn render_tga_svg(
+  curve : @thermal.TgaCurve,
+  analysis : @thermal.TgaAnalysis,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String
+
+pub fn render_dsc_svg(
+  curve : @thermal.DscCurve,
+  peak? : @thermal.DscPeakResult,
+  tg? : @thermal.GlassTransitionResult,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String
+```
+
+- `render_tauc_svg`: $(\alpha h\nu)^{1/\gamma}$ 対光子エネルギー $h\nu$（$\text{eV}$）をエネルギー軸への接線外挿線および光学バンドギャップ $E_g$・$R^2$ バッジ付きで描画します。
+- `render_tga_svg`: 左軸に質量 %（TGA）、右軸に微分熱重量曲線（DTG: $-dm/dT$）、および `analysis` の重量減少ステップ注釈を重ねた 2 軸熱重量図を描画します。
+- `render_dsc_svg`: DSC 熱流（$\text{mW/mg}$）対温度（$^\circ\text{C}$）を描画し、`peak` 指定時はエンタルピー積分領域の塗りつぶし、`tg` 指定時はガラス転移接線・変曲点注釈を描画します。
+
+#### 力学・吸着・材料探索プロッタ（`mechanics`, `sorption`, `discovery`）
+
+```moonbit
+pub fn render_stress_strain_svg(
+  curve : @mechanics.StressStrainCurve,
+  props : @mechanics.TensileProperties,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String
+
+pub fn render_elastic_polar_svg(
+  angles_deg : Array[Double],
+  young_gpa : Array[Double],
+  plane_label~ : String = "(001)",
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String
+
+pub fn render_isotherm_svg(
+  iso : @sorption.Isotherm,
+  bet? : @sorption.BetResult,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String
+
+pub fn render_bjh_svg(
+  bjh : @sorption.BjhResult,
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String
+
+pub fn render_pareto_svg(
+  objectives : Array[Array[Double]],
+  pareto : @discovery.ParetoResult,
+  x_label~ : String = "Objective 1",
+  y_label~ : String = "Objective 2",
+  preset~ : JournalPreset = NatureSingle,
+  title~ : String = "",
+) -> String
+```
+
+- `render_stress_strain_svg`: 公称応力（$\text{MPa}$）対ひずみ曲線を弾性勾配線・0.2% オフセット耐力点・引張強さ（UTS）・破断点および要約バッジ（$E, \sigma_y, \sigma_{\text{UTS}}$）付きで描画します。
+- `render_elastic_polar_svg`: 結晶面（`plane_label`、既定 `"(001)"`）内の方位依存ヤング率 $E(\theta)$（$\text{GPa}$）を同心円目盛りおよび最小・最大値バッジ付き極座標図として描画します。
+- `render_isotherm_svg`: ガス物理吸着等温線（吸着量 対 相対圧 $P/P_0$）を描画し、`bet` 指定時は Rouquerol BET 線形領域と $S_{\text{BET}}$・$C$ バッジを表示します。
+- `render_bjh_svg`: BJH メソ細孔径分布 $dV/d\log D$（$\text{cm}^3\,\text{g}^{-1}$）対 細孔径 $D$（$\text{nm}$、対数軸）をピーク細孔径・累積細孔容積注釈付きで描画します。
+- `render_pareto_svg`: 2 目的最適化の候補点群から被支配点と非支配パレートフロントを色分け連結描画し、利用可能な場合はハイパーボリューム値を表示します。
+
+```moonbit
+let hull_svg = @plot.render_binary_hull_svg(binary_pd, title="Li–O Convex Hull")
+let pbx_svg = @plot.render_pourbaix_svg(fe_pourbaix, title="Fe–H_{2}O Pourbaix", show_water_lines=true)
+let tauc_svg = @plot.render_tauc_svg(tauc_res, title="ZnO Direct Tauc")
+let tga_svg = @plot.render_tga_svg(tga_curve, tga_res, title="CaC_{2}O_{4}·H_{2}O TGA/DTG")
+let dsc_svg = @plot.render_dsc_svg(dsc_curve, peak=Some(melt_pk), tg=Some(tg_res), title="PET DSC")
+let ss_svg = @plot.render_stress_strain_svg(ss_curve, tensile_props, title="316L Tensile")
+let polar_svg = @plot.render_elastic_polar_svg(angles, e_gpa, plane_label="(001)", title="Cu (001) Young's Modulus")
+let iso_svg = @plot.render_isotherm_svg(n2_iso, bet=Some(bet_res), title="MCM-41 N_{2} 77 K")
+let bjh_svg = @plot.render_bjh_svg(bjh_res, title="BJH Pore Distribution")
+let pareto_svg = @plot.render_pareto_svg(objs, pareto_res, x_label="Bandgap (eV)", y_label="Stability (eV/atom)", title="Pareto Front")
+```
+
+---
+
 ### マルチパネル図合成
 
 #### `compose_figure_svg`
@@ -1338,10 +1530,10 @@ pub fn compose_figure_svg(
   preset~ : JournalPreset = NatureDouble,
   palette~ : Palette? = None,
   gap_mm~ : Double = 3.5,
-) -> String
+) -> String raise PlotError
 ```
 
-任意の `Array[FigurePanel]` を列数 `cols`・パネル間隔 `gap_mm`（mm）の論文グリッドへ自動配置し、太字パネルラベル（Nature/Presentation/Custom では `a, b, c, ...`、ACS では `(a), (b), (c), ...`）を付与した単一ベクタ SVG を返します。
+任意の `Array[FigurePanel]`（全 30 バリアント）を列数 `cols`・パネル間隔 `gap_mm`（mm）の論文グリッドへ自動配置し、太字パネルラベル（Nature/Presentation/Custom では `a, b, c, ...`、ACS では `(a), (b), (c), ...`）を付与した単一ベクタ SVG を返します。埋め込まれた `BinaryHullPanel`・`TernaryPhasePanel`・`PourbaixPanel` の入力検証に失敗した場合は `PlotError` を送出します。
 
 ```moonbit
 let grid_svg = @plot.compose_figure_svg(

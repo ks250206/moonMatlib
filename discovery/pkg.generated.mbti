@@ -1,0 +1,126 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "ks250206/moonMatlib/discovery"
+
+import {
+  "ks250206/moonMatlib/composition",
+  "ks250206/moonMatlib/crystal",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn cross_validate_gp(Array[Array[Double]], Array[Double], n_folds? : Int32, noise_var? : Double) -> CvValidationResult raise DiscoveryError
+
+pub fn extract_pareto_front(Array[Array[Double]], Array[String], maximize? : Array[Bool], ref_point? : Array[Double]) -> ParetoResult raise DiscoveryError
+
+pub fn featurize_composition(@composition.Composition, label? : String) -> FeatureVector raise DiscoveryError
+
+pub fn featurize_structure(@crystal.CrystalStructure, rdf_r_max? : Double, rdf_n_bins? : Int32, bond_cutoff? : Double) -> FeatureVector raise DiscoveryError
+
+pub fn fit_pca(Array[Array[Double]], n_components? : Int32) -> PcaResult raise DiscoveryError
+
+pub fn optimize_composition_pareto(Array[@composition.Composition], (@composition.Composition) -> Array[Double], Int32, maximize? : Array[Bool], n_init? : Int32, n_iter? : Int32, ref_point? : Array[Double], seed? : UInt64) -> MultiObjectiveOptResult raise DiscoveryError
+
+pub fn optimize_composition_simplex(Array[@composition.Composition], (@composition.Composition) -> Double, n_init? : Int32, n_iter? : Int32, maximize? : Bool, seed? : UInt64) -> (ContinuousOptResult, @composition.Composition) raise DiscoveryError
+
+pub fn suggest_next_candidate(Array[Array[Double]], Array[Double], Array[Array[Double]], Array[String], maximize? : Bool, acquisition? : AcquisitionKind, noise_var? : Double) -> PoolSuggestion raise DiscoveryError
+
+pub fn suggest_next_composition(Array[(@composition.Composition, Double)], Array[@composition.Composition], maximize? : Bool, acquisition? : AcquisitionKind, noise_var? : Double) -> PoolSuggestion raise DiscoveryError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror DiscoveryError {
+  InvalidData(String)
+  InvalidParameter(String)
+  ModelFailed(String)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum AcquisitionKind {
+  ExpectedImprovement(Double)
+  UpperConfidenceBound(Double)
+  ProbabilityOfImprovement(Double)
+}
+
+#derive(@debug.Debug)
+pub struct ContinuousOptResult {
+  best_x : Array[Double]
+  best_y : Double
+  history_x : Array[Array[Double]]
+  history_y : Array[Double]
+}
+
+#derive(@debug.Debug)
+pub struct CvValidationResult {
+  n_folds : Int32
+  rmse : Double
+  mae : Double
+  r_squared : Double
+  y_true : Array[Double]
+  y_pred : Array[Double]
+  y_std : Array[Double]
+}
+
+#derive(@debug.Debug)
+pub struct FeatureVector {
+  label : String
+  names : Array[String]
+  values : Array[Double]
+}
+
+#derive(@debug.Debug)
+pub struct MultiObjectiveOptResult {
+  pareto_weights : Array[Array[Double]]
+  pareto_compositions : Array[@composition.Composition]
+  pareto_objectives : Array[Array[Double]]
+  history_weights : Array[Array[Double]]
+  history_objectives : Array[Array[Double]]
+  hypervolume : Double
+}
+
+#derive(@debug.Debug)
+pub struct ParetoResult {
+  front_indices : Array[Int32]
+  front_labels : Array[String]
+  front_objectives : Array[Array[Double]]
+  hypervolume : Double?
+}
+
+#derive(@debug.Debug)
+pub struct PcaResult {
+  scaler : StandardScaler
+  components : Array[Array[Double]]
+  explained_variance : Array[Double]
+  explained_variance_ratio : Array[Double]
+  transformed : Array[Array[Double]]
+}
+pub fn PcaResult::project(Self, Array[Array[Double]]) -> Array[Array[Double]] raise DiscoveryError
+
+#derive(@debug.Debug)
+pub struct PoolSuggestion {
+  best_index : Int32
+  best_label : String
+  predictions : Array[SurrogatePrediction]
+}
+pub fn PoolSuggestion::ranked_indices(Self) -> Array[Int32]
+
+#derive(@debug.Debug)
+pub struct StandardScaler {
+  means : Array[Double]
+  stds : Array[Double]
+}
+pub fn StandardScaler::fit(Array[Array[Double]]) -> Self raise DiscoveryError
+pub fn StandardScaler::transform(Self, Array[Array[Double]]) -> Array[Array[Double]] raise DiscoveryError
+pub fn StandardScaler::transform_one(Self, Array[Double]) -> Array[Double] raise DiscoveryError
+
+#derive(@debug.Debug)
+pub struct SurrogatePrediction {
+  label : String
+  mean : Double
+  std : Double
+  acquisition_score : Double
+}
+
+// Type aliases
+
+// Traits

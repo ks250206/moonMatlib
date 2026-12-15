@@ -1,0 +1,875 @@
+---
+title: sorption — ガス物理吸着・細孔分布解析
+description: ks250206/moonMatlib/sorption パッケージの完全 API リファレンス。単一ブランチ等温線構築とヒステリシス分離、ISO 9277 / Rouquerol 自動選択付き BET 比表面積、Langmuir・Freundlich・非線形 Sips フィッティング、Harkins-Jura / Halsey t-プロット、O(n) BJH メソ細孔分布、Dubinin-Radushkevich ミクロ細孔解析、Gurvich 全細孔容積。
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**パッケージ:** `ks250206/moonMatlib/sorption`
+
+`ks250206/moonMatlib/sorption` は、ガス物理吸着等温線および多孔質材料の細孔構造解析を Pure MoonBit で提供するパッケージです。単一ブランチ検証済み `Isotherm` の構築（圧力トランスデューサの微小ジッター許容と混合ヒステリシスループの拒否）、吸脱着ブランチ分離、4 基準の **ISO 9277 / Rouquerol (2007)** 自動線形区間選択を備えた **BET 比表面積解析**、**Langmuir**・**Freundlich**・制約付き Levenberg–Marquardt **Sips** 等温線フィット、**Harkins–Jura / Halsey** $t$-プロットによるミクロ細孔容積・外表面積分離、厳密な円筒吸着膜薄化補正をもつ $O(n)$ **BJH（Barrett–Joyner–Halenda）** メソ細孔径分布、**Dubinin–Radushkevich（DR）** ミクロ細孔解析、および **Gurvich 則**による全細孔容積推定を網羅しています。
+
+## 対応ターゲット・対応 OS
+
+| ターゲット | 対応 | 動作環境・備考 |
+| :--- | :---: | :--- |
+| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
+| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム（Pure MoonBit） |
+| **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
+| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
+
+## クイックスタート
+
+```moonbit
+fn main {
+  // 1. cm^3 (STP) / g 単位の 2 列 N2 @ 77 K 吸着等温線テーブルを読み込む
+  let raw_csv =
+    #|# p/p0, quantity_cm3_stp_g
+    #|0.02, 62.5
+    #|0.05, 78.4
+    #|0.10, 91.2
+    #|0.15, 100.8
+    #|0.20, 109.5
+    #|0.25, 118.2
+    #|0.30, 127.4
+    #|0.40, 146.0
+    #|0.50, 168.5
+    #|0.60, 212.0
+    #|0.70, 278.0
+    #|0.80, 310.0
+    #|0.90, 326.0
+    #|0.99, 338.0
+  let iso = @sorption.parse_isotherm_xy(
+    raw_csv,
+    adsorbate=@sorption.Nitrogen77K,
+    is_cm3_stp_g=true,
+    branch=@sorption.Adsorption,
+  ) catch {
+    _ => return
+  }
+
+  // 2. ISO 9277 / Rouquerol 4 基準による自動 BET 比表面積解析
+  let bet = @sorption.fit_bet(iso, auto_rouquerol=true) catch { _ => return }
+
+  // 3. Harkins-Jura 厚さモデルを用いた t-プロット解析
+  let tplot = @sorption.analyze_t_plot(
+    iso,
+    t_min_nm=0.35,
+    t_max_nm=0.55,
+    model=@sorption.HarkinsJura,
+  ) catch {
+    _ => return
+  }
+
+  // 4. BJH メソ細孔径分布と Gurvich 全細孔容積
+  let bjh = @sorption.bjh_pore_distribution(
+    iso,
+    p_min=0.35,
+    p_max=0.99,
+    model=@sorption.HarkinsJura,
+  ) catch {
+    _ => return
+  }
+  let v_total = @sorption.total_pore_volume_gurvich(iso, p_ref=0.99) catch {
+    _ => return
+  }
+  println(
+    "S_BET = \{bet.surface_area_m2_g} m^2/g (C = \{bet.c_constant}, Rouquerol = \{bet.rouquerol_passed})",
+  )
+  println(
+    "V_micro = \{tplot.micropore_volume_cm3_g} cm^3/g, S_ext = \{tplot.external_surface_area_m2_g} m^2/g",
+  )
+  println(
+    "V_tot(Gurvich) = \{v_total} cm^3/g, d_mean(BJH) = \{bjh.mean_pore_diameter_nm} nm",
+  )
+}
+```
+
+---
+
+## エラー型
+
+### `SorptionError`
+
+```moonbit
+pub(all) suberror SorptionError {
+  InvalidIsotherm(String)
+  InvalidParameter(String)
+  FitFailed(String)
+}
+```
+
+| バリアント | 送出条件 |
+| :--- | :--- |
+| `InvalidIsotherm(String)` | 配列長不一致、データ点数 2 未満（`split_isotherm_branches` では 3 未満）、非有限値または範囲外の相対圧 $p/p_0 \notin [0, 1]$、負または非有限の吸着量、単一ブランチ構築への非単調な吸脱着混合ループ入力、または内点正データ（$0 < p/p_0 < 1$, $n > 0$）が 2 点未満の場合。 |
+| `InvalidParameter(String)` | カスタム吸着質物性（`sigma_m`, `V_L`, `gamma`, `T`）が 0 以下または非有限、`monotonic_tol` が負または非有限、不正な圧力／厚さ区間（`p_min >= p_max`, `p_max >= 1.0`, `t_min_nm >= t_max_nm` など）、$(0, 1)$ 外の `rel_pressure` / `p_ref`、または 0 以下の `beta_affinity`。 |
+| `FitFailed(String)` | 指定フィット区間内のデータ点不足、線形回帰の退化、非物理的な推定値（$n_m \le 0$, $b \le 0$、DR 傾きが非負など）、等温線範囲外の `p_ref`、または非線形 Sips Levenberg–Marquardt ソルバの収束失敗。 |
+
+---
+
+## 定数
+
+### `AVOGADRO`
+
+```moonbit
+pub const AVOGADRO : Double = 6.02214076e23
+```
+
+アボガドロ定数 $N_A = 6.02214076 \times 10^{23}\;\text{mol}^{-1}$（CODATA 2018 定義値）。単分子層吸着量 $n_m$（$\text{mmol/g}$）から比表面積（$\text{m}^2/\text{g}$）への換算に使用されます。
+
+### `GAS_CONSTANT`
+
+```moonbit
+pub const GAS_CONSTANT : Double = 8.31446261815324
+```
+
+気体定数 $R = 8.31446261815324\;\text{J/(mol}\cdot\text{K)}$（CODATA 2018 定義値）。Kelvin 方程式（`kelvin_radius_nm`, `bjh_pore_distribution`）および Dubinin–Radushkevich 特性エネルギー算出（`fit_dubinin_radushkevich`）に使用されます。
+
+### `STP_MOLAR_VOL_CM3`
+
+```moonbit
+pub const STP_MOLAR_VOL_CM3 : Double = 22414.0
+```
+
+標準状態（$273.15\;\text{K}$, $1\;\text{atm}$）における理想気体モル体積 $V_{\text{STP}} = 22414.0\;\text{cm}^3\;\text{(STP)/mol}$。$\text{cm}^3\;\text{(STP)/g}$ と $\text{mmol/g}$ の相互変換（$1\;\text{mmol/g} = 22.414\;\text{cm}^3\;\text{(STP)/g}$）に使用されます。
+
+---
+
+## 型リファレンス
+
+### `Adsorbate`
+
+比表面積、液体換算体積、Kelvin 半径、DR エネルギー計算に用いる吸着質（プローブガス）物性。
+
+```moonbit
+pub(all) enum Adsorbate {
+  Nitrogen77K
+  Argon87K
+  CarbonDioxide273K
+  Custom(Double, Double, Double, Double)
+}
+```
+
+| バリアント | $\sigma_m$ ($\text{nm}^2$) | $V_L$ ($\text{cm}^3/\text{mol}$) | $\gamma$ ($\text{N/m}$) | $T$ ($\text{K}$) | 備考 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `Nitrogen77K` | `0.162` | `34.68` | `0.00885` | `77.35` | 液体窒素温度における標準 $\text{N}_2$ 物理吸着。 |
+| `Argon87K` | `0.142` | `28.60` | `0.01253` | `87.30` | IUPAC 推奨の $87.3\;\text{K}$ アルゴン吸着（四重極モーメントなし）。 |
+| `CarbonDioxide273K` | `0.170` | `47.40` | `0.00450` | `273.15` | $0^\circ\text{C}$ $\text{CO}_2$ による超ミクロ細孔評価。 |
+| `Custom(sigma_m, v_l, gamma, temp_k)` | 任意 | 任意 | 任意 | 任意 | 任意のカスタム吸着質パラメータ（すべて有限かつ正値である必要があります）。 |
+
+### `IsothermBranch`
+
+単一ブランチガス物理吸着等温線の測定方向。
+
+```moonbit
+pub(all) enum IsothermBranch {
+  Adsorption
+  Desorption
+}
+```
+
+| バリアント | 説明 |
+| :--- | :--- |
+| `Adsorption` | 相対圧 $p/p_0$ を増加させて測定した吸着ブランチ。 |
+| `Desorption` | 相対圧 $p/p_0$ を減少させて測定した脱着ブランチ（内部的には $p/p_0$ 昇順に正規化して格納）。 |
+
+### `Isotherm`
+
+昇順正規化された相対圧 $p/p_0$、吸着量（$\text{mmol/g}$）、吸着質物性、およびブランチ種別を保持する検証済み単一ブランチ等温線。
+
+```moonbit
+pub(all) struct Isotherm {
+  rel_pressure : Array[Double]
+  quantity_mmol_g : Array[Double]
+  adsorbate : Adsorbate
+  branch : IsothermBranch
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `rel_pressure` | `Array[Double]` | 無次元 | 昇順に正規化された相対圧 $p/p_0 \in [0, 1]$。 |
+| `quantity_mmol_g` | `Array[Double]` | $\text{mmol/g}$ | 単位質量あたりの吸着量。 |
+| `adsorbate` | `Adsorbate` | — | プローブガス物性。 |
+| `branch` | `IsothermBranch` | — | `Adsorption` または `Desorption`。 |
+
+### `ThicknessModel`
+
+`statistical_thickness_nm`、`analyze_t_plot`、`bjh_pore_distribution` で使用する統計的多分子層吸着厚さモデル $t(p/p_0)$。
+
+```moonbit
+pub(all) enum ThicknessModel {
+  HarkinsJura
+  Halsey
+}
+```
+
+| バリアント | 相関式（$t$: $\text{nm}$, $x = p/p_0 \in (0, 1)$） | 備考 |
+| :--- | :--- | :--- |
+| `HarkinsJura` | $t(x) = 0.1 \sqrt{\dfrac{13.99}{0.034 - \log_{10}(x)}}$ | Harkins & Jura (1944)。酸化物・ゼオライト・炭素材料の $\text{N}_2$ $t$-プロットおよび BJH の標準式。 |
+| `Halsey` | $t(x) = 0.354 \left(\dfrac{-5.0}{\ln(x)}\right)^{1/3}$ | Halsey (1948)。べき乗則に基づく多分子層厚さ相関。 |
+
+### `BetResult`
+
+BET 比表面積回帰および ISO 9277 / Rouquerol (2007) 整合性判定の結果。
+
+```moonbit
+pub(all) struct BetResult {
+  surface_area_m2_g : Double
+  monolayer_mmol_g : Double
+  c_constant : Double
+  p_min : Double
+  p_max : Double
+  r_squared : Double
+  rouquerol_passed : Bool
+  p_nm : Double
+  bet_x : Array[Double]
+  bet_y : Array[Double]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `surface_area_m2_g` | `Double` | $\text{m}^2/\text{g}$ | BET 比表面積 $S_{\text{BET}} = n_m \times 10^{-3} N_A \sigma_m \times 10^{-18}$。 |
+| `monolayer_mmol_g` | `Double` | $\text{mmol/g}$ | 単分子層吸着容量 $n_m = 1 / (\text{切片} + \text{傾き})$。 |
+| `c_constant` | `Double` | 無次元 | BET 定数 $C = 1 + \text{傾き} / \text{切片}$。 |
+| `p_min` | `Double` | 無次元 | 選択された BET フィット区間の下限 $p/p_0$。 |
+| `p_max` | `Double` | 無次元 | 選択された BET フィット区間の上限 $p/p_0$。 |
+| `r_squared` | `Double` | 無次元 | BET 線形変換回帰の決定係数 $R^2$。 |
+| `rouquerol_passed` | `Bool` | — | ISO 9277 / Rouquerol の 4 基準をすべて満たす場合 `true`。 |
+| `p_nm` | `Double` | 無次元 | 単分子層容量 $n = n_m$ に対応する等温線上の内挿相対圧 $p(n_m)$。 |
+| `bet_x` | `Array[Double]` | 無次元 | 選択区間内の相対圧 $x = p/p_0$。 |
+| `bet_y` | `Array[Double]` | $\text{g/mmol}$ | 選択区間内の BET 変換縦軸 $y = x / \bigl[n(1 - x)\bigr]$。 |
+
+### `LangmuirResult`
+
+線形化 Langmuir 単分子層吸着モデルのフィッティング結果。
+
+```moonbit
+pub(all) struct LangmuirResult {
+  surface_area_m2_g : Double
+  monolayer_mmol_g : Double
+  b_constant : Double
+  r_squared : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `surface_area_m2_g` | `Double` | $\text{m}^2/\text{g}$ | Langmuir 単分子層比表面積 $S_L$。 |
+| `monolayer_mmol_g` | `Double` | $\text{mmol/g}$ | 飽和単分子層吸着量 $n_m$。 |
+| `b_constant` | `Double` | 無次元 | Langmuir 吸着親和定数 $b$。 |
+| `r_squared` | `Double` | 無次元 | $x/n$ 対 $x$ 線形回帰の決定係数 $R^2$。 |
+
+### `FreundlichResult`
+
+経験的 Freundlich べき乗則等温線の回帰結果。
+
+```moonbit
+pub struct FreundlichResult {
+  k_f : Double
+  n_inv : Double
+  r_squared : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `k_f` | `Double` | $\text{mmol/g}$ | Freundlich 容量定数 $K_F$（$n = K_F (p/p_0)^{1/n_F}$）。 |
+| `n_inv` | `Double` | 無次元 | 表面不均一性指数 $1/n_F$（$0 < 1/n_F < 1$ で有利な不均一吸着）。 |
+| `r_squared` | `Double` | 無次元 | $\ln n$ 対 $\ln(p/p_0)$ 両対数回帰の決定係数 $R^2$。 |
+
+### `SipsResult`
+
+制約付き Levenberg–Marquardt 法による非線形 Sips（Langmuir–Freundlich）等温線のフィッティング結果。
+
+```moonbit
+pub struct SipsResult {
+  q_max_mmol_g : Double
+  k_s : Double
+  n_s : Double
+  r_squared : Double
+  converged : Bool
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `q_max_mmol_g` | `Double` | $\text{mmol/g}$ | 漸近飽和吸着量 $q_{\max}$。 |
+| `k_s` | `Double` | 無次元 | 親和定数 $K_s$。 |
+| `n_s` | `Double` | 無次元 | 不均一性指数 $n_s$（$n_s = 1$ で Langmuir 式に一致）。 |
+| `r_squared` | `Double` | 無次元 | 非線形回帰の決定係数 $R^2 = 1 - \text{SS}_{\text{res}} / \text{SS}_{\text{tot}}$。 |
+| `converged` | `Bool` | — | `@fit.fit_array` の制約付き Levenberg–Marquardt ソルバが収束したか。 |
+
+### `TPlotResult`
+
+Lippens & de Boer $t$-プロットによるミクロ細孔容積・外表面積分離の結果。
+
+```moonbit
+pub(all) struct TPlotResult {
+  t_nm : Array[Double]
+  liquid_vol_cm3_g : Array[Double]
+  micropore_volume_cm3_g : Double
+  external_surface_area_m2_g : Double
+  r_squared : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `t_nm` | `Array[Double]` | $\text{nm}$ | 全内点正データに対する統計的吸着厚さ $t(p/p_0)$。 |
+| `liquid_vol_cm3_g` | `Array[Double]` | $\text{cm}^3/\text{g}$ | `t_nm` に対応する液体換算吸着体積 $V_{\text{liq}} = n \times 10^{-3} V_L$。 |
+| `micropore_volume_cm3_g` | `Double` | $\text{cm}^3/\text{g}$ | 区間 `[t_min_nm, t_max_nm]` における直線回帰切片 $V_{\text{micro}}$。 |
+| `external_surface_area_m2_g` | `Double` | $\text{m}^2/\text{g}$ | 外表面積（メソ＋マクロ細孔表面積）$S_{\text{ext}} = 1000 \times (\mathrm{d}V_{\text{liq}}/\mathrm{d}t)$。 |
+| `r_squared` | `Double` | 無次元 | フィット区間における直線回帰の決定係数 $R^2$。 |
+
+### `BjhResult`
+
+BJH（Barrett–Joyner–Halenda）メソ細孔径分布解析の結果。配列フィールドはすべて `pore_diameter_nm` の**昇順**に並んでいます。
+
+```moonbit
+pub(all) struct BjhResult {
+  pore_diameter_nm : Array[Double]
+  dv_dd_cm3_g_nm : Array[Double]
+  dv_dlogd_cm3_g : Array[Double]
+  cumulative_volume_cm3_g : Array[Double]
+  total_pore_volume_cm3_g : Double
+  mean_pore_diameter_nm : Double
+  total_pore_area_m2_g : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `pore_diameter_nm` | `Array[Double]` | $\text{nm}$ | 各ステップの平均円筒細孔径 $\bar{d}_p = 2\bar{r}_p$（昇順）。 |
+| `dv_dd_cm3_g_nm` | `Array[Double]` | $\text{cm}^3/(\text{g}\cdot\text{nm})$ | 微分細孔容積分布 $\mathrm{d}V_p / \mathrm{d}d$。 |
+| `dv_dlogd_cm3_g` | `Array[Double]` | $\text{cm}^3/\text{g}$ | 対数微分細孔容積分布 $\mathrm{d}V_p / \mathrm{d}(\log_{10} d)$。 |
+| `cumulative_volume_cm3_g` | `Array[Double]` | $\text{cm}^3/\text{g}$ | 小細孔側から積算した累積細孔容積。 |
+| `total_pore_volume_cm3_g` | `Double` | $\text{cm}^3/\text{g}$ | 非負ステップ細孔容積の総和 $V_{p,\text{tot}}$。 |
+| `mean_pore_diameter_nm` | `Double` | $\text{nm}$ | 平均円筒細孔径 $4000\,V_{p,\text{tot}} / A_{p,\text{tot}}$（$A_{p,\text{tot}} = 0$ のとき `0.0`）。 |
+| `total_pore_area_m2_g` | `Double` | $\text{m}^2/\text{g}$ | 累積細孔壁面積 $A_{p,\text{tot}} = \sum_i 2000\,V_{p,i} / \bar{r}_{p,i}$。 |
+
+### `DrResult`
+
+Dubinin–Radushkevich（DR）ミクロ細孔容積および特性吸着エネルギー解析の結果。
+
+```moonbit
+pub(all) struct DrResult {
+  micropore_volume_cm3_g : Double
+  characteristic_energy_kj_mol : Double
+  r_squared : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `micropore_volume_cm3_g` | `Double` | $\text{cm}^3/\text{g}$ | DR ミクロ細孔容積 $V_0 = \exp(\text{切片})$。 |
+| `characteristic_energy_kj_mol` | `Double` | $\text{kJ/mol}$ | 親和係数 $\beta$ により基準蒸気へ換算した特性吸着エネルギー $E_0$。 |
+| `r_squared` | `Double` | 無次元 | $\ln V_{\text{liq}}$ 対 $\ln^2(p_0/p)$ 回帰の決定係数 $R^2$。 |
+
+---
+
+## 関数・メソッドリファレンス
+
+### 吸着質物性アクセサ
+
+#### `Adsorbate::cross_section_nm2`
+
+```moonbit
+pub fn Adsorbate::cross_section_nm2(self : Adsorbate) -> Double
+```
+
+吸着質分子断面積 $\sigma_m$（$\text{nm}^2$）を返します（`Nitrogen77K`: `0.162`, `Argon87K`: `0.142`, `CarbonDioxide273K`: `0.170`、`Custom`: 第 1 引数）。
+
+```moonbit
+let sigma_n2 = @sorption.Nitrogen77K.cross_section_nm2() // 0.162 nm^2
+```
+
+#### `Adsorbate::liquid_molar_vol_cm3_mol`
+
+```moonbit
+pub fn Adsorbate::liquid_molar_vol_cm3_mol(self : Adsorbate) -> Double
+```
+
+液体吸着質モル体積 $V_L$（$\text{cm}^3/\text{mol}$）を返します（`Nitrogen77K`: `34.68`, `Argon87K`: `28.60`, `CarbonDioxide273K`: `47.40`、`Custom`: 第 2 引数）。
+
+```moonbit
+let vl_ar = @sorption.Argon87K.liquid_molar_vol_cm3_mol() // 28.60 cm^3/mol
+```
+
+#### `Adsorbate::surface_tension_n_m`
+
+```moonbit
+pub fn Adsorbate::surface_tension_n_m(self : Adsorbate) -> Double
+```
+
+液体表面張力 $\gamma$（$\text{N/m}$）を返します（`Nitrogen77K`: `0.00885`, `Argon87K`: `0.01253`, `CarbonDioxide273K`: `0.00450`、`Custom`: 第 3 引数）。
+
+```moonbit
+let gamma_n2 = @sorption.Nitrogen77K.surface_tension_n_m() // 0.00885 N/m
+```
+
+#### `Adsorbate::temperature_k`
+
+```moonbit
+pub fn Adsorbate::temperature_k(self : Adsorbate) -> Double
+```
+
+測定温度 $T$（$\text{K}$）を返します（`Nitrogen77K`: `77.35`, `Argon87K`: `87.30`, `CarbonDioxide273K`: `273.15`、`Custom`: 第 4 引数）。
+
+```moonbit
+let t_co2 = @sorption.CarbonDioxide273K.temperature_k() // 273.15 K
+```
+
+---
+
+### 等温線構築・パース・ヒステリシス分離
+
+#### `Isotherm::new`
+
+```moonbit
+pub fn Isotherm::new(
+  rel_pressure : Array[Double],
+  quantity_mmol_g : Array[Double],
+  adsorbate~ : Adsorbate = Nitrogen77K,
+  branch? : IsothermBranch,
+  monotonic_tol~ : Double = 1.0e-4,
+) -> Isotherm raise SorptionError
+```
+
+相対圧 $p/p_0 \in [0, 1]$ と吸着量（$\text{mmol/g}$）から検証済みの**単一ブランチ** `Isotherm` を構築します。
+
+| パラメータ | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `rel_pressure` | `Array[Double]` | 必須 | 相対圧配列 $p/p_0 \in [0, 1]$（2 点以上）。 |
+| `quantity_mmol_g` | `Array[Double]` | 必須 | 非負の吸着量配列（$\text{mmol/g}$、`rel_pressure` と同長）。 |
+| `adsorbate` | `Adsorbate` | `Nitrogen77K` | 吸着質物性。 |
+| `branch` | `IsothermBranch?` | `None` | 明示的ブランチ指定（省略時は単調性から自動判定）。 |
+| `monotonic_tol` | `Double` | `1.0e-4` | 圧力トランスデューサの微小ジッター許容幅（$\ge 0$）。許容範囲内の揺らぎを容認したうえで昇順に正規化します。 |
+
+<Aside type="caution" title="単一ブランチ単調性チェックとジッター許容">
+  吸着＋脱着ヒステリシスループが誤って単一配列に混在・交互配列されることを防ぐため、`Isotherm::new` は入力列の累積最大値・最小値（`run_max`, `run_min`）を追跡します。
+  - **自動判定（`branch` 省略時）:** 非減少列（$p_i \ge \text{run\_max} - \text{monotonic\_tol}$）は `Adsorption`、非増加列（$p_i \le \text{run\_min} + \text{monotonic\_tol}$）は `Desorption` と判定して昇順に正規化します。両方向に `monotonic_tol` を超える反転がある場合は `InvalidIsotherm` を送出します。
+  - **明示指定時:** `Adsorption` は `monotonic_tol` を超える減少を、`Desorption` は `monotonic_tol` を超える増加を拒否します。
+  - 吸脱着の完全ループを扱う場合は、先に `split_isotherm_branches` で分離してください。
+</Aside>
+
+```moonbit
+let iso = @sorption.Isotherm::new(
+  [0.05, 0.10, 0.20, 0.30],
+  [3.5, 4.1, 4.9, 5.7],
+  adsorbate=@sorption.Nitrogen77K,
+  branch=@sorption.Adsorption,
+  monotonic_tol=1.0e-4,
+)
+```
+
+#### `Isotherm::from_cm3_stp_g`
+
+```moonbit
+pub fn Isotherm::from_cm3_stp_g(
+  rel_pressure : Array[Double],
+  quantity_cm3_stp_g : Array[Double],
+  adsorbate~ : Adsorbate = Nitrogen77K,
+  branch? : IsothermBranch,
+  monotonic_tol~ : Double = 1.0e-4,
+) -> Isotherm raise SorptionError
+```
+
+$\text{cm}^3\;\text{(STP)/g}$ 単位の吸着体積配列を次式で $\text{mmol/g}$ に換算し、`Isotherm::new` と同一の単調性・ブランチ検証を行って `Isotherm` を構築します。
+
+$$
+n\;(\text{mmol/g}) = V_{\text{STP}}\;(\text{cm}^3/\text{g}) \times \frac{1000.0}{\texttt{STP\_MOLAR\_VOL\_CM3}}
+$$
+
+```moonbit
+// 降順の脱着ブランチ（cm^3 STP / g） -> 自動で Desorption 判定＆昇順正規化
+let des = @sorption.Isotherm::from_cm3_stp_g(
+  [0.99, 0.80, 0.50, 0.10],
+  [224.14, 195.0, 128.0, 22.414],
+)
+```
+
+#### `split_isotherm_branches`
+
+```moonbit
+pub fn split_isotherm_branches(
+  p_rel : Array[Double],
+  uptake : Array[Double],
+  adsorbate~ : Adsorbate = Nitrogen77K,
+  monotonic_tol~ : Double = 1.0e-4,
+) -> (Isotherm, Isotherm) raise SorptionError
+```
+
+ピーク相対圧まで上昇（吸着）し、そこから下降（脱着）する完全なヒステリシスループ `(p_rel, uptake)`（$\text{mmol/g}$）を、検証済みの `(adsorption, desorption)` ペアに分離します。
+
+| パラメータ | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `p_rel` | `Array[Double]` | 必須 | 吸脱着ループ全体の相対圧配列（3 点以上、$p/p_0 \in [0, 1]$）。 |
+| `uptake` | `Array[Double]` | 必須 | 対応する非負の吸着量配列（$\text{mmol/g}$）。 |
+| `adsorbate` | `Adsorbate` | `Nitrogen77K` | 両ブランチへ付与する吸着質物性。 |
+| `monotonic_tol` | `Double` | `1.0e-4` | 各ブランチの `Isotherm::new` に渡すジッター許容幅。 |
+
+エッジケース:
+- ピーク圧力点は吸着ブランチの終端かつ脱着ブランチの始端になります（連続する点が $10^{-12}$ 以内で同一ピーク圧力を共有する場合、`peak_first` で吸着を終え `peak_last` から脱着を開始します）。
+- 3 点未満、ピーク圧力が先頭または末尾にある場合、または分離後のどちらかが単調性検証を満たさない場合は `InvalidIsotherm` を送出します。
+
+```moonbit
+let p_loop = [0.05, 0.20, 0.50, 0.80, 0.99, 0.80, 0.50, 0.20]
+let q_loop = [3.2, 4.6, 7.1, 12.4, 15.0, 13.8, 9.5, 4.7]
+let (ads, des) = @sorption.split_isotherm_branches(p_loop, q_loop)
+```
+
+#### `parse_isotherm_xy`
+
+```moonbit
+pub fn parse_isotherm_xy(
+  text : String,
+  adsorbate~ : Adsorbate = Nitrogen77K,
+  is_cm3_stp_g~ : Bool = false,
+  branch? : IsothermBranch,
+  monotonic_tol~ : Double = 1.0e-4,
+) -> Isotherm raise SorptionError
+```
+
+CSV・TSV・セミコロン区切り・空白区切りの 2 列 `(p/p0, quantity)` 単一ブランチ等温線テキストをパースします。空行、コメント行（`#`, `!`, `;`, `//` で始まる行）、および非数値ヘッダ行を自動的にスキップします。
+
+| パラメータ | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `text` | `String` | 必須 | 2 列テキストデータ（3 列目以降は無視されます）。 |
+| `adsorbate` | `Adsorbate` | `Nitrogen77K` | 吸着質物性。 |
+| `is_cm3_stp_g` | `Bool` | `false` | `true` のとき第 2 列を $\text{cm}^3\;\text{(STP)/g}$ として `Isotherm::from_cm3_stp_g` で換算。`false` では $\text{mmol/g}$ として直接解釈。 |
+| `branch` | `IsothermBranch?` | `None` | 明示的ブランチ指定（省略時は自動判定）。 |
+| `monotonic_tol` | `Double` | `1.0e-4` | `Isotherm::new` に渡す単調性ジッター許容幅。 |
+
+```moonbit
+let iso = @sorption.parse_isotherm_xy(
+  "p/p0, n_mmol_g\n0.05, 3.1\n0.15, 4.2\n0.30, 5.4\n",
+  adsorbate=@sorption.Argon87K,
+  is_cm3_stp_g=false,
+)
+```
+
+#### `Isotherm::length`
+
+```moonbit
+pub fn Isotherm::length(self : Isotherm) -> Int32
+```
+
+等温線に含まれるデータ点数を返します。
+
+```moonbit
+let n_pts = iso.length()
+```
+
+#### `Isotherm::quantity_cm3_stp_g`
+
+```moonbit
+pub fn Isotherm::quantity_cm3_stp_g(self : Isotherm) -> Array[Double]
+```
+
+`self.quantity_mmol_g` に `STP_MOLAR_VOL_CM3 / 1000.0`（$22.414$）を乗じ、$\text{cm}^3\;\text{(STP)/g}$ 単位の配列を返します。
+
+```moonbit
+let v_stp = iso.quantity_cm3_stp_g()
+```
+
+#### `Isotherm::liquid_volume_cm3_g`
+
+```moonbit
+pub fn Isotherm::liquid_volume_cm3_g(self : Isotherm) -> Array[Double]
+```
+
+`self.quantity_mmol_g` を液体換算吸着体積（$\text{cm}^3/\text{g}$）へ変換します。
+
+$$
+V_{\text{liq}, i} = n_i \times 10^{-3}\,V_L
+$$
+
+```moonbit
+let v_liq = iso.liquid_volume_cm3_g()
+```
+
+---
+
+### 比表面積・吸着等温線モデル
+
+#### `fit_bet`
+
+```moonbit
+pub fn fit_bet(
+  iso : Isotherm,
+  p_min~ : Double = 0.05,
+  p_max~ : Double = 0.30,
+  auto_rouquerol~ : Bool = true,
+) -> BetResult raise SorptionError
+```
+
+相対圧 $x = p/p_0$ に対して線形化 BET 方程式をフィッティングします。
+
+$$
+\frac{x}{n(1 - x)} = \frac{1}{n_m C} + \frac{C - 1}{n_m C}\,x, \qquad S_{\text{BET}} = n_m \times 10^{-3} N_A \left(\sigma_m \times 10^{-18}\right)
+$$
+
+| パラメータ | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `iso` | `Isotherm` | 必須 | $0 < p/p_0 < 1$ かつ $n > 0$ の点を 2 点以上含む単一ブランチ等温線。 |
+| `p_min` | `Double` | `0.05` | 固定区間フィット時の下限 $p/p_0$（$0 < p_{\min} < p_{\max} < 1$）。 |
+| `p_max` | `Double` | `0.30` | 固定区間フィット時の上限および Rouquerol 自動探索の初期上限。 |
+| `auto_rouquerol` | `Bool` | `true` | 4 基準の ISO 9277 / Rouquerol 自動区間選択を有効化。 |
+
+<Aside type="note" title="ISO 9277 / Rouquerol (2007) 4 基準自動選択（O(n²) Welford 探索）">
+  `auto_rouquerol = true` の場合、オンライン Welford/Chan OLS 更新と $O(1)$ 累積和による基準 2 判定を用いて、内ループでのヒープ確保なしに $O(n^2)$ で全連続区間を探索し、以下の 4 基準をすべて満たす最高スコア区間（`R^2 - 0.02 * eps4 + 1e-5 * count`）を選択します。
+  1. **正の定数:** $C > 0$ かつ $n_m > 0$。
+  2. **Rouquerol 変換の単調増加:** 選択区間内で $n(1 - x)$ が狭義単調増加。
+  3. **単分子層圧力の区間内包含:** $n = n_m$ に対応する内挿相対圧 $p(n_m)$ が $[x_{\text{start}}, x_{\text{end}}]$ に含まれること。
+  4. **理論単分子層圧力との整合:** $1 / (\sqrt{C} + 1)$ と $p(n_m)$ の相対誤差が $20\%$ 以内。
+
+  MOF・ゼオライト・活性炭など $n(1-x)$ が `0.05` 未満で極大をとるミクロ多孔体でも自動的に低圧側へ探索を広げます（まず `p_max` 以下、`p_max < 0.55` なら次に `0.55` 以下で、点数 $\ge 4 \to \ge 3 \to \ge 2$ の優先順で探索）。適合区間が存在しない場合は `[p_min, p_max]` の固定区間へフォールバックし、`rouquerol_passed = false` を返します。
+</Aside>
+
+```moonbit
+let bet_auto = @sorption.fit_bet(iso, auto_rouquerol=true)
+let bet_fixed = @sorption.fit_bet(iso, p_min=0.05, p_max=0.30, auto_rouquerol=false)
+```
+
+#### `fit_langmuir`
+
+```moonbit
+pub fn fit_langmuir(
+  iso : Isotherm,
+  p_min~ : Double = 0.05,
+  p_max~ : Double = 0.35,
+) -> LangmuirResult raise SorptionError
+```
+
+区間 $p_{\min} \le p/p_0 \le p_{\max}$ 上で線形化 Langmuir 単分子層モデルをフィッティングします。
+
+$$
+\frac{x}{n} = \frac{1}{n_m b} + \frac{1}{n_m}\,x \implies n_m = \frac{1}{\text{傾き}}, \quad b = \frac{\text{傾き}}{\text{切片}}
+$$
+
+区間内データ点数が 2 未満、または傾き・切片が 0 以下の場合は `FitFailed` を送出します。
+
+```moonbit
+let lang = @sorption.fit_langmuir(iso, p_min=0.05, p_max=0.35)
+println("S_Langmuir = \{lang.surface_area_m2_g} m^2/g, b = \{lang.b_constant}")
+```
+
+#### `fit_freundlich`
+
+```moonbit
+pub fn fit_freundlich(
+  iso : Isotherm,
+  p_min~ : Double = 0.01,
+  p_max~ : Double = 0.80,
+) -> FreundlichResult raise SorptionError
+```
+
+区間 $p_{\min} \le p/p_0 \le p_{\max}$ 上で両対数線形回帰により Freundlich 経験等温線をフィッティングします。
+
+$$
+n = K_F \left(\frac{p}{p_0}\right)^{1/n_F} \iff \ln n = \ln K_F + \frac{1}{n_F} \ln\!\left(\frac{p}{p_0}\right)
+$$
+
+```moonbit
+let fr = @sorption.fit_freundlich(iso, p_min=0.01, p_max=0.80)
+println("K_F = \{fr.k_f}, 1/n_F = \{fr.n_inv}, R^2 = \{fr.r_squared}")
+```
+
+#### `fit_sips`
+
+```moonbit
+pub fn fit_sips(
+  iso : Isotherm,
+  p_min~ : Double = 0.001,
+  p_max~ : Double = 0.90,
+) -> SipsResult raise SorptionError
+```
+
+区間 $p_{\min} \le p/p_0 \le p_{\max}$ 上で 3 パラメータの非線形 **Sips（Langmuir–Freundlich）** 等温線をマルチスタート制約付き Levenberg–Marquardt 法（`@fit.fit_array`）でフィッティングします。
+
+$$
+q(x) = q_{\max}\,\frac{(K_s\,x)^{n_s}}{1 + (K_s\,x)^{n_s}}
+$$
+
+実装上の仕様・エッジケース:
+- 区間内に少なくとも **3 点** が必要です（3 点未満では `FitFailed`）。
+- 初期値 `q_max`, `k_s` を `fit_langmuir`（失敗時は半飽和点）から自動推定し、$n_s \in \{1.0, 0.6, 1.8\}$ の 3 初期値から制約付き最適化（$q_{\max} \in [10^{-9}, 10^6 q_{\max,\text{obs}}]$, $K_s \in [10^{-9}, 10^9]$, $n_s \in [0.05, 10.0]$）を実行して最小 $\chi^2$ 解を採用します。
+
+```moonbit
+let sips = @sorption.fit_sips(iso, p_min=0.001, p_max=0.90)
+println("q_max = \{sips.q_max_mmol_g} mmol/g, K_s = \{sips.k_s}, n_s = \{sips.n_s}")
+```
+
+---
+
+### 吸着層厚さ・t-プロット・BJH・DR・Gurvich 解析
+
+#### `statistical_thickness_nm`
+
+```moonbit
+pub fn statistical_thickness_nm(
+  rel_pressure : Double,
+  model~ : ThicknessModel = HarkinsJura,
+) -> Double raise SorptionError
+```
+
+相対圧 `rel_pressure`（$0 < p/p_0 < 1$）における統計的多分子層吸着厚さ $t$（$\text{nm}$）を `HarkinsJura`（デフォルト）または `Halsey` モデルで算出します。範囲外または非有限値では `InvalidParameter` を送出します。
+
+```moonbit
+let t_hj = @sorption.statistical_thickness_nm(0.50, model=@sorption.HarkinsJura)
+let t_hs = @sorption.statistical_thickness_nm(0.50, model=@sorption.Halsey)
+```
+
+#### `analyze_t_plot`
+
+```moonbit
+pub fn analyze_t_plot(
+  iso : Isotherm,
+  t_min_nm~ : Double = 0.35,
+  t_max_nm~ : Double = 0.50,
+  model~ : ThicknessModel = HarkinsJura,
+) -> TPlotResult raise SorptionError
+```
+
+Lippens & de Boer **$t$-プロット解析**を実行し、`t_min_nm <= t <= t_max_nm` の範囲で液体換算吸着体積 $V_{\text{liq}} = n \times 10^{-3} V_L$（$\text{cm}^3/\text{g}$）を統計厚さ $t$（$\text{nm}$）に対して直線回帰します。
+
+$$
+V_{\text{liq}}(t) = V_{\text{micro}} + 10^{-3}\,S_{\text{ext}}\,t
+$$
+
+切片からミクロ細孔容積 $V_{\text{micro}}$（$\text{cm}^3/\text{g}$）、`1000.0 * slope` から外表面積 $S_{\text{ext}}$（$\text{m}^2/\text{g}$）を得ます。
+
+```moonbit
+let tp = @sorption.analyze_t_plot(
+  iso,
+  t_min_nm=0.35,
+  t_max_nm=0.50,
+  model=@sorption.HarkinsJura,
+)
+```
+
+#### `kelvin_radius_nm`
+
+```moonbit
+pub fn kelvin_radius_nm(
+  rel_pressure : Double,
+  adsorbate~ : Adsorbate = Nitrogen77K,
+) -> Double raise SorptionError
+```
+
+相対圧 `rel_pressure`（$0 < p/p_0 < 1$）における半球状メニスカスの円筒 Kelvin コア半径 $r_K$（$\text{nm}$）を算出します。
+
+$$
+r_K\;(\text{nm}) = -\frac{2\,\gamma\,V_L \times 10^3}{R\,T\,\ln(p / p_0)}
+$$
+
+```moonbit
+let rk = @sorption.kelvin_radius_nm(0.75, adsorbate=@sorption.Nitrogen77K)
+```
+
+#### `bjh_pore_distribution`
+
+```moonbit
+pub fn bjh_pore_distribution(
+  iso : Isotherm,
+  p_min~ : Double = 0.35,
+  p_max~ : Double = 0.995,
+  model~ : ThicknessModel = HarkinsJura,
+) -> BjhResult raise SorptionError
+```
+
+区間 `[p_min, p_max]` 上で厳密な円筒吸着膜薄化補正を含む **BJH（Barrett–Joyner–Halenda）** メソ細孔径分布を **$O(n)$** 時間で計算します。
+
+| パラメータ | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `iso` | `Isotherm` | 必須 | 毛管凝縮領域を含む単一ブランチ等温線（通常は脱着または吸着ブランチ）。 |
+| `p_min` | `Double` | `0.35` | 下限相対圧（$0 < p_{\min} < p_{\max} < 1$）。 |
+| `p_max` | `Double` | `0.995` | 上限相対圧。 |
+| `model` | `ThicknessModel` | `HarkinsJura` | 統計厚さ相関 $t(p/p_0)$。 |
+
+最大相対圧側から降順（大きい細孔から順に空になる方向）に円筒細孔半径 $r_p = r_K + t(p/p_0)$ をたどり、既脱着細孔群 $j < i$ の吸着膜薄化脱着量を差し引きます。
+
+$$
+V_{p,i} = Q_i\left(\Delta V_i - 10^{-3}\,\Delta t_i \sum_{j < i} c_{j,i}\,A_{p,j}\right), \qquad Q_i = \left(\frac{\bar{r}_{p,i}}{\bar{r}_{K,i} + \Delta t_i / 2}\right)^2, \qquad c_{j,i} = \frac{\bar{r}_{p,j} - \bar{t}_i}{\bar{r}_{p,j}}
+$$
+
+相対圧が狭義単調減少するため全ステップで $\bar{r}_{p,j} > \bar{t}_i$ が無条件に成り立ち、2 本の累積変数を用いて各ステップ $O(1)$ で厳密和を評価します。
+
+$$
+\sum_{j < i} c_{j,i}\,A_{p,j} = \left(\sum_{j < i} A_{p,j}\right) - \bar{t}_i \left(\sum_{j < i} \frac{A_{p,j}}{\bar{r}_{p,j}}\right)
+$$
+
+負のステップ容積は `0.0` にクランプされ、細孔壁面積は $A_{p,i} = 2000\,V_{p,i} / \bar{r}_{p,i}$ で積算されます。重複圧力（差 $\le 10^{-14}$）は事前に整理され、出力配列は `pore_diameter_nm` の**昇順**に並べ替えて返されます。
+
+```moonbit
+let bjh = @sorption.bjh_pore_distribution(
+  iso,
+  p_min=0.35,
+  p_max=0.995,
+  model=@sorption.HarkinsJura,
+)
+println("V_BJH = \{bjh.total_pore_volume_cm3_g} cm^3/g, A_BJH = \{bjh.total_pore_area_m2_g} m^2/g")
+```
+
+#### `fit_dubinin_radushkevich`
+
+```moonbit
+pub fn fit_dubinin_radushkevich(
+  iso : Isotherm,
+  p_min~ : Double = 1.0e-5,
+  p_max~ : Double = 0.05,
+  beta_affinity~ : Double = 0.33,
+) -> DrResult raise SorptionError
+```
+
+低相対圧区間 $p_{\min} \le p/p_0 \le p_{\max}$ で **Dubinin–Radushkevich（DR）** ミクロ細孔充填式を回帰します。
+
+$$
+\ln V_{\text{liq}} = \ln V_0 - \left(\frac{R T}{\beta E_0}\right)^2 \ln^2\!\left(\frac{p_0}{p}\right)
+$$
+
+| パラメータ | 型 | デフォルト | 説明 |
+| :--- | :--- | :--- | :--- |
+| `iso` | `Isotherm` | 必須 | `[p_min, p_max]` 内に 2 点以上を含む等温線。 |
+| `p_min` | `Double` | `1.0e-5` | 下限相対圧。 |
+| `p_max` | `Double` | `0.05` | 上限相対圧。 |
+| `beta_affinity` | `Double` | `0.33` | ベンゼン基準の親和係数 $\beta > 0$（$\text{N}_2$: `0.33`, $\text{CO}_2$: `0.35`）。 |
+
+切片からミクロ細孔容積 $V_0 = \exp(\text{切片})$（$\text{cm}^3/\text{g}$）、傾きから特性吸着エネルギー $E_0 = \dfrac{10^{-3} R T}{\beta \sqrt{-\text{傾き}}}$（$\text{kJ/mol}$）を求めます。傾きが非負の場合は `FitFailed` を送出します。
+
+```moonbit
+let dr = @sorption.fit_dubinin_radushkevich(
+  iso,
+  p_min=1.0e-5,
+  p_max=0.05,
+  beta_affinity=0.33,
+)
+println("V0 = \{dr.micropore_volume_cm3_g} cm^3/g, E0 = \{dr.characteristic_energy_kj_mol} kJ/mol")
+```
+
+#### `total_pore_volume_gurvich`
+
+```moonbit
+pub fn total_pore_volume_gurvich(
+  iso : Isotherm,
+  p_ref~ : Double = 0.99,
+) -> Double raise SorptionError
+```
+
+参照相対圧 `p_ref`（通常 `0.95`〜`0.99`）における吸着量を線形内挿し、**Gurvich 則**により液体換算全細孔容積 $V_{\text{tot}}$（$\text{cm}^3/\text{g}$）を算出します。
+
+$$
+V_{\text{tot}} = n(p_{\text{ref}}) \times 10^{-3}\,V_L
+$$
+
+`p_ref` が $(0, 1)$ 外なら `InvalidParameter`、等温線の測定相対圧範囲外なら `FitFailed` を送出します。
+
+```moonbit
+let v_tot = @sorption.total_pore_volume_gurvich(iso, p_ref=0.99)
+```
+
+<Aside type="tip" title="等温線・BJH 細孔分布の可視化">
+  `@plot.render_isotherm_svg(iso, bet=bet)` で BET 解析区間ハイライト付きの物理吸着等温線を、`@plot.render_bjh_svg(bjh)` で BJH 細孔径分布（$\mathrm{d}V/\mathrm{d}d$・累積容積）を論文品質 SVG として出力できます。
+</Aside>

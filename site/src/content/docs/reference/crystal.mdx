@@ -1,6 +1,6 @@
 ---
 title: crystal — Space Groups, Wyckoff, ADP & DFT I/O
-description: Exhaustive language-reference API documentation for ks250206/moonMatlib/crystal covering all 23 structs/enums, CrystalError, 130 functions and methods, 230 space groups (530 ITC settings), 3,467 Wyckoff positions, anisotropic ADPs, Niggli reduction, P1 symmetry detection, crystal chemistry, and CIF/POSCAR/QE/EXTXYZ I/O.
+description: Exhaustive language-reference API documentation for ks250206/moonMatlib/crystal covering all 23 structs/enums, CrystalError, 132 functions and methods, 230 space groups (530 ITC settings), 3,467 Wyckoff positions, anisotropic ADPs, Niggli reduction, P1 symmetry detection, crystal chemistry, Composition interop, and CIF/POSCAR/QE/EXTXYZ I/O.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -9,8 +9,8 @@ import { Aside } from '@astrojs/starlight/components';
 
 - **Package:** `ks250206/moonMatlib/crystal`
 - **Conventional alias:** `@crystal`
-- **Core dependencies:** `ks250206/moonScienceCore` (`matrix`, `linalg`, `spatial`), `moonbitlang/x/rational`
-- **Public surface:** 23 structs/enums, 1 error type (`CrystalError`), 1 package constant (`spacegroup_table`), 130 functions and methods (plus `Add`, `Sub`, `Neg` trait implementations on `Vec3`)
+- **Core dependencies:** `ks250206/moonMatlib/composition`, `ks250206/moonScienceCore` (`matrix`, `linalg`, `spatial`), `moonbitlang/x/rational`
+- **Public surface:** 23 structs/enums, 1 error type (`CrystalError`), 1 package constant (`spacegroup_table`), 132 functions and methods (plus `Add`, `Sub`, `Neg` trait implementations on `Vec3`)
 
 ### Target & OS Support
 
@@ -1255,6 +1255,7 @@ pub fn CrystalStructure::expanded_sites(self : CrystalStructure, tol~ : Double =
 pub fn CrystalStructure::validate_occupancies(self : CrystalStructure, tol~ : Double = 1.0e-4) -> Unit raise CrystalError
 pub fn CrystalStructure::num_sites(self : CrystalStructure, tol~ : Double = 1.0e-4) -> Int32
 pub fn CrystalStructure::unit_cell_composition(self : CrystalStructure, tol~ : Double = 1.0e-4) -> Map[String, Double]
+pub fn CrystalStructure::composition(self : CrystalStructure, tol~ : Double = 1.0e-4) -> @composition.Composition raise CrystalError
 pub fn CrystalStructure::unit_cell_molar_mass(self : CrystalStructure, tol~ : Double = 1.0e-4) -> Double
 pub fn CrystalStructure::density_g_cm3(self : CrystalStructure, tol~ : Double = 1.0e-4) -> Double
 
@@ -1282,6 +1283,7 @@ pub fn CrystalStructure::coordination_number(
   - **Orbit-level disorder merging:** Distinct asymmetric-unit entries landing on the same symmetry orbit position are merged into a single mixed-occupancy site with occupancy-weighted `b_iso` and blended/transformed `aniso_u`.
 - `validate_occupancies(tol~)` — Verifies that no expanded (or merged disordered) site has total occupancy exceeding `1.0 + 1e-3`; raises `InvalidStructure` if violated.
 - `num_sites(tol~)`, `unit_cell_composition(tol~)`, `unit_cell_molar_mass(tol~)`, `density_g_cm3(tol~)` — Conventional cell site count, stoichiometry map (element symbol to total occupancy), molar mass ($\text{g/mol}$), and theoretical crystallographic density $\rho = M_{\text{cell}} / (N_A V_{\text{cell}} \times 10^{-24})$ in $\text{g/cm}^3$.
+- `CrystalStructure::composition(tol~)` *(new in v0.2.0)* — Converts the expanded unit-cell stoichiometry (`unit_cell_composition(tol~)`) directly into a typed `@composition.Composition` (from `ks250206/moonMatlib/composition`) for seamless interop with formula formatting, oxidation-state inference, Magpie/HEA descriptors, precursor batching, thermodynamic phase diagrams, and discovery featurizers. Raises `InvalidStructure` if the structure has no positively occupied sites or invalid stoichiometry, and `InvalidElement` if an element symbol cannot be resolved.
 - `neighbors(site_index, radius, tol~)` / `coordination_number(site_index, radius, tol~)` — Finds all periodic neighbors within `radius` ($\text{\AA}$), sorted by ascending distance (using `ks250206/moonScienceCore/spatial` periodic acceleration for orthogonal cells when `radius < min(a, b, c) / 2`, and exact reciprocal-bounded periodic image search for general triclinic cells).
 
 ```moonbit
@@ -1297,12 +1299,14 @@ let solid_soln = @crystal.CrystalStructure::new("Mg0.75Ni0.25O", lat, sg, [cat, 
 solid_soln.validate_occupancies()
 let sites = solid_soln.expanded_sites()
 let n_tot = solid_soln.num_sites()                 // 8
-let comp = solid_soln.unit_cell_composition()      // {"Mg": 3.0, "Ni": 1.0, "O": 4.0}
+let comp_map = solid_soln.unit_cell_composition()  // {"Mg": 3.0, "Ni": 1.0, "O": 4.0}
+let comp = solid_soln.composition()                // @composition.Composition (Mg3NiO4)
+let (red_comp, z_formula) = comp.reduced_composition()
 let mw = solid_soln.unit_cell_molar_mass()
 let rho = solid_soln.density_g_cm3()
 let nbrs = solid_soln.neighbors(0, 2.5)
 let cn = solid_soln.coordination_number(0, 2.5)    // 6
-println("occ=\{cat.total_occupancy()}, sites=\{n_tot}, mw=\{mw}, rho=\{rho}, CN=\{cn}, nbrs=\{nbrs.length()}")
+println("occ=\{cat.total_occupancy()}, sites=\{n_tot}, formula=\{red_comp.hill_formula()} (Z=\{z_formula}), mw=\{mw}, rho=\{rho}, CN=\{cn}, nbrs=\{nbrs.length()}")
 ```
 
 ---

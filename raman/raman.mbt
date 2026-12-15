@@ -330,7 +330,9 @@ pub fn estimate_baseline_snip(
   if count_transform {
     for v in spec.intensity {
       if v < 0.0 {
-        raise FitFailed("SNIP count_transform requires non-negative intensities")
+        raise FitFailed(
+          "SNIP count_transform requires non-negative intensities",
+        )
       }
     }
   }
@@ -768,13 +770,19 @@ pub fn fit_raman(
     res
   }
 
+  // Use 1e-10 tolerances (matching moonScienceCore LM defaults): the finite-difference
+  // Jacobian (step ~1e-7 * scale) has a cosine-gradient noise floor near ~1.5e-8 on
+  // non-zero-residual (e.g. AsLS baseline-subtracted) spectra, and LM evaluates
+  // `cos_grad <= gtol * 1e4` at step-tolerance exit. Tighter gtol=1e-12 places that
+  // threshold (1e-8) below the finite-difference floor, whereas gtol=1e-10 (1e-6)
+  // reliably signals convergence while preserving sub-0.01 cm^-1 peak-center accuracy.
   let fit = @fit.fit_array(
     params,
     residual_fn,
     max_iter=400,
-    ftol=1.0e-14,
-    xtol=1.0e-12,
-    gtol=1.0e-12,
+    ftol=1.0e-10,
+    xtol=1.0e-10,
+    gtol=1.0e-10,
   ) catch {
     e => raise FitFailed("Raman peak fit failed: \{e}")
   }

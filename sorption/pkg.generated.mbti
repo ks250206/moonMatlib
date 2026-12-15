@@ -1,0 +1,152 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "ks250206/moonMatlib/sorption"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const AVOGADRO : Double = 6.02214076e23
+
+pub const GAS_CONSTANT : Double = 8.31446261815324
+
+pub const STP_MOLAR_VOL_CM3 : Double = 22414.0
+
+pub fn analyze_t_plot(Isotherm, t_min_nm? : Double, t_max_nm? : Double, model? : ThicknessModel) -> TPlotResult raise SorptionError
+
+pub fn bjh_pore_distribution(Isotherm, p_min? : Double, p_max? : Double, model? : ThicknessModel) -> BjhResult raise SorptionError
+
+pub fn fit_bet(Isotherm, p_min? : Double, p_max? : Double, auto_rouquerol? : Bool) -> BetResult raise SorptionError
+
+pub fn fit_dubinin_radushkevich(Isotherm, p_min? : Double, p_max? : Double, beta_affinity? : Double) -> DrResult raise SorptionError
+
+pub fn fit_freundlich(Isotherm, p_min? : Double, p_max? : Double) -> FreundlichResult raise SorptionError
+
+pub fn fit_langmuir(Isotherm, p_min? : Double, p_max? : Double) -> LangmuirResult raise SorptionError
+
+pub fn fit_sips(Isotherm, p_min? : Double, p_max? : Double) -> SipsResult raise SorptionError
+
+pub fn kelvin_radius_nm(Double, adsorbate? : Adsorbate) -> Double raise SorptionError
+
+pub fn parse_isotherm_xy(String, adsorbate? : Adsorbate, is_cm3_stp_g? : Bool, branch? : IsothermBranch, monotonic_tol? : Double) -> Isotherm raise SorptionError
+
+pub fn split_isotherm_branches(Array[Double], Array[Double], adsorbate? : Adsorbate, monotonic_tol? : Double) -> (Isotherm, Isotherm) raise SorptionError
+
+pub fn statistical_thickness_nm(Double, model? : ThicknessModel) -> Double raise SorptionError
+
+pub fn total_pore_volume_gurvich(Isotherm, p_ref? : Double) -> Double raise SorptionError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror SorptionError {
+  InvalidIsotherm(String)
+  InvalidParameter(String)
+  FitFailed(String)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Adsorbate {
+  Nitrogen77K
+  Argon87K
+  CarbonDioxide273K
+  Custom(Double, Double, Double, Double)
+}
+pub fn Adsorbate::cross_section_nm2(Self) -> Double
+pub fn Adsorbate::liquid_molar_vol_cm3_mol(Self) -> Double
+pub fn Adsorbate::surface_tension_n_m(Self) -> Double
+pub fn Adsorbate::temperature_k(Self) -> Double
+
+#derive(@debug.Debug)
+pub(all) struct BetResult {
+  surface_area_m2_g : Double
+  monolayer_mmol_g : Double
+  c_constant : Double
+  p_min : Double
+  p_max : Double
+  r_squared : Double
+  rouquerol_passed : Bool
+  p_nm : Double
+  bet_x : Array[Double]
+  bet_y : Array[Double]
+}
+
+#derive(@debug.Debug)
+pub(all) struct BjhResult {
+  pore_diameter_nm : Array[Double]
+  dv_dd_cm3_g_nm : Array[Double]
+  dv_dlogd_cm3_g : Array[Double]
+  cumulative_volume_cm3_g : Array[Double]
+  total_pore_volume_cm3_g : Double
+  mean_pore_diameter_nm : Double
+  total_pore_area_m2_g : Double
+}
+
+#derive(@debug.Debug)
+pub(all) struct DrResult {
+  micropore_volume_cm3_g : Double
+  characteristic_energy_kj_mol : Double
+  r_squared : Double
+}
+
+#derive(@debug.Debug)
+pub struct FreundlichResult {
+  k_f : Double
+  n_inv : Double
+  r_squared : Double
+}
+
+#derive(@debug.Debug)
+pub(all) struct Isotherm {
+  rel_pressure : Array[Double]
+  quantity_mmol_g : Array[Double]
+  adsorbate : Adsorbate
+  branch : IsothermBranch
+}
+pub fn Isotherm::from_cm3_stp_g(Array[Double], Array[Double], adsorbate? : Adsorbate, branch? : IsothermBranch, monotonic_tol? : Double) -> Self raise SorptionError
+pub fn Isotherm::length(Self) -> Int32
+pub fn Isotherm::liquid_volume_cm3_g(Self) -> Array[Double]
+pub fn Isotherm::new(Array[Double], Array[Double], adsorbate? : Adsorbate, branch? : IsothermBranch, monotonic_tol? : Double) -> Self raise SorptionError
+pub fn Isotherm::quantity_cm3_stp_g(Self) -> Array[Double]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum IsothermBranch {
+  Adsorption
+  Desorption
+}
+
+#derive(@debug.Debug)
+pub(all) struct LangmuirResult {
+  surface_area_m2_g : Double
+  monolayer_mmol_g : Double
+  b_constant : Double
+  r_squared : Double
+}
+
+#derive(@debug.Debug)
+pub struct SipsResult {
+  q_max_mmol_g : Double
+  k_s : Double
+  n_s : Double
+  r_squared : Double
+  converged : Bool
+}
+
+#derive(@debug.Debug)
+pub(all) struct TPlotResult {
+  t_nm : Array[Double]
+  liquid_vol_cm3_g : Array[Double]
+  micropore_volume_cm3_g : Double
+  external_surface_area_m2_g : Double
+  r_squared : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ThicknessModel {
+  HarkinsJura
+  Halsey
+}
+
+// Type aliases
+
+// Traits

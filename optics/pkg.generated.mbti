@@ -1,0 +1,125 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "ks250206/moonMatlib/optics"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const HC_EV_NM : Double = 1239.8419843320026
+
+pub fn absorption_coeff_cm1(Double, Double) -> Double raise OpticsError
+
+pub fn cauchy_n(Double, Double, Double, c_um4? : Double) -> Double raise OpticsError
+
+pub fn drude_epsilon(Double, Double, Double, Double) -> (Double, Double)
+
+pub fn epsilon_to_nk(Double, Double) -> (Double, Double)
+
+pub fn ev_to_wavelength_nm(Double) -> Double raise OpticsError
+
+pub fn fit_tauc_bandgap(Array[Double], Array[Double], transition? : TaucTransition, e_min_ev? : Double, e_max_ev? : Double) -> TaucResult raise OpticsError
+
+pub fn fit_tmm_thickness(Array[Double], Array[Double], Double, Double, Array[OpticalLayer], Double, substrate_k? : Double, refine_mask? : Array[Bool], min_thickness_nm? : Double, max_thickness_nm? : Double) -> TmmFitResult raise OpticsError
+
+pub fn fit_urbach_tail(Array[Double], Array[Double], Double, Double) -> UrbachResult raise OpticsError
+
+pub fn kramers_kronig_eps2_to_eps1(Array[Double], Array[Double], eps_inf? : Double) -> Array[Double] raise OpticsError
+
+pub fn kramers_kronig_k_to_n(Array[Double], Array[Double], n_inf? : Double) -> Array[Double] raise OpticsError
+
+pub fn kubelka_munk(Array[Double]) -> Array[Double] raise OpticsError
+
+pub fn lorentz_oscillator_epsilon(Double, Double, Double, Double, Double) -> (Double, Double)
+
+pub fn nk_to_epsilon(Double, Double) -> (Double, Double)
+
+pub fn parse_uvvis_xy(String) -> (Array[Double], Array[Double]) raise OpticsError
+
+pub fn sellmeier_n(Double, Array[Double], Array[Double]) -> Double raise OpticsError
+
+pub fn simulate_tmm_single(Double, Double, Double, Array[OpticalLayer], Double, substrate_k? : Double) -> TmmPointResult raise OpticsError
+
+pub fn simulate_tmm_spectrum(Array[Double], Double, Double, Array[OpticalLayer], Double, substrate_k? : Double) -> Array[TmmPointResult] raise OpticsError
+
+pub fn tauc_lorentz_eps2(Double, Double, Double, Double, Double) -> Double
+
+pub fn transmittance_to_absorbance(Double) -> Double raise OpticsError
+
+pub fn wavelength_nm_to_ev(Double) -> Double raise OpticsError
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror OpticsError {
+  InvalidSpectrum(String)
+  InvalidParameter(String)
+  FitFailed(String)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct OpticalLayer {
+  name : String
+  thickness_nm : Double
+  n : Double
+  k : Double
+}
+pub fn OpticalLayer::new(String, Double, Double, k? : Double) -> Self raise OpticsError
+
+#derive(@debug.Debug)
+pub(all) struct TaucResult {
+  transition : TaucTransition
+  energy_ev : Array[Double]
+  tauc_y : Array[Double]
+  bandgap_ev : Double
+  bandgap_esd_ev : Double
+  slope : Double
+  intercept : Double
+  fit_e_min_ev : Double
+  fit_e_max_ev : Double
+  r_squared : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TaucTransition {
+  DirectAllowed
+  IndirectAllowed
+  DirectForbidden
+  IndirectForbidden
+}
+
+#derive(@debug.Debug)
+pub(all) struct TmmFitResult {
+  layers : Array[OpticalLayer]
+  thickness_esds_nm : Array[Double]
+  r_calc : Array[Double]
+  rmse : Double
+  r_squared : Double
+  converged : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TmmPointResult {
+  wavelength_nm : Double
+  r_s : Double
+  r_p : Double
+  r_unpol : Double
+  t_s : Double
+  t_p : Double
+  t_unpol : Double
+  a_unpol : Double
+  psi_deg : Double
+  delta_deg : Double
+}
+
+#derive(@debug.Debug)
+pub(all) struct UrbachResult {
+  urbach_energy_mev : Double
+  urbach_esd_mev : Double
+  alpha0 : Double
+  r_squared : Double
+}
+
+// Type aliases
+
+// Traits

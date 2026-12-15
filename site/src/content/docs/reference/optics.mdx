@@ -1,0 +1,820 @@
+---
+title: optics — UV-Vis, Tauc, Dispersion, Kramers-Kronig & Thin-Film TMM
+description: Exhaustive API reference for ks250206/moonMatlib/optics covering UV-Vis absorbance & Beer-Lambert, Kubelka-Munk diffuse reflectance, Tauc bandgap & delta-method ESD, Urbach band-tail energy, complex optical constants, Cauchy/Sellmeier/Drude/Lorentz/Tauc-Lorentz dispersion, O(n log n) Toeplitz+Hankel FFT Kramers-Kronig transforms, Redheffer S-matrix multilayer TMM & spectroscopic ellipsometry (Psi, Delta), multi-start thickness fitting, and XY/CSV parsing.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**Package:** `ks250206/moonMatlib/optics`
+
+The `optics` package provides a pure-MoonBit **optical spectroscopy, dielectric dispersion, Kramers–Kronig, and multilayer thin-film optics** engine: exact SI 2019 wavelength $\leftrightarrow$ photon energy conversion, UV-Vis transmittance/absorbance and Beer–Lambert absorption coefficients, Kubelka–Munk diffuse reflectance, **Tauc optical bandgap regression** (with automatic steepest high-$R^2$ linear absorption-edge window detection and full delta-method ESD), **Urbach exponential band-tail analysis**, cancellation-free $(n, k) \leftrightarrow (\varepsilon_1, \varepsilon_2)$ conversions, **Cauchy, Sellmeier, Drude, Lorentz oscillator, and Jellison–Modine Tauc–Lorentz** dispersion models, exact singularity-subtracted **Kramers–Kronig transforms** (accelerated by an exact $O(n \log n)$ Toeplitz + Hankel FFT on uniform grids with `n >= 64`), overflow-free **Redheffer S-matrix multilayer Transfer-Matrix Method (TMM)** reflectance/transmittance/absorption and **spectroscopic ellipsometry ($\Psi, \Delta$)**, multi-start **inverse thin-film thickness fitting** with cached Parratt recursion, and an experimental UV-Vis XY/CSV/TSV parser.
+
+## Target & OS Support
+
+| Target | Status | Notes |
+| --- | --- | --- |
+| `wasm-gc` | ✅ Supported | Browser / Node.js / Wasmtime |
+| `wasm` (linear) | ✅ Supported | Pure MoonBit |
+| `js` | ✅ Supported | Browser / Node.js / Deno / Bun |
+| `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — pure MoonBit, zero external C FFI |
+
+## Quick Start
+
+```moonbit
+fn main {
+  // 1. Direct-bandgap Tauc analysis (e.g. GaAs / ZnO thin film, E_g = 2.0 eV)
+  let energies = Array::makei(80, fn(i) { 1.4 + i.to_double() * 0.02 })
+  let alpha = Array::makei(80, fn(i) {
+    let e = energies[i]
+    if e <= 2.0 {
+      0.0
+    } else {
+      1.0e4 * (e - 2.0).sqrt() / e
+    }
+  })
+  let tauc = @optics.fit_tauc_bandgap(
+    energies,
+    alpha,
+    transition=@optics.DirectAllowed,
+  ) catch {
+    _ => return
+  }
+  println("E_g = \{tauc.bandgap_ev} +/- \{tauc.bandgap_esd_ev} eV (R^2 = \{tauc.r_squared})")
+
+  // 2. Multilayer TMM simulation & spectroscopic ellipsometry (100 nm SiO2 / Si)
+  let wls = Array::makei(41, fn(i) { 400.0 + i.to_double() * 10.0 })
+  let true_layer = @optics.OpticalLayer::new("SiO2", 120.0, 1.46, k=0.0) catch {
+    _ => return
+  }
+  let sim = @optics.simulate_tmm_spectrum(
+    wls,
+    0.0,
+    1.0,
+    [true_layer],
+    3.88,
+    substrate_k=0.02,
+  ) catch {
+    _ => return
+  }
+  let r_obs = Array::makei(sim.length(), fn(i) { sim[i].r_unpol })
+
+  // 3. Multi-start inverse thickness fitting from an intentionally offset initial guess
+  let guess = @optics.OpticalLayer::new("SiO2", 80.0, 1.46, k=0.0) catch {
+    _ => return
+  }
+  let fit = @optics.fit_tmm_thickness(
+    wls,
+    r_obs,
+    0.0,
+    1.0,
+    [guess],
+    3.88,
+    substrate_k=0.02,
+    min_thickness_nm=10.0,
+    max_thickness_nm=500.0,
+  ) catch {
+    _ => return
+  }
+  println(
+    "Fitted d = \{fit.layers[0].thickness_nm} +/- \{fit.thickness_esds_nm[0]} nm (RMSE = \{fit.rmse})",
+  )
+}
+```
+
+---
+
+## Errors
+
+### `OpticsError`
+
+```moonbit
+pub(all) suberror OpticsError {
+  InvalidSpectrum(String)
+  InvalidParameter(String)
+  FitFailed(String)
+}
+```
+
+| Variant | When Raised |
+| --- | --- |
+| `InvalidSpectrum(String)` | Empty or too-short spectra, mismatched array lengths, non-finite values, non-monotonic or non-positive energy/wavelength axes, diffuse reflectance outside `(0, 1]`, or fewer than 2 numeric rows in `parse_uvvis_xy`. |
+| `InvalidParameter(String)` | Non-positive or non-finite wavelength/energy/transmittance/thickness, invalid incidence angle outside `[0, 90)`, non-positive `ambient_n`, negative or `(0, 0)` optical constants `(n, k)`, negative layer thickness, Sellmeier pole or negative $n^2$, invalid fit energy bounds (`e_min_ev >= e_max_ev`), invalid `refine_mask` length, or initial layer thickness outside `[min_thickness_nm, max_thickness_nm]`. |
+| `FitFailed(String)` | Tauc or Urbach regression cannot locate a valid positive-slope absorption edge or has fewer than 2 valid points inside the fit window, or all multi-start Levenberg–Marquardt thickness fits fail in `fit_tmm_thickness`. |
+
+---
+
+## Constants
+
+| Constant | Type | Value | Unit | Description |
+| --- | --- | --- | --- | --- |
+| `HC_EV_NM` | `Double` | `1239.8419843320026` | $\text{eV}\cdot\text{nm}$ | Exact SI 2019 photon energy–wavelength conversion constant $hc/e$. |
+
+---
+
+## Types Reference
+
+### `TaucTransition`
+
+Electronic optical transition classification determining the Tauc exponent $\gamma$ in $(\alpha E)^{1/\gamma} = B(E - E_g)$.
+
+```moonbit
+pub(all) enum TaucTransition {
+  DirectAllowed
+  IndirectAllowed
+  DirectForbidden
+  IndirectForbidden
+}
+```
+
+| Variant | Exponent $\gamma$ | Transform $y(E) = (\alpha E)^{1/\gamma}$ | Typical Materials |
+| --- | --- | --- | --- |
+| `DirectAllowed` | $1/2$ | $(\alpha E)^2$ | GaAs, ZnO, GaN, halide perovskites, CdTe |
+| `IndirectAllowed` | $2$ | $(\alpha E)^{1/2}$ | c-Si, Ge, $\text{TiO}_2$ (anatase), $\text{BiVO}_4$ |
+| `DirectForbidden` | $3/2$ | $(\alpha E)^{2/3}$ | $\text{Cu}_2\text{O}$, certain transition-metal oxides |
+| `IndirectForbidden` | $3$ | $(\alpha E)^{1/3}$ | Amorphous / disordered indirect-gap semiconductors |
+
+### `TaucResult`
+
+Complete result of Tauc optical bandgap regression returned by `fit_tauc_bandgap`.
+
+```moonbit
+pub(all) struct TaucResult {
+  transition : TaucTransition
+  energy_ev : Array[Double]
+  tauc_y : Array[Double]
+  bandgap_ev : Double
+  bandgap_esd_ev : Double
+  slope : Double
+  intercept : Double
+  fit_e_min_ev : Double
+  fit_e_max_ev : Double
+  r_squared : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `transition` | `TaucTransition` | — | Transition type used for the Tauc power transform. |
+| `energy_ev` | `Array[Double]` | $\text{eV}$ | Strictly ascending photon energy axis normalized from input. |
+| `tauc_y` | `Array[Double]` | $(\text{cm}^{-1}\cdot\text{eV})^{1/\gamma}$ | Transformed Tauc ordinate $y(E) = (\alpha(E) E)^{1/\gamma}$ (`0.0` where $\alpha E \le 0$). |
+| `bandgap_ev` | `Double` | $\text{eV}$ | Extrapolated optical bandgap $E_g = -b / m$. |
+| `bandgap_esd_ev` | `Double` | $\text{eV}$ | Full 1-$\sigma$ delta-method estimated standard deviation of $E_g$. |
+| `slope` | `Double` | $\text{unit}(y)/\text{eV}$ | OLS slope $m > 0$ of the linear absorption-edge fit $y = mE + b$. |
+| `intercept` | `Double` | $\text{unit}(y)$ | OLS intercept $b$. |
+| `fit_e_min_ev` | `Double` | $\text{eV}$ | Lower energy edge of the fitted linear window. |
+| `fit_e_max_ev` | `Double` | $\text{eV}$ | Upper energy edge of the fitted linear window. |
+| `r_squared` | `Double` | dimensionless | Coefficient of determination $R^2$ inside `[fit_e_min_ev, fit_e_max_ev]`. |
+
+### `UrbachResult`
+
+Result of Urbach exponential sub-bandgap absorption tail regression returned by `fit_urbach_tail`.
+
+```moonbit
+pub(all) struct UrbachResult {
+  urbach_energy_mev : Double
+  urbach_esd_mev : Double
+  alpha0 : Double
+  r_squared : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `urbach_energy_mev` | `Double` | $\text{meV}$ | Urbach tail energy $E_u = 1000 / m$ quantifying structural/thermal disorder. |
+| `urbach_esd_mev` | `Double` | $\text{meV}$ | 1-$\sigma$ delta-method uncertainty $\sigma(E_u) = 1000\,\sigma_m / m^2$. |
+| `alpha0` | `Double` | same as input $\alpha$ | Pre-exponential factor $\alpha_0 = \exp(\text{intercept})$. |
+| `r_squared` | `Double` | dimensionless | Coefficient of determination $R^2$ of $\ln \alpha$ vs. $E$. |
+
+### `OpticalLayer`
+
+Single homogeneous thin-film layer in a stratified optical stack (`N = n + ik`).
+
+```moonbit
+pub(all) struct OpticalLayer {
+  name : String
+  thickness_nm : Double
+  n : Double
+  k : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `name` | `String` | — | Layer identifier (e.g., `"SiO2"`, `"TiO2"`, `"Au"`). |
+| `thickness_nm` | `Double` | $\text{nm}$ | Geometric layer thickness $d \ge 0$. |
+| `n` | `Double` | dimensionless | Real refractive index $n \ge 0$. |
+| `k` | `Double` | dimensionless | Extinction coefficient $k \ge 0$ (`n` and `k` cannot both be zero). |
+
+### `TmmPointResult`
+
+Exact multilayer optical reflectance, transmittance, absorption, and spectroscopic ellipsometry angles at a single wavelength.
+
+```moonbit
+pub(all) struct TmmPointResult {
+  wavelength_nm : Double
+  r_s : Double
+  r_p : Double
+  r_unpol : Double
+  t_s : Double
+  t_p : Double
+  t_unpol : Double
+  a_unpol : Double
+  psi_deg : Double
+  delta_deg : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `wavelength_nm` | `Double` | $\text{nm}$ | Evaluated vacuum wavelength $\lambda$. |
+| `r_s` | `Double` | dimensionless | $s$-polarized (TE) power reflectance $R_s = \lvert r_s \rvert^2$. |
+| `r_p` | `Double` | dimensionless | $p$-polarized (TM) power reflectance $R_p = \lvert r_p \rvert^2$. |
+| `r_unpol` | `Double` | dimensionless | Unpolarized reflectance $R_{\text{unpol}} = \tfrac{1}{2}(R_s + R_p)$. |
+| `t_s` | `Double` | dimensionless | $s$-polarized power transmittance $T_s$ into the semi-infinite substrate. |
+| `t_p` | `Double` | dimensionless | $p$-polarized power transmittance $T_p$ into the semi-infinite substrate. |
+| `t_unpol` | `Double` | dimensionless | Unpolarized transmittance $T_{\text{unpol}} = \tfrac{1}{2}(T_s + T_p)$. |
+| `a_unpol` | `Double` | dimensionless | Unpolarized absorptance $A_{\text{unpol}} = 1 - R_{\text{unpol}} - T_{\text{unpol}}$. |
+| `psi_deg` | `Double` | $\text{deg}$ | Ellipsometric amplitude ratio angle $\Psi = \arctan(\lvert r_p / r_s \rvert) \in [0^\circ, 90^\circ]$. |
+| `delta_deg` | `Double` | $\text{deg}$ | Ellipsometric phase difference $\Delta \in (-180^\circ, 180^\circ]$ in the standard Nebraska / Azzam–Bashara instrument convention (bare absorbing substrates yield $\Delta \in (0^\circ, 180^\circ)$). |
+
+### `TmmFitResult`
+
+Result of multi-start inverse multilayer thin-film thickness fitting returned by `fit_tmm_thickness`.
+
+```moonbit
+pub(all) struct TmmFitResult {
+  layers : Array[OpticalLayer]
+  thickness_esds_nm : Array[Double]
+  r_calc : Array[Double]
+  rmse : Double
+  r_squared : Double
+  converged : Bool
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `layers` | `Array[OpticalLayer]` | — | Stack with refined `thickness_nm` values (same order as `initial_layers`). |
+| `thickness_esds_nm` | `Array[Double]` | $\text{nm}$ | 1-$\sigma$ thickness standard errors (`0.0` for fixed layers). |
+| `r_calc` | `Array[Double]` | dimensionless | Best-fit calculated unpolarized reflectance at each input wavelength. |
+| `rmse` | `Double` | dimensionless | Root-mean-square reflectance residual $\sqrt{\frac{1}{N}\sum (R_{\text{obs}} - R_{\text{calc}})^2}$. |
+| `r_squared` | `Double` | dimensionless | Coefficient of determination $R^2$ across `r_obs`. |
+| `converged` | `Bool` | — | Whether the winning Levenberg–Marquardt run satisfied convergence criteria. |
+
+---
+
+## Functions & Methods Reference
+
+### UV-Vis Conversions, Kubelka–Munk, Tauc & Urbach Analysis
+
+#### `wavelength_nm_to_ev`
+
+```moonbit
+pub fn wavelength_nm_to_ev(lambda_nm : Double) -> Double raise OpticsError
+```
+
+Converts vacuum wavelength $\lambda$ ($\text{nm}$) to photon energy $E$ ($\text{eV}$):
+
+$$
+E\;(\text{eV}) = \frac{hc/e}{\lambda\;(\text{nm})} = \frac{1239.8419843320026}{\lambda}
+$$
+
+Raises `InvalidParameter` if `lambda_nm <= 0.0` or non-finite.
+
+```moonbit
+let e_532 = @optics.wavelength_nm_to_ev(532.0) // ~2.3305 eV
+```
+
+#### `ev_to_wavelength_nm`
+
+```moonbit
+pub fn ev_to_wavelength_nm(energy_ev : Double) -> Double raise OpticsError
+```
+
+Converts photon energy $E$ ($\text{eV}$) to vacuum wavelength $\lambda$ ($\text{nm}$): $\lambda = \text{HC\_EV\_NM} / E$. Raises `InvalidParameter` if `energy_ev <= 0.0` or non-finite.
+
+```moonbit
+let wl_si_gap = @optics.ev_to_wavelength_nm(1.12) // ~1107.0 nm
+```
+
+#### `transmittance_to_absorbance`
+
+```moonbit
+pub fn transmittance_to_absorbance(t : Double) -> Double raise OpticsError
+```
+
+Converts fractional linear transmittance $T > 0$ to decadic absorbance:
+
+$$
+A = -\log_{10}(T)
+$$
+
+Raises `InvalidParameter` if `t <= 0.0` or non-finite.
+
+```moonbit
+let abs_val = @optics.transmittance_to_absorbance(0.10) // 1.0
+```
+
+#### `absorption_coeff_cm1`
+
+```moonbit
+pub fn absorption_coeff_cm1(
+  absorbance : Double,
+  thickness_cm : Double,
+) -> Double raise OpticsError
+```
+
+Computes the Naperian **Beer–Lambert** absorption coefficient $\alpha$ ($\text{cm}^{-1}$) from decadic absorbance $A$ and sample thickness $d$ ($\text{cm}$):
+
+$$
+\alpha = \frac{\ln 10}{d}\,A \approx \frac{2.302585}{d}\,A
+$$
+
+Raises `InvalidParameter` if `absorbance` is non-finite or `thickness_cm <= 0.0`.
+
+```moonbit
+let alpha = @optics.absorption_coeff_cm1(0.85, 5.0e-5) // 500 nm thin film
+```
+
+#### `kubelka_munk`
+
+```moonbit
+pub fn kubelka_munk(
+  reflectance : Array[Double],
+) -> Array[Double] raise OpticsError
+```
+
+Evaluates the **Kubelka–Munk** remission function $F(R_\infty)$ (proportional to $\alpha / S$) for diffuse reflectance powder spectra ($0 < R \le 1$):
+
+$$
+F(R) = \frac{(1 - R)^2}{2 R}
+$$
+
+The output can be passed directly in place of `alpha` into `fit_tauc_bandgap` for powder UV-Vis DRS bandgap determination. Raises `InvalidSpectrum` if `reflectance` is empty or contains any value outside `(0, 1]`.
+
+```moonbit
+let f_r = @optics.kubelka_munk([0.92, 0.78, 0.45, 0.18, 0.06])
+```
+
+#### `fit_tauc_bandgap`
+
+```moonbit
+pub fn fit_tauc_bandgap(
+  energy_ev : Array[Double],
+  alpha : Array[Double],
+  transition~ : TaucTransition = DirectAllowed,
+  e_min_ev? : Double,
+  e_max_ev? : Double,
+) -> TaucResult raise OpticsError
+```
+
+Performs **Tauc optical bandgap regression** by forming $y(E) = (\alpha(E)\,E)^{1/\gamma}$, fitting $y = mE + b$ via OLS over the linear absorption edge, and computing the x-intercept bandgap and its exact delta-method 1-$\sigma$ standard deviation:
+
+$$
+E_g = -\frac{b}{m}, \qquad \sigma(E_g) = \frac{s}{|m|} \sqrt{\frac{1}{k} + \frac{(\bar{E} - E_g)^2}{S_{xx}}}
+$$
+
+where $s^2 = \text{SSE}/(k - 2)$ and $S_{xx} = \sum (E_i - \bar{E})^2$. Accepts either strictly ascending or strictly descending `energy_ev` (normalized to ascending internally).
+
+| Parameter | Type | Default | Unit | Description |
+| --- | --- | --- | --- | --- |
+| `energy_ev` | `Array[Double]` | — | $\text{eV}$ | Strictly monotonic positive photon energy axis (`length >= 3`). |
+| `alpha` | `Array[Double]` | — | $\text{cm}^{-1}$ (or $F(R)$) | Absorption coefficient or Kubelka–Munk remission spectrum. |
+| `transition` | `TaucTransition` | `DirectAllowed` | — | Transition type (`DirectAllowed`, `IndirectAllowed`, `DirectForbidden`, `IndirectForbidden`). |
+| `e_min_ev` | `Double?` | `None` | $\text{eV}$ | Optional lower bound of the linear fit window. |
+| `e_max_ev` | `Double?` | `None` | $\text{eV}$ | Optional upper bound of the linear fit window. |
+
+When both `e_min_ev` and `e_max_ev` are omitted, automatically searches the active absorption edge in $O(1)$ per candidate window using prefix sums to select the steepest high-$R^2$ rising linear segment with $0 < E_g < E_{\text{left}}$.
+
+```moonbit
+// Automatic absorption-edge window detection
+let auto_tauc = @optics.fit_tauc_bandgap(
+  energies,
+  alpha,
+  transition=@optics.IndirectAllowed,
+)
+
+// Explicit linear window [2.1, 2.5] eV
+let manual_tauc = @optics.fit_tauc_bandgap(
+  energies,
+  alpha,
+  transition=@optics.DirectAllowed,
+  e_min_ev=2.1,
+  e_max_ev=2.5,
+)
+```
+
+#### `fit_urbach_tail`
+
+```moonbit
+pub fn fit_urbach_tail(
+  energy_ev : Array[Double],
+  alpha : Array[Double],
+  e_min_ev : Double,
+  e_max_ev : Double,
+) -> UrbachResult raise OpticsError
+```
+
+Fits the exponential sub-bandgap **Urbach absorption tail** inside `[e_min_ev, e_max_ev]` across all points with $\alpha > 0$:
+
+$$
+\alpha(E) = \alpha_0 \exp\!\left(\frac{E}{E_u}\right) \quad \Longleftrightarrow \quad \ln \alpha(E) = \ln \alpha_0 + \frac{1}{E_u}\,E
+$$
+
+Returns `urbach_energy_mev` ($1000 / m$), its delta-method ESD `urbach_esd_mev` ($1000\,\sigma_m / m^2$), `alpha0`, and `r_squared`. Raises `InvalidParameter` if `e_min_ev >= e_max_ev`, or `FitFailed` if fewer than 2 points have $\alpha > 0$ or the fitted slope is non-positive.
+
+```moonbit
+let urbach = @optics.fit_urbach_tail(energies, alpha, 1.55, 1.85)
+println("E_u = \{urbach.urbach_energy_mev} +/- \{urbach.urbach_esd_mev} meV")
+```
+
+---
+
+### Complex Optical Constants, Dispersion Models & Kramers–Kronig
+
+#### `nk_to_epsilon`
+
+```moonbit
+pub fn nk_to_epsilon(n : Double, k : Double) -> (Double, Double)
+```
+
+Converts complex refractive index $N = n + ik$ to complex dielectric function $\varepsilon = N^2 = \varepsilon_1 + i\varepsilon_2$:
+
+$$
+\varepsilon_1 = n^2 - k^2, \qquad \varepsilon_2 = 2 n k
+$$
+
+```moonbit
+let (eps1, eps2) = @optics.nk_to_epsilon(3.88, 0.02)
+```
+
+#### `epsilon_to_nk`
+
+```moonbit
+pub fn epsilon_to_nk(eps1 : Double, eps2 : Double) -> (Double, Double)
+```
+
+Converts $(\varepsilon_1, \varepsilon_2)$ back to $(n, k)$ using a cancellation-free, overflow-safe principal square root ($n \ge 0$, $\operatorname{sgn}(k) = \operatorname{sgn}(\varepsilon_2)$):
+
+$$
+\lvert \varepsilon \rvert = \sqrt{\varepsilon_1^2 + \varepsilon_2^2}, \qquad
+\begin{cases}
+n = \sqrt{\frac{1}{2}(\lvert \varepsilon \rvert + \varepsilon_1)},\quad k = \dfrac{\varepsilon_2}{2n} & (\varepsilon_1 \ge 0) \\[6pt]
+\lvert k \rvert = \sqrt{\frac{1}{2}(\lvert \varepsilon \rvert - \varepsilon_1)},\quad n = \dfrac{\lvert \varepsilon_2 \rvert}{2\lvert k \rvert} & (\varepsilon_1 < 0)
+\end{cases}
+$$
+
+Avoids catastrophic cancellation both in weakly absorbing dielectrics ($\varepsilon_1 > 0, \lvert\varepsilon_2\rvert \ll \varepsilon_1$) and noble metals ($\varepsilon_1 < 0, \lvert\varepsilon_2\rvert \ll \lvert\varepsilon_1\rvert$).
+
+```moonbit
+let (n, k) = @optics.epsilon_to_nk(-10.5, 1.2)
+```
+
+#### `cauchy_n`
+
+```moonbit
+pub fn cauchy_n(
+  lambda_nm : Double,
+  a : Double,
+  b_um2 : Double,
+  c_um4~ : Double = 0.0,
+) -> Double raise OpticsError
+```
+
+Evaluates the **Cauchy dispersion relation** for transparent dielectrics ($\lambda_{\mu\text{m}} = \lambda_{\text{nm}} / 1000$):
+
+$$
+n(\lambda) = A + \frac{B}{\lambda_{\mu\text{m}}^2} + \frac{C}{\lambda_{\mu\text{m}}^4}
+$$
+
+Raises `InvalidParameter` if `lambda_nm <= 0.0` or any coefficient is non-finite.
+
+```moonbit
+// Fused silica approximation at 589 nm
+let n_sio2 = @optics.cauchy_n(589.0, 1.4580, 0.00354, c_um4=0.0)
+```
+
+#### `sellmeier_n`
+
+```moonbit
+pub fn sellmeier_n(
+  lambda_nm : Double,
+  b_coeffs : Array[Double],
+  c_um2 : Array[Double],
+) -> Double raise OpticsError
+```
+
+Evaluates the multi-term **Sellmeier dispersion equation** ($\lambda_{\mu\text{m}} = \lambda_{\text{nm}} / 1000$, $C_j$ in $\mu\text{m}^2$):
+
+$$
+n(\lambda) = \sqrt{1 + \sum_{j} \frac{B_j\,\lambda_{\mu\text{m}}^2}{\lambda_{\mu\text{m}}^2 - C_j}}
+$$
+
+Raises `InvalidParameter` if `lambda_nm <= 0.0`, arrays are empty or mismatched, $\lambda_{\mu\text{m}}^2$ coincides with a resonance pole $C_j$, or $n^2 < 0$.
+
+```moonbit
+// BK7 glass 3-term Sellmeier coefficients
+let n_bk7 = @optics.sellmeier_n(
+  587.6,
+  [1.03961212, 0.231792344, 1.01046945],
+  [0.00600069867, 0.0200179144, 103.560653],
+)
+```
+
+#### `drude_epsilon`
+
+```moonbit
+pub fn drude_epsilon(
+  energy_ev : Double,
+  eps_inf : Double,
+  plasma_ev : Double,
+  gamma_ev : Double,
+) -> (Double, Double)
+```
+
+Evaluates the **Drude free-electron dielectric function** for metals, transparent conducting oxides (ITO/AZO), and doped semiconductors:
+
+$$
+\varepsilon(E) = \varepsilon_\infty - \frac{E_p^2}{E^2 + i\Gamma E} = \left(\varepsilon_\infty - \frac{E_p^2}{E^2 + \Gamma^2}\right) + i\,\frac{E_p^2\,\Gamma}{E\,(E^2 + \Gamma^2)}
+$$
+
+```moonbit
+// Gold-like Drude response at 2.0 eV
+let (e1, e2) = @optics.drude_epsilon(2.0, 1.0, 8.95, 0.07)
+```
+
+#### `lorentz_oscillator_epsilon`
+
+```moonbit
+pub fn lorentz_oscillator_epsilon(
+  energy_ev : Double,
+  eps_inf : Double,
+  amp_ev2 : Double,
+  e0_ev : Double,
+  gamma_ev : Double,
+) -> (Double, Double)
+```
+
+Evaluates a damped harmonic **Lorentz oscillator** dielectric function:
+
+$$
+\varepsilon(E) = \varepsilon_\infty + \frac{A}{E_0^2 - E^2 - i\Gamma E} = \left(\varepsilon_\infty + \frac{A\,(E_0^2 - E^2)}{(E_0^2 - E^2)^2 + (\Gamma E)^2}\right) + i\,\frac{A\,\Gamma E}{(E_0^2 - E^2)^2 + (\Gamma E)^2}
+$$
+
+```moonbit
+let (e1, e2) = @optics.lorentz_oscillator_epsilon(3.2, 1.0, 12.0, 3.5, 0.4)
+```
+
+#### `tauc_lorentz_eps2`
+
+```moonbit
+pub fn tauc_lorentz_eps2(
+  energy_ev : Double,
+  amp_ev : Double,
+  e0_ev : Double,
+  c_ev : Double,
+  eg_ev : Double,
+) -> Double
+```
+
+Evaluates the exact **Jellison & Modine (1996) Tauc–Lorentz** imaginary dielectric function $\varepsilon_2(E)$ for amorphous and crystalline semiconductors (strictly zero below the optical gap $E_g$):
+
+$$
+\varepsilon_2(E) = \begin{cases}
+\dfrac{A\,E_0\,C\,(E - E_g)^2}{\left[(E^2 - E_0^2)^2 + C^2 E^2\right]\,E} & E > E_g \text{ and } E > 0 \\[8pt]
+0 & E \le E_g
+\end{cases}
+$$
+
+Pair with `kramers_kronig_eps2_to_eps1` to obtain the corresponding causal $\varepsilon_1(E)$.
+
+```moonbit
+let eps2 = @optics.tauc_lorentz_eps2(3.0, 120.0, 3.8, 1.5, 1.6)
+```
+
+#### `kramers_kronig_eps2_to_eps1`
+
+```moonbit
+pub fn kramers_kronig_eps2_to_eps1(
+  energy_ev : Array[Double],
+  eps2 : Array[Double],
+  eps_inf~ : Double = 1.0,
+) -> Array[Double] raise OpticsError
+```
+
+Computes the real dielectric function $\varepsilon_1(E)$ from $\varepsilon_2(E)$ via the Cauchy principal-value **Kramers–Kronig** dispersion relation using singularity-subtracted trapezoidal quadrature:
+
+$$
+\varepsilon_1(E) = \varepsilon_\infty + \frac{2}{\pi}\,\mathcal{P}\!\int_a^b \frac{E'\,\varepsilon_2(E')}{E'^2 - E^2}\,dE' = \varepsilon_\infty + \frac{2}{\pi}\int_a^b \frac{E'\,\left[\varepsilon_2(E') - \varepsilon_2(E)\right]}{E'^2 - E^2}\,dE' + \frac{\varepsilon_2(E)}{\pi}\ln\left\lvert\frac{b^2 - E^2}{E^2 - a^2}\right\rvert
+$$
+
+- **Exact $O(n \log n)$ FFT acceleration**: On uniform energy grids (relative tolerance `1e-9`) with `n >= 64`, automatically dispatches to an exact **Toeplitz + Hankel FFT convolution** using the partial-fraction decomposition $\dfrac{E_j}{E_j^2 - E_i^2} = \dfrac{1}{2}\!\left(\dfrac{1}{E_j - E_i} + \dfrac{1}{E_j + E_i}\right)$ and 4 zero-padded split-array FFTs (numerically matching the direct $O(n^2)$ sum to machine precision). Falls back to direct $O(n^2)$ quadrature on non-uniform or small grids (`n < 64`).
+- Preserves input axis ordering (accepts both strictly ascending and strictly descending non-negative `energy_ev`, `length >= 3`).
+
+<Aside type="caution" title="Finite-Window Truncation Bias & Endpoint Handling">
+  Because numerical Kramers–Kronig transforms integrate over the finite input spectral range $[a, b]$ rather than $[0, \infty)$, spectral weight outside $[a, b]$ introduces systematic truncation bias near both edges. At $E = a$ and $E = b$ (when $\varepsilon_2 \neq 0$), the logarithmic boundary term is regularized by a one-step extension ($a_{\text{ext}} = \max(0, a - h_0)$ and $b_{\text{ext}} = b + h_{n-1}$) to avoid a logarithmic singularity. For quantitative dispersion, pad the spectral range well beyond the region of interest so that $\varepsilon_2(E)$ decays close to zero at both endpoints, and interpret interior points away from the boundaries.
+</Aside>
+
+```moonbit
+let energies = Array::makei(256, fn(i) { 0.05 + i.to_double() * 0.05 })
+let eps2 = Array::makei(256, fn(i) {
+  @optics.tauc_lorentz_eps2(energies[i], 120.0, 3.8, 1.5, 1.6)
+})
+let eps1 = @optics.kramers_kronig_eps2_to_eps1(energies, eps2, eps_inf=1.0)
+```
+
+#### `kramers_kronig_k_to_n`
+
+```moonbit
+pub fn kramers_kronig_k_to_n(
+  energy_ev : Array[Double],
+  k : Array[Double],
+  n_inf~ : Double = 1.0,
+) -> Array[Double] raise OpticsError
+```
+
+Computes the refractive index $n(E)$ from the extinction coefficient $k(E)$ via the Cauchy principal-value Kramers–Kronig relation:
+
+$$
+n(E) = n_\infty + \frac{2}{\pi}\,\mathcal{P}\!\int_0^\infty \frac{E'\,k(E')}{E'^2 - E^2}\,dE'
+$$
+
+Uses the exact same singularity-subtracted $O(n \log n)$ Toeplitz + Hankel FFT engine (for uniform grids with `n >= 64`) and carries the same finite-window truncation and one-step endpoint regularization caveats as `kramers_kronig_eps2_to_eps1`.
+
+```moonbit
+let n_curve = @optics.kramers_kronig_k_to_n(energies, k_curve, n_inf=1.0)
+```
+
+---
+
+### Multilayer Thin-Film TMM, Spectroscopic Ellipsometry & Thickness Fitting
+
+<Aside type="note" title="Optical & Ellipsometric Sign Conventions">
+  - **Internal propagation**: Uses the $e^{-i\omega t}$ time-harmonic convention with complex refractive index $N = n + ik$ ($k \ge 0$) and vertical wavevector factor $q_j = N_j \cos\theta_j = \sqrt{N_j^2 - n_0^2 \sin^2\theta_0}$ selected on the physical decaying branch $\operatorname{Im}(q_j) \ge 0$.
+  - **Overflow-free Redheffer S-matrix**: Mathematically identical to the $2 \times 2$ characteristic transfer matrix while remaining numerically stable for arbitrarily thick metallic/absorbing layers ($k d / \lambda \gg 1$).
+  - **Ellipsometry ($\Psi, \Delta$)**: Converted to the standard **Nebraska / Azzam–Bashara instrument convention** ($e^{+i\omega t}$, $N = n - ik$, $\rho = r_p / r_s = \tan\Psi\,e^{i\Delta}$), so bare absorbing substrates (e.g., c-Si, Au) yield $\Delta \in (0^\circ, 180^\circ)$ matching commercial VASE / Woollam / Horiba ellipsometers.
+</Aside>
+
+#### `OpticalLayer::new`
+
+```moonbit
+pub fn OpticalLayer::new(
+  name : String,
+  thickness_nm : Double,
+  n : Double,
+  k~ : Double = 0.0,
+) -> OpticalLayer raise OpticsError
+```
+
+Constructs a validated homogeneous thin-film layer. Raises `InvalidParameter` if `thickness_nm < 0.0`, `n < 0.0`, `k < 0.0`, `(n == 0.0 && k == 0.0)`, or any parameter is non-finite.
+
+```moonbit
+let sio2 = @optics.OpticalLayer::new("SiO2", 100.0, 1.46, k=0.0)
+let au = @optics.OpticalLayer::new("Au", 30.0, 0.27, k=2.95)
+```
+
+#### `simulate_tmm_single`
+
+```moonbit
+pub fn simulate_tmm_single(
+  wavelength_nm : Double,
+  angle_inc_deg : Double,
+  ambient_n : Double,
+  layers : Array[OpticalLayer],
+  substrate_n : Double,
+  substrate_k~ : Double = 0.0,
+) -> TmmPointResult raise OpticsError
+```
+
+Simulates exact $s$-, $p$-, and unpolarized reflectance ($R_s, R_p, R_{\text{unpol}}$), transmittance ($T_s, T_p, T_{\text{unpol}}$), absorptance ($A_{\text{unpol}}$), and ellipsometric angles ($\Psi, \Delta$) for an arbitrary stack of `layers` (including `[]` for a bare ambient/substrate Fresnel interface) at a single vacuum wavelength `wavelength_nm`.
+
+| Parameter | Type | Default | Unit | Description |
+| --- | --- | --- | --- | --- |
+| `wavelength_nm` | `Double` | — | $\text{nm}$ | Vacuum wavelength $\lambda > 0$. |
+| `angle_inc_deg` | `Double` | — | $\text{deg}$ | Angle of incidence $\theta_0 \in [0, 90)$. |
+| `ambient_n` | `Double` | — | dimensionless | Lossless ambient refractive index $n_0 > 0$ (e.g., `1.0` for air). |
+| `layers` | `Array[OpticalLayer]` | — | — | Ordered layers from ambient to substrate. |
+| `substrate_n` | `Double` | — | dimensionless | Semi-infinite substrate refractive index $n_s \ge 0$. |
+| `substrate_k` | `Double` | `0.0` | dimensionless | Semi-infinite substrate extinction coefficient $k_s \ge 0$. |
+
+```moonbit
+// Spectroscopic ellipsometry of 100 nm SiO2 on Si at 70 deg, 632.8 nm
+let pt = @optics.simulate_tmm_single(
+  632.8,
+  70.0,
+  1.0,
+  [sio2],
+  3.882,
+  substrate_k=0.019,
+)
+println("Psi = \{pt.psi_deg} deg, Delta = \{pt.delta_deg} deg, R_unpol = \{pt.r_unpol}")
+```
+
+#### `simulate_tmm_spectrum`
+
+```moonbit
+pub fn simulate_tmm_spectrum(
+  wavelengths_nm : Array[Double],
+  angle_inc_deg : Double,
+  ambient_n : Double,
+  layers : Array[OpticalLayer],
+  substrate_n : Double,
+  substrate_k~ : Double = 0.0,
+) -> Array[TmmPointResult] raise OpticsError
+```
+
+Simulates a multilayer spectrum across `wavelengths_nm` (assuming wavelength-independent layer and substrate optical constants) by precomputing all interface Fresnel invariants and layer wavevectors once into an internal stack cache, then running zero-allocation Redheffer S-matrix cascades at every wavelength. Raises `InvalidSpectrum` if `wavelengths_nm` is empty, or `InvalidParameter` for invalid stack parameters or non-positive wavelengths.
+
+```moonbit
+let wls = [400.0, 450.0, 500.0, 550.0, 600.0, 650.0, 700.0]
+let spec = @optics.simulate_tmm_spectrum(
+  wls,
+  0.0,
+  1.0,
+  [sio2],
+  3.88,
+  substrate_k=0.02,
+)
+```
+
+#### `fit_tmm_thickness`
+
+```moonbit
+pub fn fit_tmm_thickness(
+  wavelengths_nm : Array[Double],
+  r_obs : Array[Double],
+  angle_inc_deg : Double,
+  ambient_n : Double,
+  initial_layers : Array[OpticalLayer],
+  substrate_n : Double,
+  substrate_k~ : Double = 0.0,
+  refine_mask~ : Array[Bool] = [],
+  min_thickness_nm~ : Double = 1.0,
+  max_thickness_nm~ : Double = 5000.0,
+) -> TmmFitResult raise OpticsError
+```
+
+Performs inverse fitting of selected thin-film thicknesses ($\text{nm}$) against measured unpolarized reflectance `r_obs(wavelengths_nm)`. To avoid trapping in wrong Fabry–Pérot interference-fringe local minima while remaining fast, `fit_tmm_thickness`:
+1. Precomputes wavelength- and thickness-independent interface Fresnel coefficients and vertical wavevectors once.
+2. Evaluates residuals with an overflow-free, zero-allocation **cached Parratt reflection recursion** (mathematically identical to the Redheffer S-matrix `r_unpol`).
+3. Runs a **multi-start coarse grid search** across `[min_thickness_nm, max_thickness_nm]` (fine + coarse 1D fringe-resolving grid for 1 free layer, $6 \times 6$ grid for 2 free layers, multi-scale search for `>= 3` free layers) and refines the top candidate seeds with bounded Levenberg–Marquardt (`@fit.fit_array`, tolerances `1e-12`, up to `300` iterations), returning the global best-fit solution and 1-$\sigma$ `thickness_esds_nm`.
+
+| Parameter | Type | Default | Unit | Description |
+| --- | --- | --- | --- | --- |
+| `wavelengths_nm` | `Array[Double]` | — | $\text{nm}$ | Positive wavelengths (`length >= 2`). |
+| `r_obs` | `Array[Double]` | — | dimensionless | Measured unpolarized reflectance values matching `wavelengths_nm`. |
+| `angle_inc_deg` | `Double` | — | $\text{deg}$ | Angle of incidence $\theta_0 \in [0, 90)$. |
+| `ambient_n` | `Double` | — | dimensionless | Ambient refractive index $n_0 > 0$. |
+| `initial_layers` | `Array[OpticalLayer]` | — | — | Non-empty stack with initial thickness guesses (refined layers must lie within `[min_thickness_nm, max_thickness_nm]`). |
+| `substrate_n` | `Double` | — | dimensionless | Substrate refractive index $n_s \ge 0$. |
+| `substrate_k` | `Double` | `0.0` | dimensionless | Substrate extinction coefficient $k_s \ge 0$. |
+| `refine_mask` | `Array[Bool]` | `[]` | — | Empty refines all layers; otherwise must match `initial_layers.length()` and refines only `true` entries. |
+| `min_thickness_nm` | `Double` | `1.0` | $\text{nm}$ | Lower thickness bound (`>= 0.0`). |
+| `max_thickness_nm` | `Double` | `5000.0` | $\text{nm}$ | Upper thickness bound (`> min_thickness_nm`). |
+
+```moonbit
+// Fit only the top TiO2 layer while keeping a 100 nm SiO2 underlayer fixed
+let fit = @optics.fit_tmm_thickness(
+  wls,
+  r_obs,
+  0.0,
+  1.0,
+  [
+    @optics.OpticalLayer::new("TiO2", 50.0, 2.40, k=0.0),
+    @optics.OpticalLayer::new("SiO2", 100.0, 1.46, k=0.0),
+  ],
+  3.88,
+  substrate_k=0.02,
+  refine_mask=[true, false],
+  min_thickness_nm=5.0,
+  max_thickness_nm=500.0,
+)
+```
+
+---
+
+### Experimental Data Parser
+
+#### `parse_uvvis_xy`
+
+```moonbit
+pub fn parse_uvvis_xy(
+  text : String,
+) -> (Array[Double], Array[Double]) raise OpticsError
+```
+
+Parses 2-column delimited (`wavelength_nm_or_eV`, `value`) UV-Vis, transmittance, reflectance, or absorbance text from CSV, TSV, semicolon-separated, or whitespace-delimited formats. Automatically skips blank lines, comment lines (`#`, `!`, `;`, `//`), and text header rows, and sorts the returned `(x, y)` arrays in ascending order of the first column. Raises `InvalidSpectrum` if fewer than 2 valid numeric rows are found.
+
+```moonbit
+let raw =
+  #|# UV-Vis transmittance spectrum
+  #|Wavelength_nm, Transmittance
+  #|700.0, 0.912
+  #|550.0, 0.845
+  #|400.0, 0.120
+let (wl_asc, trans) = @optics.parse_uvvis_xy(raw)
+```
+
+<Aside type="tip">
+  Render Tauc optical bandgap plots with the fitted linear absorption-edge extrapolation and $E_g \pm \sigma$ annotation directly via `@plot.render_tauc_svg(tauc)` (or embed them inside multi-panel figures with `TaucPanel`).
+</Aside>

@@ -5,9 +5,9 @@ description: 5分で始める moonMatlib のセットアップ、データ種別
 
 import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
-`moonMatlib` は、結晶構造・回折・反射率・電子顕微鏡・光電子/X線/振動分光・電気化学・走査型プローブ/SEM 画像解析から Nature / ACS 論文品質のベクタ・ラスター図出力までを一貫して扱う **Pure MoonBit** 材料科学ライブラリです。
+`moonMatlib` v0.2.0 は、化学組成・記述子、N 次元熱力学相図・Pourbaix/Ellingham 図、結晶構造・回折・反射率・電子顕微鏡、光電子/X線/振動分光・光学/TMM、電気化学インピーダンス・電池/電極触媒、TGA/DSC 熱分析、弾性テンソル・引張力学、BET/BJH ガス吸着、AFM/SEM 画像解析、ベイズ材料探索、そして Nature / ACS 論文品質のベクタ・ラスター図出力までを一貫して扱う **全 19 パッケージ構成の Pure MoonBit 材料科学ライブラリ** です。
 
-外部の C/Fortran ライブラリや Python ランタイムへの必須依存（C FFI）を一切持たないため、同一の解析コードを **Wasm-GC**、**JavaScript**、**Native** のすべてのターゲットへそのままビルドできます。
+すべての数値演算基盤（`ks250206/moonScienceCore@0.3.1`）、空間群エンジン、画像デコーダ、ベクタ／ラスター図出力が外部 C FFI ゼロの Pure MoonBit で実装されているため、同一の解析コードを **Wasm-GC**、**Wasm（linear）**、**JavaScript**、**Native** のすべてのターゲットへそのままビルドできます。
 
 ## 5 分セットアップ
 
@@ -29,7 +29,7 @@ import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
    preferred_target = "wasm-gc"
 
    import {
-     "ks250206/moonMatlib@0.1.0",
+     "ks250206/moonMatlib@0.2.0",
    }
    ```
 
@@ -39,6 +39,7 @@ import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
    // moon.pkg
    import {
      "ks250206/moonMatlib",
+     "ks250206/moonMatlib/composition",
      "ks250206/moonMatlib/crystal",
      "ks250206/moonMatlib/xrd",
      "ks250206/moonMatlib/plot",
@@ -51,14 +52,14 @@ import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
    ```
 
    <Aside type="note" title="supported_targets が必要な条件">
-     9 つのコア計算パッケージ（`crystal`, `xrd`, `xrr`, `tem`, `xps`, `xafs`, `raman`, `eis`, `afm`）は linear `wasm` を含む**全 4 ターゲット**に対応しています。`sem` と `plot` のみが `riantr/moonbit_image` に依存するため `supported_targets = "+native+js+wasm-gc"` を必要とします。これら 2 パッケージを使わない場合は省略可能です。
+     全 19 パッケージのうち **17 パッケージ**（`composition`, `thermo`, `discovery`, `crystal`, `xrd`, `xrr`, `tem`, `xps`, `xafs`, `raman`, `optics`, `eis`, `electrochem`, `thermal`, `mechanics`, `sorption`, `afm`）は linear `wasm` を含む**全 4 ターゲット**に対応しています。`sem` と `plot` のみが `riantr/moonbit_image` に依存するため `supported_targets = "+native+js+wasm-gc"` を必要とします。これら 2 パッケージを使わない場合は省略可能です。
    </Aside>
 
 4. **ルートパッケージの `version()` で導入を確認**:
 
    ```moonbit
    fn main {
-     println("moonMatlib version: \{@moonMatlib.version()}")
+     println("moonMatlib version: \{@moonMatlib.version()}") // 0.2.0
    }
    ```
 
@@ -74,38 +75,42 @@ import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
 | 手元のデータ・やりたいこと | パッケージ | 主な API エントリポイント | リファレンス |
 | :--- | :--- | :--- | :--- |
-| CIF 1.1・VASP `POSCAR`/`CONTCAR`・Quantum ESPRESSO `.in`/`.out`・EXTXYZ があり、空間群判定・Wyckoff 位置・配位多面体・BVS を計算したい | `crystal` | `CrystalStructure::from_cif`, `from_poscar`, `detect_space_group`, `symmetrize`, `coordination_polyhedron`, `bvs_report` | [crystal →](/moonMatlib/ja/reference/crystal/) |
+| 化学式・前駆体リストから化学量論、酸化数推定、Shannon イオン半径、固相合成秤量、ペロブスカイト寛容因子、HEA 記述子、132 次元 Magpie 特徴量を計算したい | `composition` | `Composition::parse`, `guess_oxidation_states`, `balance_precursors`, `perovskite_tolerance_factors`, `hea_descriptors`, `magpie_features` | [composition →](/moonMatlib/ja/reference/composition/) |
+| DFT 生成エネルギーや水溶液種データから N 次元凸包（$E_{\text{hull}}$）・大ポテンシャル相図・電池電圧曲線・$E$–pH Pourbaix 図・Redlich–Kister 混和ギャップ・Ellingham 図を計算したい | `thermo` | `PhaseDiagram::build`, `PhaseDiagram::evaluate`, `compute_voltage_profile`, `compute_pourbaix_diagram`, `RedlichKisterModel::find_miscibility_gap`, `EllinghamLine::new` | [thermo →](/moonMatlib/ja/reference/thermo/) |
+| 組成・結晶構造候補から特徴量化・PCA・GP 交差検証・プール／単体ベイズ最適化・多目的パレートフロント探索を行いたい | `discovery` | `featurize_composition`, `featurize_structure`, `fit_pca`, `cross_validate_gp`, `suggest_next_composition`, `optimize_composition_simplex`, `extract_pareto_front` | [discovery →](/moonMatlib/ja/reference/discovery/) |
+| CIF 1.1・VASP `POSCAR`/`CONTCAR`・Quantum ESPRESSO `.in`/`.out`・EXTXYZ があり、空間群判定・Wyckoff 位置・配位多面体・BVS・型付き `Composition` 変換を行いたい | `crystal` | `CrystalStructure::from_cif`, `from_poscar`, `detect_space_group`, `symmetrize`, `composition`, `coordination_polyhedron`, `bvs_report` | [crystal →](/moonMatlib/ja/reference/crystal/) |
 | 粉末 XRD の `.xy`/`.xye`/`.xrdml` があり、単相・多相リートベルト精密化、Le Bail 分解、Scherrer/Williamson-Hall、2D エピタキシャル RSM、X 線 PDF $G(r)$ を解析したい | `xrd` | `parse_xrdml`, `parse_xrd_xy`, `refine_rietveld`, `refine_multiphase_rietveld`, `refine_lebail`, `rsm_from_scans`, `simulate_pdf` | [xrd →](/moonMatlib/ja/reference/xrd/) |
 | 薄膜の X 線 / 中性子反射率曲線 $R(q_z)$・$R(2\theta)$ から膜厚・SLD・界面粗さを精密化したい | `xrr` | `Layer::from_structure`, `simulate_reflectivity`, `fit_reflectivity`, `compute_sld_profile` | [xrr →](/moonMatlib/ja/reference/xrr/) |
 | 結晶構造と加速電圧・晶帯軸 `[u v w]` から制限視野電子回折（SAED）やステレオ投影図を計算したい | `tem` | `simulate_saed`, `stereographic_projection`, `interplanar_angle_deg`, `wulff_net_curves` | [tem →](/moonMatlib/ja/reference/tem/) |
 | XPS の VAMAS ISO 14976（`.vms`）または `.xy` スペクトルから Shirley/Tougaard 背景除去・ダブレット波形分離・原子% 定量を行いたい | `xps` | `parse_vamas`, `parse_xps_xy`, `shirley_background`, `add_spin_orbit_doublet`, `fit_xps`, `quantify_atomic_percent` | [xps →](/moonMatlib/ja/reference/xps/) |
 | 透過 / 蛍光 XAS スペクトルや `feffNNNN.dat` から Athena 風正規化・XANES LCF・AUTOBK $\chi(k)$ 抽出・EXAFS $R$ 空間フィットを行いたい | `xafs` | `XafsSpectrum::from_transmission`, `normalize_xafs`, `fit_xanes_lcf`, `extract_exafs`, `parse_feff_dat`, `fit_exafs_rspace` | [xafs →](/moonMatlib/ja/reference/xafs/) |
 | ラマン / FTIR スペクトルの宇宙線除去・AsLS/SNIP ベースライン補正・ピークフィッティング・グラフェン欠陥 $L_a/L_D$・Si 応力評価を行いたい | `raman` | `despike_whitaker_hayes`, `subtract_baseline_asls`, `fit_raman`, `graphene_defect_analysis`, `silicon_biaxial_stress_mpa` | [raman →](/moonMatlib/ja/reference/raman/) |
+| UV-Vis 透過・拡散反射や多層光学薄膜から Tauc バンドギャップ・Urbach テール・Kubelka–Munk・分散モデル・Kramers–Kronig・TMM 膜厚フィットを行いたい | `optics` | `parse_uvvis_xy`, `fit_tauc_bandgap`, `fit_urbach_tail`, `kubelka_munk`, `kramers_kronig_eps2_to_eps1`, `simulate_tmm_spectrum`, `fit_tmm_thickness` | [optics →](/moonMatlib/ja/reference/optics/) |
 | 電気化学インピーダンス $(f, Z', Z'')$ の Lin-KK 因果性検証・DRT 逆問題解析・Randles / Dual-RC CNLS フィットを行いたい | `eis` | `kramers_kronig_check`, `compute_drt`, `fit_randles`, `fit_dual_rc`, `simulate_circuit` | [eis →](/moonMatlib/ja/reference/eis/) |
+| 電池定電流充放電・GITT・CV・分極曲線から $dQ/dV$・固相拡散係数・Randles–Ševčík・Dunn 解析・$iR$/RHE 変換・Tafel / Butler–Volmer フィットを行いたい | `electrochem` | `analyze_cycling`, `compute_dqdv`, `analyze_gitt_pulse`, `fit_randles_sevcik`, `dunn_capacitive_analysis`, `fit_tafel`, `fit_butler_volmer` | [electrochem →](/moonMatlib/ja/reference/electrochem/) |
+| TGA 質量減少曲線・DSC 熱流曲線から DTG ステップ・エンタルピー積分・$T_g$・結晶化度 %・$C_p$・Kissinger / FWO / KAS 活性化エネルギーを解析したい | `thermal` | `parse_tga_xy`, `analyze_tga`, `parse_dsc_xy`, `analyze_dsc_peak`, `analyze_glass_transition`, `kissinger_analysis`, `isoconversional_analysis` | [thermal →](/moonMatlib/ja/reference/thermal/) |
+| 6×6 弾性定数行列 $C_{ij}$ や引張応力–ひずみ曲線から Born 安定性・VRH 弾性率・ビッカース硬さ・方位ヤング率・Debye 温度・0.2% 耐力／Hollomon フィットを求めたい | `mechanics` | `ElasticTensor::cubic`, `is_born_stable`, `polycrystalline_moduli`, `young_polar_slice`, `acoustic_debye_from_structure`, `analyze_tensile`, `fit_hollomon` | [mechanics →](/moonMatlib/ja/reference/mechanics/) |
+| $\text{N}_2$ 77 K / Ar 87 K / $\text{CO}_2$ 273 K 物理吸着等温線から Rouquerol BET 比表面積・$t$-プロット・BJH 細孔径分布・Langmuir / Freundlich / Sips / DR 解析を行いたい | `sorption` | `parse_isotherm_xy`, `split_isotherm_branches`, `fit_bet`, `analyze_t_plot`, `bjh_pore_distribution`, `fit_langmuir`, `fit_dubinin_radushkevich` | [sorption →](/moonMatlib/ja/reference/sorption/) |
 | AFM の GSF 1.0 バイナリまたは ASCII グリッドからレベリング・スカー除去・ISO 25178 粗さ・ステップ高さ・グレイン解析を行いたい | `afm` | `parse_gsf_bytes`, `level_plane`, `align_rows_median`, `remove_scars`, `surface_roughness`, `measure_step_height`, `detect_grains` | [afm →](/moonMatlib/ja/reference/afm/) |
 | 8/12/16-bit TIFF/PNG/JPEG の SEM 像から下部バー除去・Otsu/適応二値化・粒子径 D10/D50/D90・ASTM E112 結晶粒度を行いたい | `sem` | `SemImage::from_image_bytes`, `exclude_bottom_bar`, `otsu_threshold`, `analyze_particles`, `heyn_grain_size` | [sem →](/moonMatlib/ja/reference/sem/) |
-| 各解析結果を Nature / ACS 規格の SVG・マルチパネル図・PDF 1.4・EPS 3.0・300 DPI PNG/TIFF として出力したい | `plot` | `compose_figure_svg`, `render_*_svg`, `plot_*_svg`, `export_pdf`, `export_eps`, `export_png`, `export_tiff` | [plot →](/moonMatlib/ja/reference/plot/) |
+| 各解析結果を Nature / ACS 規格の SVG・マルチパネル図（全 30 種）・PDF 1.4・EPS 3.0・300 DPI PNG/TIFF として出力したい | `plot` | `compose_figure_svg`, `render_*_svg`, `plot_*_svg`, `export_pdf`, `export_eps`, `export_png`, `export_tiff` | [plot →](/moonMatlib/ja/reference/plot/) |
 
 ## 対応ターゲット・対応 OS マトリクス
 
-`moonMatlib` は `wasm-gc` を `preferred_target` としつつ、外部 C FFI なしの Pure MoonBit 実装として **Linux (x86\_64 / arm64)**、**macOS (Apple Silicon / Intel)**、**Windows (x86\_64)** の Native 環境および各種 Web/JS ランタイムで動作します。
+`moonMatlib` v0.2.0 は `wasm-gc` を `preferred_target` としつつ、外部 C FFI なしの Pure MoonBit 実装として **Linux (x86\_64 / arm64)**、**macOS (Apple Silicon / Intel)**、**Windows (x86\_64)** の Native 環境および各種 Web/JS ランタイムで動作します。
 
 | パッケージ | `wasm-gc` | `wasm`（linear） | `js` | `native`（Linux / macOS / Windows） | 備考 |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| `crystal` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit（C FFI 不要） |
-| `xrd` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit（C FFI 不要） |
-| `xrr` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit（C FFI 不要） |
-| `tem` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit（C FFI 不要） |
-| `xps` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit（C FFI 不要） |
-| `xafs` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit（C FFI 不要） |
-| `raman` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit（C FFI 不要） |
-| `eis` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit（C FFI 不要） |
+| `composition`, `thermo`, `discovery` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit（C FFI 不要） |
+| `crystal`, `xrd`, `xrr`, `tem` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit（C FFI 不要） |
+| `xps`, `xafs`, `raman`, `optics` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit（C FFI 不要） |
+| `eis`, `electrochem`, `thermal`, `mechanics`, `sorption` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit（C FFI 不要） |
 | `afm` | ✅ | ✅ | ✅ | ✅ | Pure MoonBit（C FFI 不要） |
 | `sem` | ✅ | ❌ | ✅ | ✅ | `riantr/moonbit_image` 依存（`+native+js+wasm-gc`、`wasm-gc` 推奨） |
 | `plot` | ✅ | ❌ | ✅ | ✅ | `riantr/moonbit_image` 依存（全フォーマットをメモリ上で完結） |
 
 - **Native 対応 OS**: Linux (`x86_64` / `arm64`)、macOS (Apple Silicon / Intel)、Windows (`x86_64`)。
-- **JS / Wasm 実行環境**: ブラウザ、Node.js、Deno、Bun (`js`)、およびブラウザ / Node.js / Wasmtime (`wasm-gc`)。
+- **JS / Wasm 実行環境**: ブラウザ、Node.js、Deno、Bun (`js`)、およびブラウザ / Node.js / Wasmtime (`wasm-gc`、および 17 パッケージの linear `wasm`)。
 
 <Tabs>
   <TabItem label="Wasm-GC（推奨）">
@@ -117,8 +122,8 @@ import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
   </TabItem>
   <TabItem label="Wasm（linear）">
     ```bash
-    # sem / plot を除く 9 つのコア解析パッケージに対応
-    moon test --target wasm crystal xrd xrr tem xps xafs raman eis afm
+    # sem / plot を除く全 17 の純粋計算パッケージに対応
+    moon test --target wasm composition thermo discovery crystal xrd xrr tem xps xafs raman optics eis electrochem thermal mechanics sorption afm
     ```
   </TabItem>
   <TabItem label="JavaScript">
@@ -278,6 +283,6 @@ moon run examples/pub_figure --target native -- out/demo
 
 ## 次のステップ
 
-- 実データ解析の 8 つの実践レシピを見る → [実践ワークフロー・レシピ集](/moonMatlib/ja/guides/workflows/)
-- 物理単位・符号規約・全 11 種のエラー型・依存構造を確認する → [単位・規約・エラー処理・アーキテクチャ](/moonMatlib/ja/guides/architecture/)
-- 個別パッケージの詳細 API を見る → [`crystal`](/moonMatlib/ja/reference/crystal/) / [`xrd`](/moonMatlib/ja/reference/xrd/) / [`plot`](/moonMatlib/ja/reference/plot/)
+- v0.2.0 の組成・相図・電気化学・光学・熱/力学/吸着・ベイズ探索を含む 12 の実践レシピを見る → [実践ワークフロー・レシピ集](/moonMatlib/ja/guides/workflows/)
+- 物理単位・符号規約・全 20 種のエラー型・19 パッケージ依存構造を確認する → [単位・規約・エラー処理・アーキテクチャ](/moonMatlib/ja/guides/architecture/)
+- 個別パッケージの詳細 API を見る → [`composition`](/moonMatlib/ja/reference/composition/) / [`thermo`](/moonMatlib/ja/reference/thermo/) / [`crystal`](/moonMatlib/ja/reference/crystal/) / [`xrd`](/moonMatlib/ja/reference/xrd/) / [`plot`](/moonMatlib/ja/reference/plot/)

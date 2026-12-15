@@ -1,18 +1,21 @@
 ---
 title: 単位・規約・エラー処理・アーキテクチャ
-description: 全 11 パッケージの物理単位と符号規約、全 11 種の suberror 型とエラーハンドリング指針、循環のない依存関係グラフ、および Pure MoonBit 設計思想。
+description: moonMatlib v0.2.0 全 19 パッケージの物理単位と符号規約、全 20 種の suberror 型とエラーハンドリング指針、5 層非巡回依存関係グラフ、ターゲット・OS 対応、および Pure MoonBit 設計思想。
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-`moonMatlib` は「**物理単位・数学規約の一貫性**」「**型安全なエラー処理**」「**外部 C FFI ゼロのクロスプラットフォーム可搬性（Native / Wasm-GC / JS）**」を重視して設計された Pure MoonBit 材料科学ライブラリです。
+`moonMatlib` v0.2.0 は `ks250206/moonScienceCore@0.3.1` を共通数値計算基盤とする **全 19 パッケージ構成の Pure MoonBit 材料科学ライブラリ** であり、「**物理単位・数学規約の一貫性**」「**型安全なエラー処理**」「**外部 C FFI ゼロのクロスプラットフォーム可搬性（Native: Linux x86\_64/arm64・macOS Apple Silicon/Intel・Windows x86\_64 / Wasm-GC / linear Wasm / JS）**」を重視して設計されています。
 
-## 全 11 パッケージの物理単位・符号規約一覧
+## 全 19 パッケージの物理単位・符号規約一覧
 
 各モジュールの引数・構造体フィールドは、各分野の標準的な実験・論文規約に従っています。
 
 | パッケージ | 長さ・サイズ | 角度 | 逆空間・エネルギー・周波数軸 | 主な符号・数学規約 |
 | :--- | :--- | :--- | :--- | :--- |
+| `composition` | $\text{\AA}$（Shannon イオン半径・共有結合半径） | — | 原子量 [$\text{g/mol}$]・電気陰性度・イオン化エネルギー | 原子分率の総和は $1.0$。Bartel 寛容因子 $\tau < 4.18$ で安定ペロブスカイト予測。HEA の $\delta$ は `%`、$\Delta S_{\text{mix}}$ は $\text{J/(mol·K)}$ |
+| `thermo` | — | — | 凸包・Pourbaix $G^0$ [$\text{eV/atom}$]、Redlich–Kister [$\text{J/mol}$]、Ellingham [$\text{kJ/mol}$]、温度 $T$ [$\text{K}$] | 凸包上で $E_{\text{hull}} = 0$、不安定相で $E_{\text{hull}} > 0$。Pourbaix 電位 $E$ は $\text{V}$ vs. SHE、電池電圧 $V = -\Delta G / (z F)$ [$\text{V}$] |
+| `discovery` | $\text{\AA}$（RDF カットオフ $r_{\max}$・結合カットオフ） | — | 標準化無次元特徴量、目的関数単位はユーザ定義 | 再現性のある明示シード（`seed : UInt64`）。パレート支配方向は目的ごとに `maximize : Array[Bool]` で指定 |
 | `crystal` | $\text{\AA}$（格子定数 $a,b,c$・結合長・$d_{hkl}$） | $\text{deg}$（$\alpha,\beta,\gamma$・結合角） | 結晶学規約 $g = 1/d_{hkl}$ [$\text{\AA}^{-1}$]（$2\pi$ なし） | 行ベクトル基底行列 $M$（$\mathbf{r}_{\text{cart}} = \mathbf{f}M$, $G = M M^T$, $G^* = G^{-1}$）。ADP は $B_{\text{iso}} = 8\pi^2 U_{\text{iso}}$ [$\text{\AA}^2$]・$\beta_{ij} = 2\pi^2 a_i^* a_j^* U_{ij}$ |
 | `xrd` | $\text{\AA}$（波長 $\lambda$, $d$, PDF $r$）、$\text{nm}$（Scherrer / W-H 結晶子サイズ $D$） | $\text{deg}$（$2\theta, \omega$, FWHM, モザイク角）、W-H 式の $\beta\cos\theta$ 内部は $\text{rad}$ | 散乱因子: $s = \sin\theta/\lambda = 1/(2d)$ [$\text{\AA}^{-1}$]、PDF・RSM: $Q = 4\pi\sin\theta/\lambda = 2\pi/d$ [$\text{\AA}^{-1}$] | March-Dollase $r < 1$ 板状 / $r > 1$ 針状。エピタキシャル歪み $\varepsilon_{xx} = (a_{\text{film}} - a_{\text{bulk}})/a_{\text{bulk}}$。$R_{wp}, R_p, R_{\text{exp}}$ は `%` |
 | `xrr` | $\text{\AA}$（膜厚・Névot-Croce 粗さ $\sigma$・深さ $z$） | $\text{deg}$（$2\theta, \theta_c$） | 運動量移行 $q_z = (4\pi/\lambda)\sin\theta$ [$\text{\AA}^{-1}$] | SLD は $10^{-6}\;\text{\AA}^{-2}$、屈折率 $n = 1 - \delta + i\beta$。$z = 0$ が雰囲気/最上層界面、`roughness_angstrom` は各層の上面界面粗さ |
@@ -20,10 +23,15 @@ import { Aside } from '@astrojs/starlight/components';
 | `xps` | — | — | 結合・運動エネルギー [$\text{eV}$] | 内部格納は $E_B$ 昇順、描画時は慣例に従い高 $E_B$ が左（`invert_x=true`）。仕事関数変換 $E_B = h\nu - E_K - \phi$。Doniach-Šunjić の金属テールは高 $E_B$ 側（$\Delta E_B > 0$）へ伸長 |
 | `xafs` | $\text{\AA}$（原子間距離 $R$, `rbkg`, $\lambda(k)$）、$\text{\AA}^2$（$\sigma^2$） | $\text{rad}$（散乱位相 $\phi(k)$） | 光子エネルギー $E$ [$\text{eV}$]、波数 $k = \sqrt{0.2624682917\,(E - E_0)}$ [$\text{\AA}^{-1}$] | 透過 $\mu = \ln(I_0/I_t)$、蛍光 $\mu = I_f/I_0$。フーリエ変換は Athena/Larch と同じユニタリ規格化 $\Delta k / \sqrt{\pi}$ |
 | `raman` | $\text{nm}$（$\lambda_{\text{laser}}$, グラフェン $L_a, L_D$）、$\text{cm}^{-2}$（$n_D$） | — | ラマンシフト $\Delta\tilde{\nu}$ [$\text{cm}^{-1}$]（内部は昇順） | Si 応力 $\sigma = -C\,(\Delta\tilde{\nu} - \Delta\tilde{\nu}_0)$ [$\text{MPa}$]：**負値＝圧縮応力**、**正値＝引張応力**（二軸 $C = 250$、一軸 $434$、基準 $520.7\;\text{cm}^{-1}$）。温度 $T$ は [$\text{K}$] |
+| `optics` | $\text{nm}$（波長 $\lambda$・TMM 膜厚）、$\text{cm}^{-1}$（吸収係数 $\alpha$） | $\text{deg}$（TMM 入射角） | 光子エネルギー $E$ [$\text{eV}$]（$hc \approx 1239.84198\;\text{eV·nm}$） | 複素屈折率 $\tilde{n} = n + ik$・誘電関数 $\varepsilon = \varepsilon_1 + i\varepsilon_2 = \tilde{n}^2$。Tauc $(\alpha h\nu)^{1/\gamma}$（直接遷移 $\gamma=1/2$、間接遷移 $\gamma=2$） |
 | `eis` | — | $\text{deg}$（位相角） | 周波数 $f$ [$\text{Hz}$]、緩和時間 $\tau$ [$\text{s}$]、$Z$ [$\Omega$] | 複素インピーダンス $Z = Z' + j Z''$：容量性半円は $Z'' < 0$、ナイキスト線図は横軸 $Z'$・縦軸 $-Z''$。Schönleber 指標 $\mu = 1 - \sum_{R_k < 0} \lvert R_k \rvert / \sum_{R_k \ge 0} \lvert R_k \rvert$ |
+| `electrochem` | $\text{cm}^2$（電極面積）、$\text{cm}^2/\text{s}$（拡散係数 $D_{\text{chem}}$） | — | 電位 $E, \eta$ [$\text{V}$]、走査速度 $\nu$ [$\text{V/s}$]、電流密度 $j$ [$\text{mA/cm}^2$]、Tafel 勾配 [$\text{mV/dec}$] | RHE 換算 $E_{\text{RHE}} = E_{\text{meas}} + E_{\text{ref}} + (RT\ln 10 / F)\,\text{pH}$。$iR$ 補正 $E_{\text{corr}} = E - f_{\text{comp}}\, I R_u$。クーロン効率は `%` |
+| `thermal` | — | — | 温度 $T$ [$^\circ\text{C}$]（曲線）および [$\text{K}$]（速度論）、熱流 [$\text{mW/mg}$]、$\Delta H$ [$\text{J/g}$]、$E_a$ [$\text{kJ/mol}$] | `DscCurve.endo_up` で吸熱符号を切替。DTG は $-dm/dT$ [$\text{\%/}^\circ\text{C}$]、昇温速度 $\beta$ は $\text{K/min}$ |
+| `mechanics` | $\text{m/s}$（音速 $v_l, v_t, v_m$） | $\text{deg}$（極座標方位角 $\theta$） | 弾性定数 $C_{ij}$・弾性率 $B, G, E, H_V$ [$\text{GPa}$]、引張応力 $\sigma$ [$\text{MPa}$]、靭性 [$\text{MJ/m}^3$]、$\theta_D$ [$\text{K}$] | Voigt 6×6 記法（$11,22,33,23,13,12$）。Born 安定性 $\Leftrightarrow$ $C$ の全 6 固有値が正。真ひずみ $\varepsilon_t = \ln(1+\varepsilon_e)$、真応力 $\sigma_t = \sigma_e(1+\varepsilon_e)$ |
+| `sorption` | $\text{nm}$（細孔径 $D$, 吸着層厚 $t$）、$\text{m}^2/\text{g}$（$S_{\text{BET}}$）、$\text{cm}^3/\text{g}$（細孔容積） | — | 相対圧 $P/P_0 \in (0, 1)$、吸着量 $\text{mmol/g}$（または $\text{cm}^3\text{(STP)/g}$） | IUPAC STP モル体積 $22.414\;\text{L/mol}$。Rouquerol 基準は $n(1 - P/P_0)$ の単調増加と $C > 0$ を検証 |
 | `afm` | $\text{nm}$（走査幅・高さ $z$・$S_a, S_q, S_z$・ステップ高さ・相関長 $\xi$） | — | $H(r)$ [$\text{nm}^2$] のラグ距離 $r$ [$\text{nm}$] | 行優先配列 `y * nx + x`。ISO 25178 尖度 $S_{ku}$ は生の 4 次標準化モーメント（ガウス面で $3.0$） |
 | `sem` | $\text{nm/px}$（ピクセルサイズ）、$\text{nm}$（粒径 $D_{10}/D_{50}/D_{90}$）、$\mu\text{m}$（Heyn 切片長 $\bar{L}$） | $\text{deg}$（楕円配向角） | `[0.0, 1.0]` 正規化グレースケール輝度 | 行優先配列 `y * nx + x`。12-bit 検出器等の 16-bit TIFF は `sample_bit_depth=12` で校正。ASTM $G = -3.2877 - 6.643856 \log_{10}(\bar{L}_{\text{mm}})$ |
-| `plot` | $\text{mm}$（ジャーナルプリセット）→ $\text{pt}$（`MM_TO_PT = 2.834645669291339`） | $\text{deg}$（3D カメラ方位角・仰角） | ラスター出力解像度 DPI（`Int32`、既定 `300`） | 科学記法マークアップ：`_{sub}`, `^{sup}`, `*{ital}`。Nature は太字 `a, b, ...`、ACS は `(a), (b), ...` |
+| `plot` | $\text{mm}$（ジャーナルプリセット）→ $\text{pt}$（`MM_TO_PT = 2.834645669291339`） | $\text{deg}$（3D カメラ方位角・仰角） | ラスター出力解像度 DPI（`Int32`、既定 `300`） | 科学記法マークアップ：`_{sub}`, `^{sup}`, `*{ital}` ＋ `v02_species_markup`。Nature は太字 `a, b, ...`、ACS は `(a), (b), ...` |
 
 ### 結晶座標と温度因子（ADP）の数学規約
 
@@ -41,10 +49,13 @@ $$
 
 `moonMatlib` は不正な入力データ、破損ファイル、物理範囲外のパラメータ、フィッティング非収束などに対してパニックせず、各パッケージ固有の `suberror` を `raise` します。
 
-### 全 11 パッケージのエラー型一覧
+### 全 19 パッケージ・全 20 種のエラー型一覧
 
 | パッケージ | エラー型（`suberror`） | バリアント一覧 | 主な発生条件 |
 | :--- | :--- | :--- | :--- |
+| `composition` | `CompositionError` | `InvalidFormula(String)`, `UnknownElement(String)`, `InvalidAmount(String)`, `UnbalancedBatch(String)`, `InvalidParameter(String)` | 化学式構文エラー、未知元素、非正・NaN 組成量、前駆体秤量不能 |
+| `thermo` | `ThermoError` | `InvalidEntry(String)`, `IncompleteSystem(String)`, `InvalidParameter(String)`, `SolverFailed(String)` | 端成分元素参照の欠落、不正な相エントリ・温度/pH 範囲、凸包/LP 解法失敗 |
+| `discovery` | `DiscoveryError` | `InvalidData(String)`, `InvalidParameter(String)`, `ModelFailed(String)` | 空/次元不一致の特徴量行列、不正な分割数・次元、GP カーネル/PCA 計算失敗 |
 | `crystal` | `CrystalError` | `InvalidLattice(String)`, `InvalidSymOp(String)`, `InvalidHallSymbol(String)`, `UnknownSpaceGroup(String)`, `InvalidElement(String)`, `InvalidStructure(String)`, `InvalidCif(String)` | 負の格子体積、非ユニモジュラ行列、CIF/POSCAR/QE 構文エラー、未定義元素記号 |
 | `xrd` | `XrdError` | `UnknownScatterer(String)`, `InvalidRadiation(String)`, `InvalidRange(String)`, `InvalidProfile(String)`, `RefinementFailed(String)` | 無効な波長・$2\theta$ 範囲、XY/XRDML パース失敗、プロファイル異常、精密化非収束 |
 | `xrr` | `XrrError` | `InvalidLayer(String)`, `InvalidRange(String)`, `FitFailed(String)` | 負の膜厚・粗さ、不正な $q_z$ グリッド、Parratt LM フィット失敗 |
@@ -52,10 +63,16 @@ $$
 | `xps` | `XpsError` | `InvalidSpectrum(String)`, `InvalidBackground(String)`, `InvalidPeak(String)`, `FitFailed(String)`, `UnknownOrbital(String)` | 非単調な BE 軸、VAMAS/XY パース失敗、不正なダブレット拘束、未登録 Scofield 軌道 |
 | `xafs` | `XafsError` | `InvalidSpectrum(String)`, `InvalidRange(String)`, `FitFailed(String)` | 非正の $I_0/I_t$、不正な正規化・$k$/$R$ 範囲、`feffNNNN.dat` 不備、フィット失敗 |
 | `raman` | `RamanError` | `InvalidSpectrum(String)`, `InvalidRange(String)`, `FitFailed(String)` | 空配列・長さ不一致、無効な切り出し範囲・波長、フィット失敗 |
+| `optics` | `OpticsError` | `InvalidSpectrum(String)`, `InvalidParameter(String)`, `FitFailed(String)` | 非正の波長/エネルギー、不正な光学層・入射角、Tauc/Urbach/TMM フィット失敗 |
 | `eis` | `EisError` | `InvalidSpectrum(String)`, `InvalidCircuit(String)`, `FitFailed(String)` | 非正の周波数、不正な回路パラメータ（$\alpha \notin [0, 1]$ 等）、CNLS / Lin-KK / DRT 失敗 |
+| `electrochem` | `ElectrochemError` | `InvalidData(String)`, `InvalidParameter(String)`, `FitFailed(String)` | 空/非単調な充放電・CV 配列、不正な走査速度・面積・Tafel 範囲、Butler–Volmer 失敗 |
+| `thermal` | `ThermalError` | `InvalidCurve(String)`, `InvalidParameter(String)`, `AnalysisFailed(String)` | 非単調な温度軸、不正な昇温速度・積分範囲、速度論/$T_g$ 解析失敗 |
+| `mechanics` | `MechanicsError` | `InvalidTensor(String)`, `MechanicallyUnstable(String)`, `InvalidCurve(String)`, `InvalidParameter(String)` | 非対称/特異な 6×6 $C_{ij}$、コンプライアンス・Debye 計算時の Born 不安定、不正な引張曲線 |
+| `sorption` | `SorptionError` | `InvalidIsotherm(String)`, `InvalidParameter(String)`, `FitFailed(String)` | 範囲外の $P/P_0$、BET/BJH/$t$-プロット範囲のデータ不足、非線形等温線フィット失敗 |
 | `afm` | `AfmError` | `InvalidImage(String)`, `InvalidFormat(String)`, `InvalidParameter(String)` | `nx * ny` 不一致、GSF 1.0 ヘッダ・単位・ペイロード不備、座標範囲外・次数不正 |
 | `sem` | `SemError` | `InvalidImage(String)`, `DecodeFailed(String)`, `InvalidParameter(String)` | TIFF/PNG/JPEG デコード失敗、クロップ範囲や `sample_bit_depth` / 半径不正 |
 | `plot` | `ExportError` | `InvalidSvg(String)`, `EncodeFailed(String)` | 不正な SVG 入力、不正な DPI または PDF/EPS/画像エンコード失敗 |
+| `plot` | `PlotError` | `InvalidInput(String)` | `render_binary_hull_svg` / `render_ternary_phase_svg` の元素数不一致・空エントリ、`render_pourbaix_svg` のグリッド退化、`compose_figure_svg` 内パネル入力不備 |
 
 ### 実践的な `try { ... } catch { ... }` パターン
 
@@ -85,6 +102,7 @@ fn handle_request(cif_text : String, xrd_xy : String) -> Unit {
   } catch {
     @crystal.InvalidCif(msg) => println("CIF パースエラー: \{msg}")
     @xrd.RefinementFailed(msg) => println("リートベルト精密化に失敗: \{msg}")
+    @plot.PlotError::InvalidInput(msg) => println("プロット入力エラー: \{msg}")
     @plot.ExportError::EncodeFailed(msg) => println("PDF エンコード失敗: \{msg}")
     e => println("予期しないエラー: \{e}")
   }
@@ -95,61 +113,77 @@ fn handle_request(cif_text : String, xrd_xy : String) -> Unit {
 
 ## Pure MoonBit 設計思想
 
-1. **ゼロ C FFI**: 密行列線形代数・Levenberg-Marquardt 最適化・全 230 空間群演算・Faddeeva Voigt・NNLS DRT・16-bit TIFF デコード・PDF 1.4 / EPS 3.0 / PNG 出力まですべてを Pure MoonBit で実装しています。CLI、サーバー、ブラウザ Wasm で完全に同一の数値演算経路が実行されます。
+1. **ゼロ C FFI**: 密行列線形代数・Levenberg-Marquardt 最適化・ガウス過程ベイズ最適化・N 次元凸包・全 230 空間群演算・Faddeeva Voigt・NNLS DRT・16-bit TIFF デコード・PDF 1.4 / EPS 3.0 / PNG 出力まですべてを Pure MoonBit で実装しています。CLI、サーバー、ブラウザ Wasm で完全に同一の数値演算経路が実行されます。
 2. **対称性自動拘束**: `xrd` の精密化エンジンは `SpaceGroup` と `CrystalSystem` から、格子拘束・Wyckoff サイトの自由変位部分空間（SVD）・異方性温度因子の 6 成分不変部分空間を自動導出します。
 3. **不変設定と豊富な結果構造体**: 設定構造体はラベル付き省略可能引数を持つ `::default(...)` を提供し、フィッティング関数は収束フラグ・計算曲線・残差・適合度指標・パラメータ名・精密化値・標準不確かさ（`parameter_esds : Array[Double]?` や `esds` / `peak_esds`）を含む結果構造体を返します。
-4. **決定的（Deterministic）動作**: ライブラリカーネル内に暗黙のグローバル乱数状態を持たず、Linux / macOS / Windows / Wasm-GC / JS 間で再現可能な結果が得られます。
+4. **決定的（Deterministic）動作**: ライブラリカーネル内に暗黙のグローバル乱数状態を持たず（確率的探索では明示 `seed : UInt64` を受け取ります）、Linux / macOS / Windows / Wasm-GC / Wasm / JS 間で再現可能な結果が得られます。
 
 ---
 
 ## パッケージ依存関係グラフ
 
-全 11 パッケージは厳格な非巡回（DAG）階層構造を持っており、不要な描画モジュールや他分野モジュールを引き込まずに必要なパッケージだけをインポートできます。
+全 **19 パッケージ**は厳格な非巡回（DAG）5 層構造（Layer 0〜4）を持っており、不要な描画モジュールや他分野モジュールを引き込まずに必要なパッケージだけをインポートできます。
 
 ```text
-                       ┌──────────────────────────┐
-                       │           plot           │  (SVG, PDF, EPS, PNG/TIFF/JPEG/BMP)
-                       └────────────┬─────────────┘
-                                    │ 全 10 解析パッケージ + moonbit_image に依存
-         ┌──────────┬──────────┬────┴─────┬──────────┬──────────┬──────────┐
-         ▼          ▼          ▼          ▼          ▼          ▼          ▼
-      ┌─────┐   ┌──────┐   ┌──────┐   ┌──────┐   ┌──────┐   ┌──────┐   ┌──────┐
-      │ tem │   │ xrd  │   │ xrr  │   │ xps  │   │ xafs │   │raman │   │ eis  │
-      └──┬──┘   └──┬───┘   └──┬───┘   └──────┘   └──────┘   └──────┘   └──────┘
-         │         │          │
-         └────►────┤          │
-                   ▼          ▼
-              ┌──────────────────┐         ┌───────┐         ┌───────┐
-              │     crystal      │         │  afm  │         │  sem  │
-              └──────────────────┘         └───────┘         └───────┘
+                       ┌────────────────────────────────────┐
+                       │                plot                │  Layer 4（全 18 解析パッケージ + moonbit_image）
+                       └─────────────────┬──────────────────┘
+                                         │
+          ┌──────────────────────────────┼──────────────────────────────┐
+          ▼                              ▼                              ▼
+    ┌───────────┐                  ┌───────────┐                  ┌───────────┐
+    │    tem    │ Layer 3          │ discovery │ Layer 2          │ mechanics │ Layer 2
+    └─────┬─────┘                  └──┬─────┬──┘                  └─────┬─────┘
+          │                           │     │                           │
+    ┌─────┴─────┐     ┌───────┐       │     │                           │
+    │    xrd    │     │  xrr  │ L2    │     └───────────┐               │
+    └─────┬─────┘     └───┬───┘       ▼                 ▼               ▼
+          └───────┬───────┴────────►┌─────────┐   ┌──────────┐    (crystal)
+                  │                 │ crystal │   │  thermo  │  Layer 1
+                  │                 └────┬────┘   └────┬─────┘
+                  │                      └──────┬──────┘
+                  │                             ▼
+                  │                      ┌─────────────┐
+                  │                      │ composition │  Layer 0
+                  │                      └─────────────┘
+    その他の独立 Layer 0 パッケージ:
+      xps · xafs · raman · optics · eis · electrochem · thermal · sorption · afm · sem
 ```
 
 ### パッケージ別の内部・外部依存一覧
 
 | 階層 | パッケージ | 内部依存 | 外部依存 | 対応ターゲット |
 | :--- | :--- | :--- | :--- | :--- |
-| Layer 0 | `crystal` | なし | `ks250206/moonScienceCore`（`matrix`, `linalg`, `spatial`）, `moonbitlang/x/rational` | 全対応（`wasm-gc`, `wasm`, `js`, `native`） |
-| Layer 0 | `xps` | なし | `ks250206/moonScienceCore`（`signal`, `special`, `fit`） | 全対応 |
+| Layer 0 | `composition` | なし | `ks250206/moonScienceCore`（`matrix`, `linalg`, `optimize`） | 全対応（`wasm-gc`, `wasm`, `js`, `native`） |
+| Layer 0 | `xps` | なし | `ks250206/moonScienceCore`（`complex`, `special`, `signal`, `fit`） | 全対応 |
 | Layer 0 | `xafs` | なし | `ks250206/moonScienceCore`（`matrix`, `linalg`, `interpolate`, `fit`） | 全対応 |
 | Layer 0 | `raman` | なし | `ks250206/moonScienceCore`（`signal`, `fit`） | 全対応 |
+| Layer 0 | `optics` | なし | `ks250206/moonScienceCore`（`complex`, `fft`, `fit`） | 全対応 |
 | Layer 0 | `eis` | なし | `ks250206/moonScienceCore`（`matrix`, `linalg`, `optimize`, `fit`） | 全対応 |
+| Layer 0 | `electrochem` | なし | `ks250206/moonScienceCore`（`fit`, `signal`） | 全対応 |
+| Layer 0 | `thermal` | なし | `ks250206/moonScienceCore`（`signal`, `integrate`, `stats`） | 全対応 |
+| Layer 0 | `sorption` | なし | `ks250206/moonScienceCore`（`fit`） | 全対応 |
 | Layer 0 | `afm` | なし | `ks250206/moonScienceCore`（`matrix`, `linalg`） | 全対応 |
 | Layer 0 | `sem` | なし | `ks250206/moonScienceCore`（`matrix`, `signal`）, `riantr/moonbit_image` | `+native+js+wasm-gc` |
-| Layer 1 | `xrd` | `crystal` | `ks250206/moonScienceCore`（`matrix`, `linalg`, `signal`, `fit`） | 全対応 |
-| Layer 1 | `xrr` | `crystal` | `ks250206/moonScienceCore`（`special`, `fit`） | 全対応 |
-| Layer 2 | `tem` | `crystal`, `xrd` | なし | 全対応 |
-| Layer 3 | `plot` | 全 10 解析パッケージ | `riantr/moonbit_image` | `+native+js+wasm-gc` |
+| Layer 1 | `crystal` | `composition` | `ks250206/moonScienceCore`（`matrix`, `linalg`, `spatial`）, `moonbitlang/x/rational` | 全対応 |
+| Layer 1 | `thermo` | `composition` | `ks250206/moonScienceCore`（`matrix`, `linalg`） | 全対応 |
+| Layer 2 | `xrd` | `crystal` | `ks250206/moonScienceCore`（`matrix`, `linalg`, `signal`, `fit`） | 全対応 |
+| Layer 2 | `xrr` | `crystal` | `ks250206/moonScienceCore`（`special`, `fit`） | 全対応 |
+| Layer 2 | `mechanics` | `crystal` | `ks250206/moonScienceCore`（`matrix`, `linalg`） | 全対応 |
+| Layer 2 | `discovery` | `composition`, `crystal` | `ks250206/moonScienceCore`（`bayes`, `linalg`, `matrix`, `stats`） | 全対応 |
+| Layer 3 | `tem` | `crystal`, `xrd` | なし | 全対応 |
+| Layer 4 | `plot` | 全 18 解析パッケージ | `riantr/moonbit_image` | `+native+js+wasm-gc` |
 
 ### MIT / Apache-2.0 依存スタック
 
-`moonMatlib` 本体は **MIT ライセンス** であり、数値計算基盤を `ks250206/moonScienceCore` へ統一し、すべての外部依存を寛容なライセンスの Pure MoonBit パッケージのみで構成しています。
+`moonMatlib` 本体は **MIT ライセンス** であり、数値計算基盤を `ks250206/moonScienceCore@0.3.1` へ統一し、すべての外部依存を寛容なライセンスの Pure MoonBit パッケージのみで構成しています。
 
 | パッケージ | バージョン | ライセンス | 主な役割 |
 | :--- | :--- | :--- | :--- |
-| `ks250206/moonScienceCore` | `0.1.0` | MIT | 統合科学計算基盤：密行列線形代数（`matrix`, `linalg`）、非線形最適化・Lawson–Hanson NNLS（`optimize`）、境界・共分散・ESD 対応フィッティング（`fit`）、分光・2D 信号処理（`signal`）、Faddeeva $w(z)$・誤差関数（`special`）、B-スプライン基底（`interpolate`）、フラット座標周期 k-d 木（`spatial`） |
+| `ks250206/moonScienceCore` | `0.3.1` | MIT | 統合科学計算基盤：密行列線形代数（`matrix`, `linalg`）、非線形最適化・Lawson–Hanson NNLS（`optimize`）、境界・共分散・ESD 対応フィッティング（`fit`）、分光・2D 信号処理（`signal`）、Faddeeva $w(z)$・誤差関数（`special`）、B-スプライン基底（`interpolate`）、フラット座標周期 k-d 木（`spatial`）、複素数・FFT（`complex`, `fft`）、数値積分（`integrate`）、統計（`stats`）、ガウス過程ベイズ最適化（`bayes`） |
 | `riantr/moonbit_image` | `0.3.15` | MIT | Pure MoonBit による TIFF / PNG / JPEG / BMP デコード・エンコード（`sem`, `plot`） |
 | `moonbitlang/x` | `0.5.10` | Apache-2.0 | `rational`（`crystal` の厳密有理数並進ベクトル）、`fs`（`examples/pub_figure` のファイル書き出し） |
 
 <Aside type="tip">
-  ターゲットごとの対応 OS 表と CLI ビルドコマンドは [クイックスタート・導入ガイド](/moonMatlib/ja/guides/getting-started/#対応ターゲット対応-os-マトリクス) を参照してください。
+  全 19 パッケージのターゲット・対応 OS マトリクス（Linux x86\_64/arm64・macOS Apple Silicon/Intel・Windows x86\_64、`wasm-gc`/`wasm`/`js`/`native`）および CLI ビルドコマンドは [クイックスタート・導入ガイド](/moonMatlib/ja/guides/getting-started/#対応ターゲット対応-os-マトリクス) を参照してください。
 </Aside>

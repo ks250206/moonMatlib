@@ -1,0 +1,1032 @@
+---
+title: thermo — Phase Diagrams, Voltage Profiles, CALPHAD, Ellingham & Pourbaix
+description: Exhaustive API reference for ks250206/moonMatlib/thermo covering N-component Quickhull compositional convex hulls, signed hull distances, chemical potentials, open-element grand potential diagrams, multivalent battery intercalation voltage profiles, Redlich-Kister binodal/spinodal miscibility gaps, Ellingham oxidation diagrams, and temperature-dependent Pourbaix E-pH diagrams.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**Package:** `ks250206/moonMatlib/thermo`
+
+The `thermo` package provides a pure-MoonBit computational thermodynamics and phase-equilibria engine built on `ks250206/moonMatlib/composition` and `ks250206/moonScienceCore`. It implements exact **N-component compositional convex-hull phase diagrams** (Quickhull with integer-packed ridge keys, cached facet AABBs, and precomputed $N \times N$ simplex inverses), **signed hull-distance evaluation** (`distance_to_hull_ev_atom` and `allow_negative`), **elemental chemical potential domains**, **open-element grand potential stability**, **0 K Nernst intercalation voltage profiles** (with automatic and explicit multivalent `ion_charge`), **Redlich–Kister binary solution binodal & spinodal miscibility gaps**, **Ellingham oxidation equilibrium lines**, and **temperature-dependent Pourbaix ($E\text{–pH}$) diagrams** with water stability limits.
+
+## Target & OS Support
+
+| Target | Status | Notes |
+| --- | --- | --- |
+| `wasm-gc` | ✅ Supported | Browser / Node.js / Wasmtime |
+| `wasm` (linear) | ✅ Supported | Pure MoonBit |
+| `js` | ✅ Supported | Browser / Node.js / Deno / Bun |
+| `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — pure MoonBit, zero external C FFI |
+
+## Quick Start
+
+```moonbit
+fn main {
+  // 1. Build a Li-Fe-P-O phase diagram and evaluate hull stability
+  let entries = [
+    @thermo.PhaseEntry::new("Li", "Li", -1.90) catch { _ => return },
+    @thermo.PhaseEntry::new("Fe", "Fe", -8.31) catch { _ => return },
+    @thermo.PhaseEntry::new("P", "P", -5.41) catch { _ => return },
+    @thermo.PhaseEntry::new("O2", "O", -4.95) catch { _ => return },
+    @thermo.PhaseEntry::new("FePO4", "FePO4", -6.50) catch { _ => return },
+    @thermo.PhaseEntry::new("LiFePO4", "LiFePO4", -6.34) catch { _ => return },
+  ]
+  let pd = @thermo.PhaseDiagram::build(entries) catch { _ => return }
+  let stab = pd.evaluate(entries[5]) catch { _ => return }
+  println(
+    "LiFePO4: dHf = \{stab.formation_energy_ev_atom} eV/atom, E_hull = \{stab.e_above_hull_ev_atom} eV/atom",
+  )
+
+  // 2. Compute 0 K Li-intercalation voltage profile along Li_x FePO4
+  let host = @composition.Composition::parse("FePO4") catch { _ => return }
+  let vp = @thermo.compute_voltage_profile(pd, "Li", host) catch { _ => return }
+  println(
+    "Avg voltage = \{vp.average_voltage_v} V, capacity = \{vp.total_capacity_mah_g} mAh/g, energy = \{vp.total_energy_wh_kg} Wh/kg",
+  )
+
+  // 3. Redlich-Kister regular solution binodal & spinodal at 800 K
+  let rk = @thermo.RedlichKisterModel::regular(20000.0)
+  let gap = rk.find_miscibility_gap(800.0) catch { _ => return }
+  println(
+    "Miscibility gap = \{gap.has_gap}, binodal = [\{gap.binodal_x1}, \{gap.binodal_x2}]",
+  )
+
+  // 4. Temperature-dependent water stability window at pH 7, 353.15 K (80 °C)
+  let e_her = @thermo.water_her_potential_v(7.0, temp_k=353.15)
+  let e_oer = @thermo.water_oer_potential_v(7.0, temp_k=353.15)
+  println("Water window at pH 7, 80 °C: [\{e_her} V, \{e_oer} V] vs SHE")
+}
+```
+
+---
+
+## Constants
+
+| Constant | Type | Value | Unit | Description |
+| --- | --- | --- | --- | --- |
+| `GAS_CONST_J_MOL_K` | `Double` | `8.314462618` | $\text{J/(mol}\cdot\text{K)}$ | SI (2019) molar gas constant $R$. |
+| `FARADAY_C_MOL` | `Double` | `96485.33212` | $\text{C/mol}$ | Faraday constant $F$. |
+| `EV_TO_KJ_MOL` | `Double` | `96.48533212` | $\text{kJ/(mol}\cdot\text{eV)}$ | Conversion factor from $\text{eV/atom}$ (or $\text{eV/f.u.}$) to $\text{kJ/mol}$. |
+
+---
+
+## Errors
+
+### `ThermoError`
+
+Implements `Show`, `Eq`, and `@debug.Debug`.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) suberror ThermoError {
+  InvalidEntry(String)
+  IncompleteSystem(String)
+  InvalidParameter(String)
+  SolverFailed(String)
+}
+pub impl Show for ThermoError
+```
+
+| Variant | When Raised |
+| --- | --- |
+| `InvalidEntry(String)` | Empty entry/reaction/species name or formula, invalid chemical formula, non-finite energy, empty phase/species list, or querying `chemical_potentials` for an unstable phase. |
+| `IncompleteSystem(String)` | Missing pure elemental reference entry in `PhaseDiagram::build`, entry containing an element outside the diagram, missing closed-element corner or open element in `grand_potential`, or fewer than 2 distinct intercalation points along $A_x\text{Host}$ in `compute_voltage_profile`. |
+| `InvalidParameter(String)` | Non-positive or non-finite temperature, mole fraction outside `[0, 1]` or `(0, 1)`, negative tolerance, non-positive `omega_j_mol`, invalid Ellingham temperature range, invalid Pourbaix stoichiometry/grid bounds, non-positive `ion_charge`, or unrecognized working ion valence when `ion_charge` is omitted. |
+| `SolverFailed(String)` | Convex-hull horizon construction, enclosing simplex lookup, barycentric weight calculation, or linear chemical-potential solve fails numerically. |
+
+---
+
+## Types Reference
+
+### Convex Hull & Phase Diagram Types
+
+#### `PhaseEntry`
+
+Single thermodynamic phase entry with display name, parsed `Composition`, and energy per atom ($\text{eV/atom}$).
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct PhaseEntry {
+  name : String
+  composition : @composition.Composition
+  energy_per_atom_ev : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `name` | `String` | — | Display label / identifier (e.g., `"mp-19017"`, `"LiFePO4"`). |
+| `composition` | `@composition.Composition` | — | Parsed chemical composition. |
+| `energy_per_atom_ev` | `Double` | $\text{eV/atom}$ | Total energy (or formation energy) normalized per atom. |
+
+#### `DecompositionProduct`
+
+Single stable phase component in a convex-hull phase equilibrium decomposition.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct DecompositionProduct {
+  entry_name : String
+  formula : String
+  atomic_fraction : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `entry_name` | `String` | — | Name of the stable hull vertex phase. |
+| `formula` | `String` | — | Reduced chemical formula of the stable phase. |
+| `atomic_fraction` | `Double` | dimensionless | Atomic fraction (barycentric weight $w_j \in (0, 1]$, summing to $1.0$) of this decomposition product. |
+
+#### `HullStability`
+
+Phase stability evaluation against a `PhaseDiagram` convex hull.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct HullStability {
+  entry_name : String
+  formula : String
+  formation_energy_ev_atom : Double
+  e_above_hull_ev_atom : Double
+  distance_to_hull_ev_atom : Double
+  is_stable : Bool
+  decomposition : Array[DecompositionProduct]
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `entry_name` | `String` | — | Evaluated entry name. |
+| `formula` | `String` | — | Reduced chemical formula of the evaluated entry. |
+| `formation_energy_ev_atom` | `Double` | $\text{eV/atom}$ | Formation energy $\Delta H_f = E - \sum_k x_k E_k^{\text{ref}}$. |
+| `e_above_hull_ev_atom` | `Double` | $\text{eV/atom}$ | Energy above hull: clamped to $\max(0, \Delta H_f - E_{\text{hull}})$ by default, or equal to signed `distance_to_hull_ev_atom` when `evaluate(..., allow_negative=true)` is used. |
+| `distance_to_hull_ev_atom` | `Double` | $\text{eV/atom}$ | Always the **signed** vertical hull distance $\Delta H_f - E_{\text{hull}}$ (negative if a candidate lies below the existing hull, $0$ on the hull, positive above the hull). |
+| `is_stable` | `Bool` | — | `true` iff `distance_to_hull_ev_atom <= tol`. |
+| `decomposition` | `Array[DecompositionProduct]` | — | Stable equilibrium phases sorted by descending `atomic_fraction` (single entry for stable hull vertices). |
+
+#### `PhaseDiagram`
+
+Compositional lower convex hull phase diagram for an $N$-component chemical system ($N \ge 1$). Stores precomputed per-facet axis-aligned bounding boxes (AABBs) and $N \times N$ simplex matrix inverses privately for fast $O(N^2)$ queries.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct PhaseDiagram {
+  elements : Array[String]
+  entries : Array[PhaseEntry]
+  element_refs : Array[Double]
+  stable_indices : Array[Int32]
+  simplices : Array[Array[Int32]]
+  // private fields
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `elements` | `Array[String]` | — | Unique elements in canonical ascending atomic-number ($Z$) order. |
+| `entries` | `Array[PhaseEntry]` | — | Snapshot copy of all input phase entries. |
+| `element_refs` | `Array[Double]` | $\text{eV/atom}$ | Lowest pure-element reference energy $E_k^{\text{ref}}$ for each element in `elements`. |
+| `stable_indices` | `Array[Int32]` | index | Sorted indices into `entries` of all stable ground-state vertices on the lower convex hull. |
+| `simplices` | `Array[Array[Int32]]` | index | Lower convex hull facets; each simplex holds $N$ entry indices defining an equilibrium $N$-phase coexistence region. |
+
+#### `GrandPotentialEntry`
+
+Single phase projected into an open-element grand potential space at fixed chemical potential $\mu_{\text{open}}$.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct GrandPotentialEntry {
+  name : String
+  composition : @composition.Composition
+  grand_potential_ev_per_non_open : Double
+  open_fraction_per_non_open : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `name` | `String` | — | Phase entry name. |
+| `composition` | `@composition.Composition` | — | Original phase composition. |
+| `grand_potential_ev_per_non_open` | `Double` | $\text{eV / closed atom}$ | Grand potential $\Phi = (e_{\text{atom}} - x_{\text{open}}\mu_{\text{open}}) / (1 - x_{\text{open}})$. |
+| `open_fraction_per_non_open` | `Double` | $\text{open / closed atom}$ | Ratio $N_{\text{open}} / N_{\text{closed}} = x_{\text{open}} / (1 - x_{\text{open}})$. |
+
+#### `GrandPotentialResult`
+
+Output of open-element grand potential phase stability analysis at fixed `mu_open_ev`.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct GrandPotentialResult {
+  open_element : String
+  mu_open_ev : Double
+  stable_phases : Array[GrandPotentialEntry]
+  entries : Array[GrandPotentialEntry]
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `open_element` | `String` | — | Canonical symbol of the open reservoir element (e.g., `"O"`, `"Li"`). |
+| `mu_open_ev` | `Double` | $\text{eV/atom}$ | Fixed chemical potential of `open_element`. |
+| `stable_phases` | `Array[GrandPotentialEntry]` | — | Phases lying within `tol` of the $(N-1)$-component closed-element grand potential hull. |
+| `entries` | `Array[GrandPotentialEntry]` | — | All non-pure-open entries projected into grand potential space. |
+
+---
+
+### Battery Intercalation Voltage Profile Types
+
+#### `VoltageStep`
+
+Single constant-voltage two-phase intercalation plateau along $A_x\text{Host}$.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct VoltageStep {
+  voltage_v : Double
+  x_low : Double
+  x_high : Double
+  capacity_mah_g : Double
+  phase_low : String
+  phase_high : String
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `voltage_v` | `Double` | $\text{V}$ | Equilibrium plateau voltage vs. $A/A^{z+}$. |
+| `x_low` | `Double` | $\text{mol } A / \text{f.u. Host}$ | Lower intercalation stoichiometry $x_i$. |
+| `x_high` | `Double` | $\text{mol } A / \text{f.u. Host}$ | Upper intercalation stoichiometry $x_{i+1}$. |
+| `capacity_mah_g` | `Double` | $\text{mAh/g}$ | Plateau gravimetric capacity normalized per gram of fully discharged $A_{x_{\max}}\text{Host}$. |
+| `phase_low` | `String` | — | Entry name of the lower-$x$ (charged) endpoint phase. |
+| `phase_high` | `String` | — | Entry name of the higher-$x$ (discharged) endpoint phase. |
+
+#### `VoltageProfile`
+
+Complete 0 K Nernst intercalation voltage curve along the pseudo-binary line $A_x\text{Host}$ ($x \ge 0$).
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct VoltageProfile {
+  working_ion : String
+  ion_charge : Int32
+  host_formula : String
+  steps : Array[VoltageStep]
+  average_voltage_v : Double
+  total_capacity_mah_g : Double
+  total_energy_wh_kg : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `working_ion` | `String` | — | Canonical working-ion element symbol (e.g., `"Li"`, `"Na"`, `"Mg"`, `"Al"`). |
+| `ion_charge` | `Int32` | $e$ | Working-ion formal valence $z$ used in voltage and capacity scaling. |
+| `host_formula` | `String` | — | Reduced chemical formula of the host framework. |
+| `steps` | `Array[VoltageStep]` | — | Monotonically decreasing voltage plateaus ordered by ascending $x$. |
+| `average_voltage_v` | `Double` | $\text{V}$ | Overall average voltage between $x_{\min}$ and $x_{\max}$. |
+| `total_capacity_mah_g` | `Double` | $\text{mAh/g}$ | Total theoretical gravimetric capacity normalized per gram of fully discharged $A_{x_{\max}}\text{Host}$. |
+| `total_energy_wh_kg` | `Double` | $\text{Wh/kg}$ | Specific energy $\sum_i V_i\,\Delta Q_i$ (numerically identical to $\text{V} \cdot \text{mAh/g}$). |
+
+---
+
+### Binary Solution (CALPHAD / Redlich–Kister) Types
+
+#### `RedlichKisterModel`
+
+CALPHAD Redlich–Kister excess Gibbs free energy polynomial for a binary $A\text{–}B$ solution phase where $x$ is the mole fraction of component $B$:
+
+$$
+G_{\text{ex}}(x, T) = x(1 - x)\sum_{k} \left(L_k^{(0)} + T\,L_k^{(1)}\right)(2x - 1)^k
+$$
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct RedlichKisterModel {
+  l_params_j_mol : Array[Double]
+  l_temp_j_mol_k : Array[Double]
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `l_params_j_mol` | `Array[Double]` | $\text{J/mol}$ | Temperature-independent interaction coefficients $L_k^{(0)}$. |
+| `l_temp_j_mol_k` | `Array[Double]` | $\text{J/(mol}\cdot\text{K)}$ | Linear temperature coefficients $L_k^{(1)}$ (zero-padded to match `l_params_j_mol`). |
+
+#### `MiscibilityGap`
+
+Binodal (common-tangent equilibrium) and spinodal (inflection) phase-separation boundaries of a binary solution at temperature $T$.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct MiscibilityGap {
+  temp_k : Double
+  has_gap : Bool
+  binodal_x1 : Double
+  binodal_x2 : Double
+  spinodal_x1 : Double
+  spinodal_x2 : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `temp_k` | `Double` | $\text{K}$ | Evaluation temperature. |
+| `has_gap` | `Bool` | — | `true` if a negative-curvature spinodal region and two-phase miscibility gap exist at `temp_k`. |
+| `binodal_x1` | `Double` | mole fraction | Lower common-tangent binodal composition $x_1^{\text{bin}}$ (`0.0` when `has_gap == false`). |
+| `binodal_x2` | `Double` | mole fraction | Upper common-tangent binodal composition $x_2^{\text{bin}}$ (`0.0` when `has_gap == false`). |
+| `spinodal_x1` | `Double` | mole fraction | Lower spinodal inflection composition $x_1^{\text{spin}}$ where $\partial^2 G / \partial x^2 = 0$. |
+| `spinodal_x2` | `Double` | mole fraction | Upper spinodal inflection composition $x_2^{\text{spin}}$ where $\partial^2 G / \partial x^2 = 0$. |
+
+---
+
+### Ellingham & Pourbaix Diagram Types
+
+#### `EllinghamLine`
+
+Linear Ellingham oxidation reaction line normalized per mole of $\text{O}_2$:
+
+$$
+\Delta G^\circ(T) = \Delta H^\circ - T\,\frac{\Delta S^\circ}{1000} \quad (\text{kJ / mol O}_2)
+$$
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct EllinghamLine {
+  reaction : String
+  delta_h_kj_mol_o2 : Double
+  delta_s_j_mol_o2_k : Double
+  t_min_k : Double
+  t_max_k : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `reaction` | `String` | — | Human-readable reaction string (e.g., `"2 Fe + O2 -> 2 FeO"`). |
+| `delta_h_kj_mol_o2` | `Double` | $\text{kJ/mol O}_2$ | Standard reaction enthalpy $\Delta H^\circ$. |
+| `delta_s_j_mol_o2_k` | `Double` | $\text{J/(mol O}_2\cdot\text{K)}$ | Standard reaction entropy $\Delta S^\circ$. |
+| `t_min_k` | `Double` | $\text{K}$ | Lower validity bound $T_{\min} > 0$. |
+| `t_max_k` | `Double` | $\text{K}$ | Upper validity bound $T_{\max} > T_{\min}$. |
+
+#### `PourbaixSpecies`
+
+Aqueous ion or solid phase $\text{M}_{n_M}\text{O}_{n_O}\text{H}_{n_H}^{q}$ participating in a single-metal Pourbaix ($E\text{–pH}$) diagram.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct PourbaixSpecies {
+  name : String
+  formula : String
+  is_solid : Bool
+  charge : Int32
+  g0_ev : Double
+  n_metal : Double
+  n_o : Double
+  n_h : Double
+  log10_conc : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `name` | `String` | — | Display name (e.g., `"Fe2+"`, `"Fe2O3(s)"`). |
+| `formula` | `String` | — | Chemical formula string. |
+| `is_solid` | `Bool` | — | `true` for condensed solid phases (activity $= 1$, ignoring `log10_conc`); `false` for dissolved aqueous species. |
+| `charge` | `Int32` | $e$ | Formal ionic charge $q$ (`0` for neutral species and solids). |
+| `g0_ev` | `Double` | $\text{eV}$ | Standard Gibbs free energy of formation $\Delta G_f^\circ$ per formula unit. |
+| `n_metal` | `Double` | atoms/f.u. | Number of reference metal atoms $n_M > 0$ per formula unit. |
+| `n_o` | `Double` | atoms/f.u. | Number of oxygen atoms $n_O \ge 0$. |
+| `n_h` | `Double` | atoms/f.u. | Number of hydrogen atoms $n_H \ge 0$. |
+| `log10_conc` | `Double` | $\log_{10}(\text{mol/L})$ | Dissolved ion activity exponent $\log_{10} c$ (default `-6.0` for $10^{-6}\;\text{M}$ corrosion reference; applied only when `is_solid == false`). |
+
+#### `PourbaixGrid`
+
+2D $E\text{–pH}$ phase dominance grid produced by `compute_pourbaix_diagram`. `dominant_index` is stored in row-major order over `(iy_e, ix_ph)` as `dominant_index[iy * nx_ph + ix]`.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct PourbaixGrid {
+  ph_values : Array[Double]
+  e_values : Array[Double]
+  species_names : Array[String]
+  species_charges : Array[Int32]
+  dominant_index : Array[Int32]
+  nx_ph : Int32
+  ny_e : Int32
+  temperature_k : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `ph_values` | `Array[Double]` | pH | Uniformly spaced pH grid axis of length `nx_ph`. |
+| `e_values` | `Array[Double]` | $\text{V vs. SHE}$ | Uniformly spaced electrode potential axis of length `ny_e`. |
+| `species_names` | `Array[String]` | — | Species names indexed by `dominant_index`. |
+| `species_charges` | `Array[Int32]` | $e$ | Formal charge of each species. |
+| `dominant_index` | `Array[Int32]` | index | Row-major flattened grid (`ny_e * nx_ph`) of lowest-grand-potential species indices. |
+| `nx_ph` | `Int32` | points | Number of pH columns. |
+| `ny_e` | `Int32` | points | Number of potential rows. |
+| `temperature_k` | `Double` | $\text{K}$ | Temperature used for the Nernst slope $k_N = R T \ln(10) / F$. |
+
+---
+
+## Functions & Methods Reference
+
+### Phase Entries & N-Component Convex Hull Phase Diagrams
+
+#### `PhaseEntry::new`
+
+```moonbit
+pub fn PhaseEntry::new(
+  name : String,
+  formula_str : String,
+  energy_per_atom_ev : Double,
+) -> PhaseEntry raise ThermoError
+```
+
+Constructs a validated `PhaseEntry` from a display name, chemical formula string, and energy per atom ($\text{eV/atom}$). Raises `InvalidEntry` if `name` is empty, `energy_per_atom_ev` is non-finite, or `formula_str` fails to parse.
+
+```moonbit
+let fe2o3 = @thermo.PhaseEntry::new("hematite", "Fe2O3", -6.72)
+```
+
+#### `PhaseEntry::from_total_energy`
+
+```moonbit
+pub fn PhaseEntry::from_total_energy(
+  name : String,
+  formula_str : String,
+  total_energy_ev : Double,
+) -> PhaseEntry raise ThermoError
+```
+
+Constructs a `PhaseEntry` from the total energy of the written formula unit ($\text{eV}$), automatically normalizing to `energy_per_atom_ev = total_energy_ev / composition.total_atoms()`.
+
+```moonbit
+let batio3 = @thermo.PhaseEntry::from_total_energy("BaTiO3", "BaTiO3", -40.25)
+```
+
+#### `PhaseDiagram::build`
+
+```moonbit
+pub fn PhaseDiagram::build(
+  entries : Array[PhaseEntry],
+) -> PhaseDiagram raise ThermoError
+```
+
+Builds the lower compositional convex hull for an arbitrary $N$-component chemical system ($N = 1, 2, 3, 4, 5, \dots$):
+
+- Sorts unique elements canonically by atomic number $Z$ and locates the lowest-energy pure reference entry for each element (raising `IncompleteSystem` if any pure element is missing).
+- Performs $O(M)$ quantized hash-bucket deduplication across identical compositions (retaining the lowest-energy polymorph at each composition).
+- Computes the exact lower convex hull:
+  - **$N = 1$**: Lowest-energy unary reference.
+  - **$N = 2$**: Andrew's monotone chain in $O(M \log M)$.
+  - **$N \ge 3$**: Quickhull-style Beneath-Beyond triangulation with per-facet conflict lists, zero-`String` integer-packed `UInt64` ridge keys (16-bit packing for $N \le 5$, 8-bit packing for $N \le 9$ with $< 256$ entries, and zero-`String` `RidgeKey` fallback for higher dimensions), single-pass horizon extraction, and a 2-pass near-coplanar verification sweep.
+- Precomputes and caches per-facet axis-aligned composition bounding boxes (AABBs) and $N \times N$ simplex matrix inverses so subsequent `evaluate` and `all_stabilities` calls perform $O(1)$ AABB early rejection and $O(N^2)$ barycentric matrix-vector products.
+
+```moonbit
+let pd = @thermo.PhaseDiagram::build(entries)
+```
+
+#### `PhaseDiagram::formation_energy`
+
+```moonbit
+pub fn PhaseDiagram::formation_energy(
+  self : PhaseDiagram,
+  entry : PhaseEntry,
+) -> Double raise ThermoError
+```
+
+Computes the formation energy per atom ($\text{eV/atom}$) of `entry` relative to the diagram's pure-element reference energies:
+
+$$
+\Delta H_f = E_{\text{atom}} - \sum_{k=1}^{N} x_k\,E_k^{\text{ref}}
+$$
+
+Raises `IncompleteSystem` if `entry` contains an element not present in `self.elements`.
+
+```moonbit
+let dhf = pd.formation_energy(candidate)
+```
+
+#### `PhaseDiagram::evaluate`
+
+```moonbit
+pub fn PhaseDiagram::evaluate(
+  self : PhaseDiagram,
+  entry : PhaseEntry,
+  tol~ : Double = 1.0e-7,
+  allow_negative~ : Bool = false,
+) -> HullStability raise ThermoError
+```
+
+Evaluates the thermodynamic stability of any `entry` (whether already in `self.entries` or a newly predicted candidate polymorph/composition) against the existing convex hull:
+
+$$
+d_{\text{hull}} = \Delta H_f(\text{entry}) - \sum_{j=1}^{N} w_j\,\Delta H_f(\text{vertex}_j)
+$$
+
+- `distance_to_hull_ev_atom` is **always signed** ($d_{\text{hull}} < 0$ indicates a candidate below the existing hull that would stabilize and reconstruct the hull; $d_{\text{hull}} = 0$ on the hull; $d_{\text{hull}} > 0$ metastable/unstable above the hull).
+- `e_above_hull_ev_atom` is clamped to $\max(0, d_{\text{hull}})$ by default (`allow_negative = false`), or equals the signed `distance_to_hull_ev_atom` when `allow_negative = true`.
+- `is_stable` is `distance_to_hull_ev_atom <= tol` (default `tol = 1.0e-7` $\text{eV/atom}$).
+
+```moonbit
+// Evaluate a new DFT candidate against an existing hull, preserving negative hull distance
+let stab = pd.evaluate(new_candidate, allow_negative=true)
+println("Signed distance = \{stab.distance_to_hull_ev_atom} eV/atom")
+```
+
+#### `PhaseDiagram::stable_entries`
+
+```moonbit
+pub fn PhaseDiagram::stable_entries(self : PhaseDiagram) -> Array[PhaseEntry]
+```
+
+Returns all ground-state `PhaseEntry` vertices lying on the lower convex hull.
+
+```moonbit
+let ground_states = pd.stable_entries()
+```
+
+#### `PhaseDiagram::all_stabilities`
+
+```moonbit
+pub fn PhaseDiagram::all_stabilities(
+  self : PhaseDiagram,
+  tol~ : Double = 1.0e-7,
+) -> Array[HullStability] raise ThermoError
+```
+
+Evaluates convex-hull stability for every entry in `self.entries` in order using cached formation energies, formulas, AABBs, and simplex inverses. Raises `InvalidParameter` if `tol < 0.0` or non-finite.
+
+```moonbit
+let all = pd.all_stabilities(tol=1.0e-6)
+```
+
+#### `PhaseDiagram::chemical_potentials`
+
+```moonbit
+pub fn PhaseDiagram::chemical_potentials(
+  self : PhaseDiagram,
+  stable_entry_name : String,
+) -> Array[Array[(String, Double)]] raise ThermoError
+```
+
+Returns the elemental chemical potential vertices `[(element, mu_ev_per_atom), ...]` for every hull simplex facet incident to the stable phase named `stable_entry_name`. Each returned facet satisfies:
+
+$$
+\sum_{k=1}^{N} x_k(\text{phase})\,\mu_k = E_{\text{atom}}(\text{phase})
+$$
+
+for every vertex of that facet, defining the exact chemical-potential stability polygon/polytope for defect-formation and synthesis-condition analysis. Raises `InvalidEntry` if `stable_entry_name` is not a stable hull vertex.
+
+```moonbit
+let mu_domains = pd.chemical_potentials("LiFePO4")
+```
+
+#### `PhaseDiagram::grand_potential`
+
+```moonbit
+pub fn PhaseDiagram::grand_potential(
+  self : PhaseDiagram,
+  open_element : String,
+  mu_open_ev : Double,
+  tol~ : Double = 1.0e-7,
+) -> GrandPotentialResult raise ThermoError
+```
+
+Computes open-element grand potential stability for a system equilibrated with a chemical reservoir of `open_element` (e.g., $\text{O}_2$ gas or a $\text{Li}$ electrode) at chemical potential $\mu_{\text{open}}$ ($\text{eV/atom}$).
+
+Projects every phase containing non-open elements onto the grand potential normalized per closed (non-open) atom:
+
+$$
+\Phi = \frac{E_{\text{tot}} - N_{\text{open}}\,\mu_{\text{open}}}{N_{\text{closed}}} = \frac{e_{\text{atom}} - x_{\text{open}}\,\mu_{\text{open}}}{1 - x_{\text{open}}}
+$$
+
+and constructs the exact $(N - 1)$-component lower convex hull in closed-element composition space to identify all phases within `tol` ($\text{eV}$ per closed atom) of the grand-potential hull.
+
+```moonbit
+// Open-oxygen phase stability at oxidizing mu_O = -5.5 eV/atom
+let gp = pd.grand_potential("O", -5.5)
+for phase in gp.stable_phases {
+  println("\{phase.name}: Phi = \{phase.grand_potential_ev_per_non_open} eV/non-O")
+}
+```
+
+---
+
+### Intercalation Voltage Profiles
+
+#### `compute_voltage_profile`
+
+```moonbit
+pub fn compute_voltage_profile(
+  pd : PhaseDiagram,
+  working_ion : String,
+  host_composition : @composition.Composition,
+  ion_ref_energy_ev? : Double,
+  ion_charge? : Int32,
+) -> VoltageProfile raise ThermoError
+```
+
+Computes the exact 0 K Nernst intercalation voltage profile along the pseudo-binary tie-line $A_x\text{Host}$ ($x \ge 0$) from `pd`:
+
+1. Extracts all entries whose non-ion elemental ratios match `host_composition`, computes $E(x)$ per formula unit of `host_composition`, and constructs the 1D lower convex hull via Andrew's monotone chain.
+2. Computes each monotonically decreasing two-phase plateau voltage for working-ion formal charge $z = \text{ion\_charge}$:
+
+$$
+V_i = -\frac{E(x_{i+1}) - E(x_i) - (x_{i+1} - x_i)\,\mu_A^\circ}{z\,(x_{i+1} - x_i)}
+$$
+
+3. Computes gravimetric capacity normalized per gram of the **fully discharged** formula unit $A_{x_{\max}}\text{Host}$ (standard battery-electrode convention, e.g., $169.9\;\text{mAh/g}$ for $\text{LiFePO}_4$) and total specific energy:
+
+$$
+\Delta Q_i\;(\text{mAh/g}) = \frac{z\,(x_{i+1} - x_i)\,F}{3.6\,M(A_{x_{\max}}\text{Host})}, \qquad E_{\text{spec}}\;(\text{Wh/kg}) = \sum_i V_i\,\Delta Q_i
+$$
+
+**Working-ion valence (`ion_charge?`) & reference energy (`ion_ref_energy_ev?`) conventions:**
+- When `ion_charge` is omitted, auto-resolves common working ions:
+  - Monovalent ($z = 1$): `Li`, `Na`, `K`, `Rb`, `Cs`, `H`, `Ag`, `Cu`
+  - Divalent ($z = 2$): `Mg`, `Ca`, `Zn`, `Sr`, `Ba`
+  - Trivalent ($z = 3$): `Al`, `Y`
+  - Any other working ion raises `InvalidParameter` unless `ion_charge` is passed explicitly.
+- **Important for multivalent copper**: `Cu` defaults to $z = 1$ ($\text{Cu}^+$); pass `ion_charge=2` explicitly for $\text{Cu}^{2+}$ battery systems.
+- When `ion_ref_energy_ev` is omitted, uses the pure elemental reference energy $\mu_A^\circ$ of `working_ion` stored in `pd`.
+
+```moonbit
+// Multivalent Mg2+ cathode (auto-resolves z = 2)
+let mg_host = @composition.Composition::parse("V2O5")
+let mg_vp = @thermo.compute_voltage_profile(pd_mg, "Mg", mg_host)
+
+// Divalent Cu2+ intercalation (explicit ion_charge=2)
+let cu_vp = @thermo.compute_voltage_profile(pd_cu, "Cu", host_comp, ion_charge=2)
+```
+
+---
+
+### Binary Solutions (Redlich–Kister & Miscibility Gaps)
+
+#### `ideal_mixing_gibbs_j_mol`
+
+```moonbit
+pub fn ideal_mixing_gibbs_j_mol(
+  x : Double,
+  temp_k : Double,
+) -> Double raise ThermoError
+```
+
+Computes the ideal Gibbs energy of mixing ($\text{J/mol}$) for mole fraction $x \in [0, 1]$ and temperature $T > 0$ ($\text{K}$), returning `0.0` at endpoints $x = 0$ and $x = 1$:
+
+$$
+G_{\text{id}}(x, T) = R T \left(x \ln x + (1 - x)\ln(1 - x)\right)
+$$
+
+```moonbit
+let g_id = @thermo.ideal_mixing_gibbs_j_mol(0.5, 1000.0)
+```
+
+#### `regular_solution_critical_temp_k`
+
+```moonbit
+pub fn regular_solution_critical_temp_k(
+  omega_j_mol : Double,
+) -> Double raise ThermoError
+```
+
+Computes the exact upper consolute (critical) temperature $T_c$ ($\text{K}$) for a binary regular solution with positive interaction parameter $\Omega > 0$ ($\text{J/mol}$):
+
+$$
+T_c = \frac{\Omega}{2 R}
+$$
+
+Raises `InvalidParameter` if `omega_j_mol <= 0.0` or non-finite.
+
+```moonbit
+let tc = @thermo.regular_solution_critical_temp_k(20000.0) // ~1202.7 K
+```
+
+#### `RedlichKisterModel::regular`
+
+```moonbit
+pub fn RedlichKisterModel::regular(omega_j_mol : Double) -> RedlichKisterModel
+```
+
+Constructs a temperature-independent regular solution model with $L_0^{(0)} = \Omega$ (`l_params_j_mol = [omega_j_mol]`, `l_temp_j_mol_k = [0.0]`).
+
+```moonbit
+let reg = @thermo.RedlichKisterModel::regular(18000.0)
+```
+
+#### `RedlichKisterModel::new`
+
+```moonbit
+pub fn RedlichKisterModel::new(
+  l_params_j_mol : Array[Double],
+  l_temp_j_mol_k~ : Array[Double] = [],
+) -> RedlichKisterModel
+```
+
+Constructs a general sub-regular / higher-order Redlich–Kister model from $L_k^{(0)}$ (`l_params_j_mol`, $\text{J/mol}$) and optional linear temperature coefficients $L_k^{(1)}$ (`l_temp_j_mol_k`, $\text{J/(mol}\cdot\text{K)}$). Shorter arrays are zero-padded to matching length.
+
+```moonbit
+let rk = @thermo.RedlichKisterModel::new(
+  [22000.0, 4500.0],
+  l_temp_j_mol_k=[-5.0, -1.2],
+)
+```
+
+#### `RedlichKisterModel::excess_gibbs_j_mol`
+
+```moonbit
+pub fn RedlichKisterModel::excess_gibbs_j_mol(
+  self : RedlichKisterModel,
+  x : Double,
+  temp_k : Double,
+) -> Double
+```
+
+Evaluates the Redlich–Kister excess Gibbs energy $G_{\text{ex}}(x, T)$ ($\text{J/mol}$).
+
+```moonbit
+let g_ex = rk.excess_gibbs_j_mol(0.4, 900.0)
+```
+
+#### `RedlichKisterModel::mixing_gibbs_j_mol`
+
+```moonbit
+pub fn RedlichKisterModel::mixing_gibbs_j_mol(
+  self : RedlichKisterModel,
+  x : Double,
+  temp_k : Double,
+) -> Double raise ThermoError
+```
+
+Evaluates the total Gibbs energy of mixing $G_{\text{mix}}(x, T) = G_{\text{id}}(x, T) + G_{\text{ex}}(x, T)$ ($\text{J/mol}$) for $x \in [0, 1]$ and $T > 0$.
+
+```moonbit
+let g_mix = rk.mixing_gibbs_j_mol(0.4, 900.0)
+```
+
+#### `RedlichKisterModel::d2g_dx2_j_mol`
+
+```moonbit
+pub fn RedlichKisterModel::d2g_dx2_j_mol(
+  self : RedlichKisterModel,
+  x : Double,
+  temp_k : Double,
+) -> Double raise ThermoError
+```
+
+Evaluates the exact analytical second derivative $\partial^2 G_{\text{mix}} / \partial x^2$ ($\text{J/mol}$) at interior composition $x \in (0, 1)$ and $T > 0$:
+
+$$
+\frac{\partial^2 G_{\text{mix}}}{\partial x^2} = \frac{R T}{x(1 - x)} - 2 P(x) + 2(1 - 2x)P'(x) + x(1 - x)P''(x)
+$$
+
+where $P(x) = \sum_k L_k(T)(2x - 1)^k$. Raises `InvalidParameter` if $x \notin (0, 1)$, $T \le 0$, or parameters are non-finite.
+
+```moonbit
+let curv = rk.d2g_dx2_j_mol(0.5, 900.0)
+```
+
+#### `RedlichKisterModel::find_miscibility_gap`
+
+```moonbit
+pub fn RedlichKisterModel::find_miscibility_gap(
+  self : RedlichKisterModel,
+  temp_k : Double,
+) -> MiscibilityGap raise ThermoError
+```
+
+Finds the exact spinodal ($\partial^2 G / \partial x^2 = 0$) and binodal common-tangent ($\mu_A(x_1) = \mu_A(x_2)$, $\mu_B(x_1) = \mu_B(x_2)$) phase-separation boundaries at `temp_k` ($\text{K}$):
+
+1. Scans a hybrid uniform + endpoint-logarithmic grid ($10^{-14}$ to $1 - 10^{-14}$) for all negative-curvature intervals (plus a golden-section local check near $T_c$) and refines spinodal roots via safeguarded analytical Newton–bisection using $\partial^3 G / \partial x^3$.
+2. Computes the global 1D lower convex hull on the sampled curve to locate the primary (widest) common-tangent tie-line even when higher-order Redlich–Kister polynomials produce multiple spinodal lobes.
+3. Refines $(x_1^{\text{bin}}, x_2^{\text{bin}})$ to machine precision via damped analytical 2D Newton on the common-tangent system, with a guaranteed monotonic 1D slope-bisection + Newton-polish fallback.
+
+```moonbit
+let gap = rk.find_miscibility_gap(850.0)
+if gap.has_gap {
+  println("Binodal: [\{gap.binodal_x1}, \{gap.binodal_x2}], Spinodal: [\{gap.spinodal_x1}, \{gap.spinodal_x2}]")
+}
+```
+
+---
+
+### Ellingham Oxidation Equilibrium Diagrams
+
+#### `EllinghamLine::new`
+
+```moonbit
+pub fn EllinghamLine::new(
+  reaction : String,
+  delta_h_kj_mol_o2 : Double,
+  delta_s_j_mol_o2_k : Double,
+  t_min_k~ : Double = 298.15,
+  t_max_k~ : Double = 3000.0,
+) -> EllinghamLine raise ThermoError
+```
+
+Constructs a validated linear Ellingham oxidation reaction normalized per mole of $\text{O}_2$. Raises `InvalidEntry` for an empty `reaction` or `InvalidParameter` for non-finite thermodynamic values or invalid bounds violating $0 < T_{\min} < T_{\max}$.
+
+```moonbit
+let fe_feo = @thermo.EllinghamLine::new("2 Fe + O2 -> 2 FeO", -529.0, -130.0)
+let c_co = @thermo.EllinghamLine::new("2 C + O2 -> 2 CO", -221.0, 179.0)
+```
+
+#### `EllinghamLine::delta_g_kj`
+
+```moonbit
+pub fn EllinghamLine::delta_g_kj(
+  self : EllinghamLine,
+  temp_k : Double,
+) -> Double
+```
+
+Evaluates $\Delta G^\circ(T) = \Delta H^\circ - T\,\Delta S^\circ / 1000$ ($\text{kJ / mol O}_2$).
+
+```moonbit
+let dg_1000 = fe_feo.delta_g_kj(1000.0)
+```
+
+#### `EllinghamLine::eq_log10_po2`
+
+```moonbit
+pub fn EllinghamLine::eq_log10_po2(
+  self : EllinghamLine,
+  temp_k : Double,
+) -> Double raise ThermoError
+```
+
+Evaluates the equilibrium oxygen partial pressure $\log_{10}(p_{\text{O}_2} / \text{atm})$ at `temp_k` ($\text{K}$):
+
+$$
+\Delta G^\circ(T) = R T \ln p_{\text{O}_2} \implies \log_{10} p_{\text{O}_2} = \frac{1000\,\Delta G^\circ(T)}{R T \ln 10}
+$$
+
+```moonbit
+let log_po2 = fe_feo.eq_log10_po2(1273.15)
+```
+
+#### `ellingham_crossover_temp_k`
+
+```moonbit
+pub fn ellingham_crossover_temp_k(
+  a : EllinghamLine,
+  b : EllinghamLine,
+) -> Double?
+```
+
+Computes the exact reduction crossover temperature $T_{\text{cross}}$ ($\text{K}$) where $\Delta G_a^\circ(T) = \Delta G_b^\circ(T)$:
+
+$$
+T_{\text{cross}} = \frac{1000\,(\Delta H_a^\circ - \Delta H_b^\circ)}{\Delta S_a^\circ - \Delta S_b^\circ}
+$$
+
+Returns `None` if the lines are nearly parallel ($\lvert \Delta S_a^\circ - \Delta S_b^\circ \rvert \le 10^{-12}$), intersect at $T \le 0$, or fall outside their overlapping validity window $[\max(T_{\min,a}, T_{\min,b}), \min(T_{\max,a}, T_{\max,b})]$.
+
+```moonbit
+// Carbothermic reduction temperature of FeO by C -> CO
+let t_red = @thermo.ellingham_crossover_temp_k(fe_feo, c_co)
+```
+
+---
+
+### Temperature-Dependent Pourbaix ($E\text{–pH}$) Diagrams
+
+#### `water_her_potential_v`
+
+```moonbit
+pub fn water_her_potential_v(
+  ph : Double,
+  temp_k~ : Double = 298.15,
+) -> Double
+```
+
+Lower water stability line (Hydrogen Evolution Reaction, $2\text{H}^+ + 2e^- \rightleftharpoons \text{H}_2$) vs. SHE in Volts:
+
+$$
+E_{\text{HER}}(\text{pH}, T) = -\frac{R T \ln 10}{F}\,\text{pH}
+$$
+
+At $298.15\;\text{K}$, the Nernst slope $k_N = R T \ln(10) / F \approx 0.05916\;\text{V/pH}$.
+
+```moonbit
+let e_her = @thermo.water_her_potential_v(7.0, temp_k=298.15) // -0.4141 V
+```
+
+#### `water_oer_potential_v`
+
+```moonbit
+pub fn water_oer_potential_v(
+  ph : Double,
+  temp_k~ : Double = 298.15,
+) -> Double
+```
+
+Upper water stability line (Oxygen Evolution Reaction, $\text{O}_2 + 4\text{H}^+ + 4e^- \rightleftharpoons 2\text{H}_2\text{O}$) vs. SHE in Volts, including the temperature dependence of the standard water-splitting potential ($dE^\circ/dT = -0.846\;\text{mV/K}$):
+
+$$
+E_{\text{OER}}(\text{pH}, T) = 1.229 - 0.000846\,(T - 298.15) - \frac{R T \ln 10}{F}\,\text{pH}
+$$
+
+```moonbit
+let e_oer = @thermo.water_oer_potential_v(7.0, temp_k=353.15)
+```
+
+#### `PourbaixSpecies::new`
+
+```moonbit
+pub fn PourbaixSpecies::new(
+  name : String,
+  formula : String,
+  is_solid : Bool,
+  charge : Int32,
+  g0_ev : Double,
+  n_metal : Double,
+  n_o : Double,
+  n_h : Double,
+  log10_conc~ : Double = -6.0,
+) -> PourbaixSpecies raise ThermoError
+```
+
+Constructs a validated `PourbaixSpecies`. Raises `InvalidEntry` if `name` or `formula` is empty, or `InvalidParameter` for non-finite values, `n_metal <= 0.0`, or negative `n_o` / `n_h`.
+
+```moonbit
+let fe_s = @thermo.PourbaixSpecies::new("Fe(s)", "Fe", true, 0, 0.0, 1.0, 0.0, 0.0)
+let fe2 = @thermo.PourbaixSpecies::new("Fe2+", "Fe2+", false, 2, -0.818, 1.0, 0.0, 0.0, log10_conc=-6.0)
+```
+
+#### `PourbaixSpecies::grand_potential_ev`
+
+```moonbit
+pub fn PourbaixSpecies::grand_potential_ev(
+  self : PourbaixSpecies,
+  ph : Double,
+  e_she_v : Double,
+  temp_k~ : Double = 298.15,
+) -> Double
+```
+
+Evaluates the standardized Pourbaix grand potential per metal atom ($\text{eV / metal atom}$) relative to liquid $\text{H}_2\text{O}$ ($G^\circ_{\text{H}_2\text{O}} = -2.4583\;\text{eV}$) and aqueous $\text{H}^+$ at `(ph, e_she_v, temp_k)`:
+
+$$
+\tilde{G}(\text{pH}, E, T) = \frac{1}{n_M}\left[G^\circ - n_O G^\circ_{\text{H}_2\text{O}} - (2 n_O - n_H)\,k_N\,\text{pH} - (2 n_O - n_H + q)\,E + \mathbb{I}_{\text{aq}}\,k_N\log_{10} c\right]
+$$
+
+where $k_N = R T \ln(10) / F$ and $\mathbb{I}_{\text{aq}} = 0$ for solids (`is_solid == true`) or $1$ for aqueous ions.
+
+```moonbit
+let g_fe2 = fe2.grand_potential_ev(4.0, 0.2, temp_k=298.15)
+```
+
+#### `dominant_pourbaix_species`
+
+```moonbit
+pub fn dominant_pourbaix_species(
+  species : Array[PourbaixSpecies],
+  ph : Double,
+  e_she_v : Double,
+  temp_k~ : Double = 298.15,
+) -> (Int32, Double) raise ThermoError
+```
+
+Returns `(species_index, min_grand_potential_ev)` for the thermodynamically dominant (lowest $\tilde{G}$) species at `(ph, e_she_v, temp_k)`. Raises `InvalidEntry` for an empty species array or `InvalidParameter` for invalid `temp_k`, `ph`, or `e_she_v`.
+
+```moonbit
+let (dom_idx, min_g) = @thermo.dominant_pourbaix_species(species, 7.0, 0.4)
+```
+
+#### `compute_pourbaix_diagram`
+
+```moonbit
+pub fn compute_pourbaix_diagram(
+  species : Array[PourbaixSpecies],
+  ph_min~ : Double = 0.0,
+  ph_max~ : Double = 14.0,
+  n_ph~ : Int32 = 71,
+  e_min_v~ : Double = -2.0,
+  e_max_v~ : Double = 2.0,
+  n_e~ : Int32 = 81,
+  temp_k~ : Double = 298.15,
+) -> PourbaixGrid raise ThermoError
+```
+
+Evaluates the 2D Pourbaix phase dominance map across $[\text{ph\_min}, \text{ph\_max}] \times [\text{e\_min\_v}, \text{e\_max\_v}]$ at temperature `temp_k` ($\text{K}$). Pre-factors each species' affine coefficients $(c_0, c_{\text{pH}}, c_E)$ once before sweeping the grid. Raises `InvalidEntry` for an empty species list or `InvalidParameter` if `n_ph < 2`, `n_e < 2`, `temp_k <= 0.0`, or bounds are non-finite / inverted.
+
+```moonbit
+let grid = @thermo.compute_pourbaix_diagram(
+  species,
+  ph_min=0.0,
+  ph_max=14.0,
+  n_ph=141,
+  e_min_v=-1.5,
+  e_max_v=2.0,
+  n_e=141,
+  temp_k=298.15,
+)
+```
+
+<Aside type="tip">
+  Render publication-ready SVGs directly from `thermo` outputs using `ks250206/moonMatlib/plot`: `@plot.render_binary_hull_svg(pd)` for binary convex hulls, `@plot.render_ternary_phase_svg(pd)` for ternary tie-line triangles, and `@plot.render_pourbaix_svg(grid, show_water_lines=true)` for $E\text{–pH}$ diagrams with temperature-matched HER/OER water lines.
+</Aside>

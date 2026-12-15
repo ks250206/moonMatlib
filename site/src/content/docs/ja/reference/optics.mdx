@@ -1,0 +1,757 @@
+---
+title: optics — UV-Vis・Tauc・分散モデル・Kramers-Kronig・多層薄膜 TMM
+description: ks250206/moonMatlib/optics パッケージの完全 API リファレンス。UV-Vis 吸光度・Beer-Lambert、Kubelka-Munk 拡散反射、Tauc バンドギャップとデルタ法 ESD、Urbach エネルギー、複素光学定数、Cauchy/Sellmeier/Drude/Lorentz/Tauc-Lorentz 分散、O(n log n) Toeplitz+Hankel FFT Kramers-Kronig 変換、Redheffer S 行列 TMM・分光エリプソメトリ (Psi, Delta)、マルチスタート膜厚フィッティング、XY/CSV パーサ。
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**パッケージ:** `ks250206/moonMatlib/optics`
+
+`ks250206/moonMatlib/optics` は、**UV-Vis 光学分光・誘電分散モデル・Kramers–Kronig 変換・多層薄膜光学（伝達行列法 TMM / 分光エリプソメトリ）**を Pure MoonBit で提供するパッケージです。SI 2019 厳密定数に基づく波長 $\leftrightarrow$ 光子エネルギー変換、透過率・吸光度・Beer–Lambert 吸収係数、Kubelka–Munk 拡散反射、**Tauc 光学バンドギャップ解析**（高 $R^2$ 最急線形吸収端の自動窓検出とデルタ法 ESD 付き）、**Urbach 指数関数的吸収端解析**、桁落ち回避 $(n, k) \leftrightarrow (\varepsilon_1, \varepsilon_2)$ 変換、**Cauchy・Sellmeier・Drude・Lorentz 振動子・Jellison–Modine Tauc–Lorentz** 分散モデル、特異点減算 **Kramers–Kronig 変換**（等間隔グリッド `n >= 64` に対する厳密 $O(n \log n)$ Toeplitz + Hankel FFT 高速化）、オーバーフロー耐性のある **Redheffer S 行列多層 TMM**（$s/p/$無偏光 $R, T, A$ および分光エリプソメトリ $\Psi, \Delta$）、キャッシュ済み Parratt 再帰を用いたマルチスタート **薄膜膜厚逆フィッティング**、および実験 UV-Vis XY/CSV/TSV パーサを提供します。
+
+## 対応ターゲット・対応 OS
+
+| ターゲット | 対応 | 動作環境・備考 |
+| :--- | :---: | :--- |
+| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
+| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム（Pure MoonBit） |
+| **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
+| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
+
+## クイックスタート
+
+```moonbit
+fn main {
+  // 1. 直接遷移 Tauc バンドギャップ解析 (例: E_g = 2.0 eV の半導体薄膜)
+  let energies = Array::makei(80, fn(i) { 1.4 + i.to_double() * 0.02 })
+  let alpha = Array::makei(80, fn(i) {
+    let e = energies[i]
+    if e <= 2.0 {
+      0.0
+    } else {
+      1.0e4 * (e - 2.0).sqrt() / e
+    }
+  })
+  let tauc = @optics.fit_tauc_bandgap(
+    energies,
+    alpha,
+    transition=@optics.DirectAllowed,
+  ) catch {
+    _ => return
+  }
+  println("E_g = \{tauc.bandgap_ev} +/- \{tauc.bandgap_esd_ev} eV (R^2 = \{tauc.r_squared})")
+
+  // 2. 多層薄膜 TMM シミュレーション (Si 基板上の 120 nm SiO2)
+  let wls = Array::makei(41, fn(i) { 400.0 + i.to_double() * 10.0 })
+  let true_layer = @optics.OpticalLayer::new("SiO2", 120.0, 1.46, k=0.0) catch {
+    _ => return
+  }
+  let sim = @optics.simulate_tmm_spectrum(
+    wls,
+    0.0,
+    1.0,
+    [true_layer],
+    3.88,
+    substrate_k=0.02,
+  ) catch {
+    _ => return
+  }
+  let r_obs = Array::makei(sim.length(), fn(i) { sim[i].r_unpol })
+
+  // 3. 大きくずれた初期膜厚からのマルチスタート膜厚逆フィッティング
+  let guess = @optics.OpticalLayer::new("SiO2", 80.0, 1.46, k=0.0) catch {
+    _ => return
+  }
+  let fit = @optics.fit_tmm_thickness(
+    wls,
+    r_obs,
+    0.0,
+    1.0,
+    [guess],
+    3.88,
+    substrate_k=0.02,
+    min_thickness_nm=10.0,
+    max_thickness_nm=500.0,
+  ) catch {
+    _ => return
+  }
+  println(
+    "Fitted d = \{fit.layers[0].thickness_nm} +/- \{fit.thickness_esds_nm[0]} nm (RMSE = \{fit.rmse})",
+  )
+}
+```
+
+---
+
+## エラー型
+
+### `OpticsError`
+
+```moonbit
+pub(all) suberror OpticsError {
+  InvalidSpectrum(String)
+  InvalidParameter(String)
+  FitFailed(String)
+}
+```
+
+| バリアント | 送出条件 |
+| :--- | :--- |
+| `InvalidSpectrum(String)` | 空配列または点数不足、配列長不一致、非有限値、非単調または非正のエネルギー／波長軸、`(0, 1]` 範囲外の拡散反射率、または `parse_uvvis_xy` で有効数値行が 2 行未満。 |
+| `InvalidParameter(String)` | 0 以下または非有限の波長・エネルギー・透過率・厚さ、`[0, 90)` 外の入射角、0 以下の `ambient_n`、負または `(0, 0)` の光学定数 `(n, k)`、負の膜厚、Sellmeier 共鳴極一致または $n^2 < 0$、不正なエネルギー範囲（`e_min_ev >= e_max_ev`）、`refine_mask` 長不一致、または `[min_thickness_nm, max_thickness_nm]` 外の初期膜厚。 |
+| `FitFailed(String)` | Tauc・Urbach 回帰で正勾配の吸収端が見つからない、指定窓内の有効点が 2 点未満、または `fit_tmm_thickness` の全マルチスタート LM フィットが失敗。 |
+
+---
+
+## 定数
+
+| 定数 | 型 | 値 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- | :--- |
+| `HC_EV_NM` | `Double` | `1239.8419843320026` | $\text{eV}\cdot\text{nm}$ | SI 2019 厳密値による光子エネルギー–波長換算定数 $hc/e$。 |
+
+---
+
+## 型リファレンス
+
+### `TaucTransition`
+
+Tauc 関係式 $(\alpha E)^{1/\gamma} = B(E - E_g)$ の電子遷移種別。
+
+```moonbit
+pub(all) enum TaucTransition {
+  DirectAllowed
+  IndirectAllowed
+  DirectForbidden
+  IndirectForbidden
+}
+```
+
+| バリアント | 指数 $\gamma$ | 変換縦軸 $y(E) = (\alpha E)^{1/\gamma}$ | 代表的材料 |
+| :--- | :--- | :--- | :--- |
+| `DirectAllowed` | $1/2$ | $(\alpha E)^2$ | GaAs, ZnO, GaN, ハロゲン化ペロブスカイト, CdTe |
+| `IndirectAllowed` | $2$ | $(\alpha E)^{1/2}$ | c-Si, Ge, $\text{TiO}_2$（アナターゼ）, $\text{BiVO}_4$ |
+| `DirectForbidden` | $3/2$ | $(\alpha E)^{2/3}$ | $\text{Cu}_2\text{O}$ 等の一部遷移金属酸化物 |
+| `IndirectForbidden` | $3$ | $(\alpha E)^{1/3}$ | アモルファス／無秩序間接遷移半導体 |
+
+### `TaucResult`
+
+`fit_tauc_bandgap` が返す Tauc バンドギャップ解析結果。
+
+```moonbit
+pub(all) struct TaucResult {
+  transition : TaucTransition
+  energy_ev : Array[Double]
+  tauc_y : Array[Double]
+  bandgap_ev : Double
+  bandgap_esd_ev : Double
+  slope : Double
+  intercept : Double
+  fit_e_min_ev : Double
+  fit_e_max_ev : Double
+  r_squared : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `transition` | `TaucTransition` | — | 適用された遷移種別。 |
+| `energy_ev` | `Array[Double]` | $\text{eV}$ | 狭義昇順に正規化された光子エネルギー軸。 |
+| `tauc_y` | `Array[Double]` | $(\text{cm}^{-1}\cdot\text{eV})^{1/\gamma}$ | Tauc 変換縦軸 $y(E) = (\alpha(E) E)^{1/\gamma}$（$\alpha E \le 0$ では `0.0`）。 |
+| `bandgap_ev` | `Double` | $\text{eV}$ | 直線外挿による光学バンドギャップ $E_g = -b / m$。 |
+| `bandgap_esd_ev` | `Double` | $\text{eV}$ | デルタ法による $E_g$ の 1-$\sigma$ 標準不確かさ。 |
+| `slope` | `Double` | $\text{unit}(y)/\text{eV}$ | 線形吸収端 $y = mE + b$ の OLS 傾き $m > 0$。 |
+| `intercept` | `Double` | $\text{unit}(y)$ | OLS 切片 $b$。 |
+| `fit_e_min_ev` | `Double` | $\text{eV}$ | フィット窓の下限エネルギー。 |
+| `fit_e_max_ev` | `Double` | $\text{eV}$ | フィット窓の上限エネルギー。 |
+| `r_squared` | `Double` | 無次元 | フィット窓内の決定係数 $R^2$。 |
+
+### `UrbachResult`
+
+`fit_urbach_tail` が返す Urbach 指数関数的吸収端のフィット結果。
+
+```moonbit
+pub(all) struct UrbachResult {
+  urbach_energy_mev : Double
+  urbach_esd_mev : Double
+  alpha0 : Double
+  r_squared : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `urbach_energy_mev` | `Double` | $\text{meV}$ | 構造・熱的無秩序度を表す Urbach エネルギー $E_u = 1000 / m$。 |
+| `urbach_esd_mev` | `Double` | $\text{meV}$ | デルタ法による 1-$\sigma$ 不確かさ $\sigma(E_u) = 1000\,\sigma_m / m^2$。 |
+| `alpha0` | `Double` | 入力 $\alpha$ と同単位 | 前指数因子 $\alpha_0 = \exp(\text{intercept})$。 |
+| `r_squared` | `Double` | 無次元 | $\ln \alpha$ 対 $E$ の決定係数 $R^2$。 |
+
+### `OpticalLayer`
+
+多層膜スタックを構成する単一の均質薄膜層（複素屈折率 $N = n + ik$）。
+
+```moonbit
+pub(all) struct OpticalLayer {
+  name : String
+  thickness_nm : Double
+  n : Double
+  k : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `name` | `String` | — | 層ラベル（例: `"SiO2"`, `"TiO2"`, `"Au"`）。 |
+| `thickness_nm` | `Double` | $\text{nm}$ | 幾何膜厚 $d \ge 0$。 |
+| `n` | `Double` | 無次元 | 屈折率実部 $n \ge 0$。 |
+| `k` | `Double` | 無次元 | 消衰係数 $k \ge 0$（`n` と `k` の同時ゼロは不可）。 |
+
+### `TmmPointResult`
+
+単一波長における厳密多層薄膜の反射率・透過率・吸収率および分光エリプソメトリ角。
+
+```moonbit
+pub(all) struct TmmPointResult {
+  wavelength_nm : Double
+  r_s : Double
+  r_p : Double
+  r_unpol : Double
+  t_s : Double
+  t_p : Double
+  t_unpol : Double
+  a_unpol : Double
+  psi_deg : Double
+  delta_deg : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `wavelength_nm` | `Double` | $\text{nm}$ | 評価した真空波長 $\lambda$。 |
+| `r_s` | `Double` | 無次元 | $s$ 偏光（TE）パワー反射率 $R_s = \lvert r_s \rvert^2$。 |
+| `r_p` | `Double` | 無次元 | $p$ 偏光（TM）パワー反射率 $R_p = \lvert r_p \rvert^2$。 |
+| `r_unpol` | `Double` | 無次元 | 無偏光反射率 $R_{\text{unpol}} = \tfrac{1}{2}(R_s + R_p)$。 |
+| `t_s` | `Double` | 無次元 | 半無限基板への $s$ 偏光透過率 $T_s$。 |
+| `t_p` | `Double` | 無次元 | 半無限基板への $p$ 偏光透過率 $T_p$。 |
+| `t_unpol` | `Double` | 無次元 | 無偏光透過率 $T_{\text{unpol}} = \tfrac{1}{2}(T_s + T_p)$。 |
+| `a_unpol` | `Double` | 無次元 | 無偏光吸収率 $A_{\text{unpol}} = 1 - R_{\text{unpol}} - T_{\text{unpol}}$。 |
+| `psi_deg` | `Double` | $\text{deg}$ | エリプソメトリ振幅比角 $\Psi = \arctan(\lvert r_p / r_s \rvert) \in [0^\circ, 90^\circ]$。 |
+| `delta_deg` | `Double` | $\text{deg}$ | Nebraska / Azzam–Bashara 装置規約における位相差 $\Delta \in (-180^\circ, 180^\circ]$（裸の吸収基板で $\Delta \in (0^\circ, 180^\circ)$）。 |
+
+### `TmmFitResult`
+
+`fit_tmm_thickness` が返す多層膜膜厚の逆フィッティング結果。
+
+```moonbit
+pub(all) struct TmmFitResult {
+  layers : Array[OpticalLayer]
+  thickness_esds_nm : Array[Double]
+  r_calc : Array[Double]
+  rmse : Double
+  r_squared : Double
+  converged : Bool
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `layers` | `Array[OpticalLayer]` | — | 精密化後の膜厚を反映した多層膜構成（`initial_layers` と同順）。 |
+| `thickness_esds_nm` | `Array[Double]` | $\text{nm}$ | 各層膜厚の 1-$\sigma$ 標準誤差（固定層は `0.0`）。 |
+| `r_calc` | `Array[Double]` | 無次元 | 最適膜厚における計算無偏光反射率スペクトル。 |
+| `rmse` | `Double` | 無次元 | 反射率残差の二乗平均平方根誤差（RMSE）。 |
+| `r_squared` | `Double` | 無次元 | 決定係数 $R^2$。 |
+| `converged` | `Bool` | — | 最良シードの Levenberg–Marquardt 収束フラグ。 |
+
+---
+
+## 関数・メソッドリファレンス
+
+### UV-Vis 換算・Kubelka–Munk・Tauc・Urbach 解析
+
+#### `wavelength_nm_to_ev`
+
+```moonbit
+pub fn wavelength_nm_to_ev(lambda_nm : Double) -> Double raise OpticsError
+```
+
+真空波長 $\lambda$（$\text{nm}$）を光子エネルギー $E$（$\text{eV}$）に変換します。
+
+$$
+E\;(\text{eV}) = \frac{hc/e}{\lambda\;(\text{nm})} = \frac{1239.8419843320026}{\lambda}
+$$
+
+```moonbit
+let e_532 = @optics.wavelength_nm_to_ev(532.0)
+```
+
+#### `ev_to_wavelength_nm`
+
+```moonbit
+pub fn ev_to_wavelength_nm(energy_ev : Double) -> Double raise OpticsError
+```
+
+光子エネルギー $E$（$\text{eV}$）を真空波長 $\lambda$（$\text{nm}$）に変換します（$\lambda = \text{HC\_EV\_NM} / E$）。
+
+```moonbit
+let wl_si_gap = @optics.ev_to_wavelength_nm(1.12)
+```
+
+#### `transmittance_to_absorbance`
+
+```moonbit
+pub fn transmittance_to_absorbance(t : Double) -> Double raise OpticsError
+```
+
+線形透過率 $T > 0$（比率）を常用対数吸光度 $A = -\log_{10}(T)$ に変換します。
+
+```moonbit
+let abs_val = @optics.transmittance_to_absorbance(0.10) // 1.0
+```
+
+#### `absorption_coeff_cm1`
+
+```moonbit
+pub fn absorption_coeff_cm1(
+  absorbance : Double,
+  thickness_cm : Double,
+) -> Double raise OpticsError
+```
+
+常用対数吸光度 $A$ と光路長／膜厚 $d$（$\text{cm}$）から **Beer–Lambert** の自然対数吸収係数 $\alpha$（$\text{cm}^{-1}$）を算出します。
+
+$$
+\alpha = \frac{\ln 10}{d}\,A \approx \frac{2.302585}{d}\,A
+$$
+
+```moonbit
+let alpha = @optics.absorption_coeff_cm1(0.85, 5.0e-5)
+```
+
+#### `kubelka_munk`
+
+```moonbit
+pub fn kubelka_munk(
+  reflectance : Array[Double],
+) -> Array[Double] raise OpticsError
+```
+
+拡散反射スペクトル（$0 < R \le 1$）に対して **Kubelka–Munk 関数** $F(R)$ を計算します。
+
+$$
+F(R) = \frac{(1 - R)^2}{2 R}
+$$
+
+出力配列はそのまま粉末 UV-Vis DRS の Tauc プロット入力（`alpha`）として `fit_tauc_bandgap` に渡せます。
+
+```moonbit
+let f_r = @optics.kubelka_munk([0.92, 0.78, 0.45, 0.18, 0.06])
+```
+
+#### `fit_tauc_bandgap`
+
+```moonbit
+pub fn fit_tauc_bandgap(
+  energy_ev : Array[Double],
+  alpha : Array[Double],
+  transition~ : TaucTransition = DirectAllowed,
+  e_min_ev? : Double,
+  e_max_ev? : Double,
+) -> TaucResult raise OpticsError
+```
+
+$y(E) = (\alpha(E)\,E)^{1/\gamma}$ の線形吸収端 $y = mE + b$ を OLS 回帰し、光学バンドギャップ $E_g$ と完全デルタ法による 1-$\sigma$ 標準不確かさ（ESD）を算出します。
+
+$$
+E_g = -\frac{b}{m}, \qquad \sigma(E_g) = \frac{s}{|m|} \sqrt{\frac{1}{k} + \frac{(\bar{E} - E_g)^2}{S_{xx}}}
+$$
+
+`energy_ev` は狭義昇順・降順のどちらにも対応します（内部で昇順に正規化）。`e_min_ev` と `e_max_ev` を共に省略した場合、累積和を用いた $O(1)$ 窓評価により最も急峻で高 $R^2$ な上昇線形吸収端区間を自動検出します。
+
+```moonbit
+// 線形吸収端窓の自動検出
+let auto_tauc = @optics.fit_tauc_bandgap(
+  energies,
+  alpha,
+  transition=@optics.IndirectAllowed,
+)
+
+// 明示的なフィット窓 [2.1, 2.5] eV の指定
+let manual_tauc = @optics.fit_tauc_bandgap(
+  energies,
+  alpha,
+  transition=@optics.DirectAllowed,
+  e_min_ev=2.1,
+  e_max_ev=2.5,
+)
+```
+
+#### `fit_urbach_tail`
+
+```moonbit
+pub fn fit_urbach_tail(
+  energy_ev : Array[Double],
+  alpha : Array[Double],
+  e_min_ev : Double,
+  e_max_ev : Double,
+) -> UrbachResult raise OpticsError
+```
+
+指定エネルギー区間 `[e_min_ev, e_max_ev]` の $\alpha > 0$ の点に対して指数関数的 **Urbach テール**を回帰し、$E_u$ とそのデルタ法 ESD を $\text{meV}$ 単位で返します。
+
+$$
+\alpha(E) = \alpha_0 \exp\!\left(\frac{E}{E_u}\right) \quad \Longleftrightarrow \quad \ln \alpha(E) = \ln \alpha_0 + \frac{1}{E_u}\,E
+$$
+
+```moonbit
+let urbach = @optics.fit_urbach_tail(energies, alpha, 1.55, 1.85)
+println("E_u = \{urbach.urbach_energy_mev} +/- \{urbach.urbach_esd_mev} meV")
+```
+
+---
+
+### 複素光学定数・分散モデル・Kramers–Kronig 変換
+
+#### `nk_to_epsilon`
+
+```moonbit
+pub fn nk_to_epsilon(n : Double, k : Double) -> (Double, Double)
+```
+
+複素屈折率 $N = n + ik$ を複素誘電関数 $\varepsilon = N^2 = (\varepsilon_1, \varepsilon_2)$ に変換します（$\varepsilon_1 = n^2 - k^2$, $\varepsilon_2 = 2nk$）。
+
+```moonbit
+let (eps1, eps2) = @optics.nk_to_epsilon(3.88, 0.02)
+```
+
+#### `epsilon_to_nk`
+
+```moonbit
+pub fn epsilon_to_nk(eps1 : Double, eps2 : Double) -> (Double, Double)
+```
+
+複素誘電関数 $(\varepsilon_1, \varepsilon_2)$ を、桁落ち回避・オーバーフロー耐性の主平方根アルゴリズム（$n \ge 0$, $\operatorname{sgn}(k) = \operatorname{sgn}(\varepsilon_2)$）により $(n, k)$ へ逆変換します。弱吸収誘電体・貴金属のいずれでも高精度を維持します。
+
+```moonbit
+let (n, k) = @optics.epsilon_to_nk(-10.5, 1.2)
+```
+
+#### `cauchy_n`
+
+```moonbit
+pub fn cauchy_n(
+  lambda_nm : Double,
+  a : Double,
+  b_um2 : Double,
+  c_um4~ : Double = 0.0,
+) -> Double raise OpticsError
+```
+
+透明誘電体の **Cauchy 分散式**を評価します（$\lambda_{\mu\text{m}} = \lambda_{\text{nm}} / 1000$）。
+
+$$
+n(\lambda) = A + \frac{B}{\lambda_{\mu\text{m}}^2} + \frac{C}{\lambda_{\mu\text{m}}^4}
+$$
+
+```moonbit
+let n_sio2 = @optics.cauchy_n(589.0, 1.4580, 0.00354, c_um4=0.0)
+```
+
+#### `sellmeier_n`
+
+```moonbit
+pub fn sellmeier_n(
+  lambda_nm : Double,
+  b_coeffs : Array[Double],
+  c_um2 : Array[Double],
+) -> Double raise OpticsError
+```
+
+多項 **Sellmeier 分散式**を評価します（$\lambda_{\mu\text{m}} = \lambda_{\text{nm}} / 1000$、$C_j$ の単位は $\mu\text{m}^2$）。
+
+$$
+n(\lambda) = \sqrt{1 + \sum_{j} \frac{B_j\,\lambda_{\mu\text{m}}^2}{\lambda_{\mu\text{m}}^2 - C_j}}
+$$
+
+共鳴極（$\lambda_{\mu\text{m}}^2 = C_j$）や $n^2 < 0$ の場合 `InvalidParameter` を送出します。
+
+```moonbit
+let n_bk7 = @optics.sellmeier_n(
+  587.6,
+  [1.03961212, 0.231792344, 1.01046945],
+  [0.00600069867, 0.0200179144, 103.560653],
+)
+```
+
+#### `drude_epsilon`
+
+```moonbit
+pub fn drude_epsilon(
+  energy_ev : Double,
+  eps_inf : Double,
+  plasma_ev : Double,
+  gamma_ev : Double,
+) -> (Double, Double)
+```
+
+金属・透明導電膜（ITO 等）・高ドープ半導体向けの **Drude 自由電子誘電関数**を評価します。
+
+$$
+\varepsilon(E) = \varepsilon_\infty - \frac{E_p^2}{E^2 + i\Gamma E}
+$$
+
+```moonbit
+let (e1, e2) = @optics.drude_epsilon(2.0, 1.0, 8.95, 0.07)
+```
+
+#### `lorentz_oscillator_epsilon`
+
+```moonbit
+pub fn lorentz_oscillator_epsilon(
+  energy_ev : Double,
+  eps_inf : Double,
+  amp_ev2 : Double,
+  e0_ev : Double,
+  gamma_ev : Double,
+) -> (Double, Double)
+```
+
+単一の減衰調和 **Lorentz 振動子**誘電関数を評価します。
+
+$$
+\varepsilon(E) = \varepsilon_\infty + \frac{A}{E_0^2 - E^2 - i\Gamma E}
+$$
+
+```moonbit
+let (e1, e2) = @optics.lorentz_oscillator_epsilon(3.2, 1.0, 12.0, 3.5, 0.4)
+```
+
+#### `tauc_lorentz_eps2`
+
+```moonbit
+pub fn tauc_lorentz_eps2(
+  energy_ev : Double,
+  amp_ev : Double,
+  e0_ev : Double,
+  c_ev : Double,
+  eg_ev : Double,
+) -> Double
+```
+
+**Jellison & Modine (1996) Tauc–Lorentz モデル**の虚部誘電関数 $\varepsilon_2(E)$ を評価します（$E \le E_g$ で厳密に `0.0`）。
+
+$$
+\varepsilon_2(E) = \begin{cases}
+\dfrac{A\,E_0\,C\,(E - E_g)^2}{\left[(E^2 - E_0^2)^2 + C^2 E^2\right]\,E} & E > E_g \text{ かつ } E > 0 \\[8pt]
+0 & E \le E_g
+\end{cases}
+$$
+
+```moonbit
+let eps2 = @optics.tauc_lorentz_eps2(3.0, 120.0, 3.8, 1.5, 1.6)
+```
+
+#### `kramers_kronig_eps2_to_eps1`
+
+```moonbit
+pub fn kramers_kronig_eps2_to_eps1(
+  energy_ev : Array[Double],
+  eps2 : Array[Double],
+  eps_inf~ : Double = 1.0,
+) -> Array[Double] raise OpticsError
+```
+
+特異点減算台形則による Cauchy 主値 **Kramers–Kronig 変換**で $\varepsilon_2(E)$ から $\varepsilon_1(E)$ を算出します。
+
+$$
+\varepsilon_1(E) = \varepsilon_\infty + \frac{2}{\pi}\int_a^b \frac{E'\,\left[\varepsilon_2(E') - \varepsilon_2(E)\right]}{E'^2 - E^2}\,dE' + \frac{\varepsilon_2(E)}{\pi}\ln\left\lvert\frac{b^2 - E^2}{E^2 - a^2}\right\rvert
+$$
+
+- **厳密 $O(n \log n)$ Toeplitz + Hankel FFT 高速化**：相対誤差 `1e-9` 以内の等間隔グリッドかつ `n >= 64` の場合、部分分数展開 $\dfrac{E_j}{E_j^2 - E_i^2} = \dfrac{1}{2}\!\left(\dfrac{1}{E_j - E_i} + \dfrac{1}{E_j + E_i}\right)$ を利用したゼロパディング FFT 畳み込みへ自動ディスパッチし、直接 $O(n^2)$ 計算と機械精度で一致する結果を高速に求めます。非等間隔または `n < 64` では直接 $O(n^2)$ 求積にフォールバックします。
+- 昇順・降順どちらの入力軸順序もそのまま保持して出力します（非負エネルギー、3 点以上）。
+
+<Aside type="caution" title="有限窓打ち切りバイアスと端点処理">
+  数値 Kramers–Kronig 変換は $[0, \infty)$ ではなく有限区間 $[a, b]$ 上で積分するため、区間外のスペクトル重みの欠落により両端付近に系統的な打ち切りバイアスが生じます。両端 $E = a, b$ で $\varepsilon_2 \neq 0$ の場合、対数発散を防ぐため 1 ステップ外側（$a_{\text{ext}} = \max(0, a - h_0)$, $b_{\text{ext}} = b + h_{n-1}$）へ正則化延長しています。定量解析では両端で $\varepsilon_2(E)$ が十分 0 に減衰するよう関心領域より広いスペクトル範囲を入力し、内側の点を使用してください。
+</Aside>
+
+```moonbit
+let energies = Array::makei(256, fn(i) { 0.05 + i.to_double() * 0.05 })
+let eps2 = Array::makei(256, fn(i) {
+  @optics.tauc_lorentz_eps2(energies[i], 120.0, 3.8, 1.5, 1.6)
+})
+let eps1 = @optics.kramers_kronig_eps2_to_eps1(energies, eps2, eps_inf=1.0)
+```
+
+#### `kramers_kronig_k_to_n`
+
+```moonbit
+pub fn kramers_kronig_k_to_n(
+  energy_ev : Array[Double],
+  k : Array[Double],
+  n_inf~ : Double = 1.0,
+) -> Array[Double] raise OpticsError
+```
+
+消衰係数 $k(E)$ から屈折率 $n(E)$ を Cauchy 主値 Kramers–Kronig 変換により算出します。
+
+$$
+n(E) = n_\infty + \frac{2}{\pi}\,\mathcal{P}\!\int_0^\infty \frac{E'\,k(E')}{E'^2 - E^2}\,dE'
+$$
+
+`kramers_kronig_eps2_to_eps1` と同一の厳密 $O(n \log n)$ Toeplitz + Hankel FFT エンジンおよび有限窓端点処理を使用します。
+
+```moonbit
+let n_curve = @optics.kramers_kronig_k_to_n(energies, k_curve, n_inf=1.0)
+```
+
+---
+
+### 多層薄膜 TMM・分光エリプソメトリ・膜厚逆フィッティング
+
+<Aside type="note" title="光学・エリプソメトリ符号規約">
+  - **内部伝播規約**：時間因子 $e^{-i\omega t}$、複素屈折率 $N = n + ik$（$k \ge 0$）、垂直波数因子 $q_j = N_j\cos\theta_j = \sqrt{N_j^2 - n_0^2\sin^2\theta_0}$ は物理的減衰枝 $\operatorname{Im}(q_j) \ge 0$ を選択。
+  - **オーバーフロー耐性 Redheffer S 行列**：$2 \times 2$ 特性伝達行列と数学的に厳密同値でありながら、厚い金属層・強吸収層（$kd/\lambda \gg 1$）でも指数オーバーフローを起こしません。
+  - **エリプソメトリ（$\Psi, \Delta$）**：標準の **Nebraska / Azzam–Bashara 装置規約**（$e^{+i\omega t}$, $N = n - ik$, $\rho = r_p / r_s = \tan\Psi\,e^{i\Delta}$）で出力するため、裸の吸収基板（c-Si, Au 等）で市販装置と一致する $\Delta \in (0^\circ, 180^\circ)$ が得られます。
+</Aside>
+
+#### `OpticalLayer::new`
+
+```moonbit
+pub fn OpticalLayer::new(
+  name : String,
+  thickness_nm : Double,
+  n : Double,
+  k~ : Double = 0.0,
+) -> OpticalLayer raise OpticsError
+```
+
+検証済みの均質薄膜層を構築します。負の膜厚・負の光学定数・`(0.0, 0.0)`・非有限値で `InvalidParameter` を送出します。
+
+```moonbit
+let sio2 = @optics.OpticalLayer::new("SiO2", 100.0, 1.46, k=0.0)
+let au = @optics.OpticalLayer::new("Au", 30.0, 0.27, k=2.95)
+```
+
+#### `simulate_tmm_single`
+
+```moonbit
+pub fn simulate_tmm_single(
+  wavelength_nm : Double,
+  angle_inc_deg : Double,
+  ambient_n : Double,
+  layers : Array[OpticalLayer],
+  substrate_n : Double,
+  substrate_k~ : Double = 0.0,
+) -> TmmPointResult raise OpticsError
+```
+
+単一真空波長 `wavelength_nm` において、任意層数（`[]` の裸基板 Fresnel 界面を含む）の多層膜スタックの $R_s, R_p, R_{\text{unpol}}, T_s, T_p, T_{\text{unpol}}, A_{\text{unpol}}$ および分光エリプソメトリ角 $(\Psi, \Delta)$ を厳密計算します。
+
+```moonbit
+// 70度入射・632.8 nm における 100 nm SiO2 / Si の分光エリプソメトリ
+let pt = @optics.simulate_tmm_single(
+  632.8,
+  70.0,
+  1.0,
+  [sio2],
+  3.882,
+  substrate_k=0.019,
+)
+println("Psi = \{pt.psi_deg} deg, Delta = \{pt.delta_deg} deg, R_unpol = \{pt.r_unpol}")
+```
+
+#### `simulate_tmm_spectrum`
+
+```moonbit
+pub fn simulate_tmm_spectrum(
+  wavelengths_nm : Array[Double],
+  angle_inc_deg : Double,
+  ambient_n : Double,
+  layers : Array[OpticalLayer],
+  substrate_n : Double,
+  substrate_k~ : Double = 0.0,
+) -> Array[TmmPointResult] raise OpticsError
+```
+
+波長非依存の光学定数をもつ多層膜について、界面 Fresnel 不変量と垂直波数を一度だけキャッシュ構築した上で、`wavelengths_nm` 全体にわたるゼロアロケーション Redheffer S 行列カスケードにより高速にスペクトル計算します。
+
+```moonbit
+let wls = [400.0, 450.0, 500.0, 550.0, 600.0, 650.0, 700.0]
+let spec = @optics.simulate_tmm_spectrum(
+  wls,
+  0.0,
+  1.0,
+  [sio2],
+  3.88,
+  substrate_k=0.02,
+)
+```
+
+#### `fit_tmm_thickness`
+
+```moonbit
+pub fn fit_tmm_thickness(
+  wavelengths_nm : Array[Double],
+  r_obs : Array[Double],
+  angle_inc_deg : Double,
+  ambient_n : Double,
+  initial_layers : Array[OpticalLayer],
+  substrate_n : Double,
+  substrate_k~ : Double = 0.0,
+  refine_mask~ : Array[Bool] = [],
+  min_thickness_nm~ : Double = 1.0,
+  max_thickness_nm~ : Double = 5000.0,
+) -> TmmFitResult raise OpticsError
+```
+
+実測無偏光反射率スペクトル `r_obs(wavelengths_nm)` に対して指定層の幾何膜厚（$\text{nm}$）を逆フィッティングします。Fabry–Pérot 干渉縞の局所極小（誤った次数）に陥るのを防ぐため、以下の 3 段構成を採用しています。
+1. 波長・膜厚に依存しない界面 Fresnel 係数および垂直波数を一度だけ事前計算してキャッシュ化。
+2. 残差評価に Redheffer S 行列 `r_unpol` と数学的に厳密同値なゼロアロケーション・オーバーフロー耐性の **キャッシュ済み Parratt 反射再帰** を使用。
+3. `[min_thickness_nm, max_thickness_nm]` 上の **マルチスタート粗グリッド探索**（自由層 1 層は細・粗 1D 干渉縞分解グリッド、2 層は $6 \times 6$ グリッド、3 層以上はマルチスケール探索）で上位シードを選定し、制約付き Levenberg–Marquardt 法（`@fit.fit_array`、許容誤差 `1e-12`、最大 `300` 反復）で精密化して大域最良解と 1-$\sigma$ 膜厚標準誤差 `thickness_esds_nm` を返します。
+
+`refine_mask` が空（デフォルト）のときは全層を精密化し、指定時は `initial_layers` と同長で `true` の層のみを精密化します。
+
+```moonbit
+// 下層 SiO2 (100 nm) を固定し、上層 TiO2 の膜厚のみ精密化
+let fit = @optics.fit_tmm_thickness(
+  wls,
+  r_obs,
+  0.0,
+  1.0,
+  [
+    @optics.OpticalLayer::new("TiO2", 50.0, 2.40, k=0.0),
+    @optics.OpticalLayer::new("SiO2", 100.0, 1.46, k=0.0),
+  ],
+  3.88,
+  substrate_k=0.02,
+  refine_mask=[true, false],
+  min_thickness_nm=5.0,
+  max_thickness_nm=500.0,
+)
+```
+
+---
+
+### 実験データパーサ
+
+#### `parse_uvvis_xy`
+
+```moonbit
+pub fn parse_uvvis_xy(
+  text : String,
+) -> (Array[Double], Array[Double]) raise OpticsError
+```
+
+2 列区切り（`wavelength_nm_or_eV`, `value`）の CSV / TSV / セミコロン / 空白区切り光学スペクトルテキストから、空行・コメント行（`#`, `!`, `;`, `//`）・テキストヘッダ行をスキップして読み込み、第 1 列昇順に整列した `(x, y)` 配列を返します。有効数値行が 2 行未満の場合 `InvalidSpectrum` を送出します。
+
+```moonbit
+let raw =
+  #|# UV-Vis transmittance spectrum
+  #|Wavelength_nm, Transmittance
+  #|700.0, 0.912
+  #|550.0, 0.845
+  #|400.0, 0.120
+let (wl_asc, trans) = @optics.parse_uvvis_xy(raw)
+```
+
+<Aside type="tip" title="Tauc プロットの論文品質描画">
+  `@plot.render_tauc_svg(tauc)`（またはマルチパネル用の `TaucPanel`）により、Tauc 曲線・線形吸収端フィット直線・$E_g \pm \sigma$ 注釈をそのまま論文品質の SVG として描画できます。
+</Aside>

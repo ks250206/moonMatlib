@@ -1,0 +1,180 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "ks250206/moonMatlib/electrochem"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const FARADAY_C_MOL : Double = 96485.33212
+
+pub const GAS_CONST_J_MOL_K : Double = 8.314462618
+
+pub fn analyze_cv_peaks(CvScan) -> CvPeakAnalysis raise ElectrochemError
+
+pub fn analyze_cycle(CycleData) -> CycleMetrics raise ElectrochemError
+
+pub fn analyze_cycling(Array[CycleData]) -> CyclingSummary raise ElectrochemError
+
+pub fn analyze_gitt_pulse(GittPulse, Double, Double, Double, Double) -> GittResult raise ElectrochemError
+
+pub fn compute_dqdv(HalfCycle, voltage_step_v? : Double, smooth_window? : Int32, poly_order? : Int32, monotonic_tol_v? : Double) -> DifferentialCapacity raise ElectrochemError
+
+pub fn compute_dvdq(HalfCycle, capacity_step? : Double, smooth_window? : Int32, poly_order? : Int32, monotonic_tol? : Double) -> (Array[Double], Array[Double]) raise ElectrochemError
+
+pub fn dunn_capacitive_analysis(Array[Double], Array[Double], Double) -> DunnAnalysisResult raise ElectrochemError
+
+pub fn estimate_cdl_ecsa(Array[Double], Array[Double], specific_capacitance_mf_cm2? : Double) -> (Double, Double, Double) raise ElectrochemError
+
+pub fn extract_monotonic_voltage_segment(HalfCycle, monotonic_tol_v? : Double) -> HalfCycle raise ElectrochemError
+
+pub fn fit_butler_volmer(Array[Double], Array[Double], n_electrons? : Double, temp_k? : Double, constrain_sum_one? : Bool) -> ButlerVolmerResult raise ElectrochemError
+
+pub fn fit_randles_sevcik(Array[Double], Array[Double], Double, Double, Double, temp_k? : Double) -> RandlesSevcikResult raise ElectrochemError
+
+pub fn fit_tafel(Array[Double], Array[Double], log_j_min? : Double, log_j_max? : Double, temp_k? : Double) -> TafelResult raise ElectrochemError
+
+pub fn ir_compensate(Array[Double], Array[Double], Double, compensation_fraction? : Double) -> Array[Double] raise ElectrochemError
+
+pub fn overpotential_at_current(Array[Double], Array[Double], target_j_ma_cm2? : Double) -> Double raise ElectrochemError
+
+pub fn parse_cv_xy(String, Double) -> CvScan raise ElectrochemError
+
+pub fn parse_half_cycle_xy(String) -> HalfCycle raise ElectrochemError
+
+pub fn power_law_b_value(Array[Double], Array[Double]) -> (Double, Double) raise ElectrochemError
+
+pub fn to_rhe(Double, Double, Double, temp_k? : Double) -> Double
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror ElectrochemError {
+  InvalidData(String)
+  InvalidParameter(String)
+  FitFailed(String)
+}
+
+// Types and methods
+#derive(@debug.Debug)
+pub(all) struct ButlerVolmerResult {
+  j0_ma_cm2 : Double
+  alpha_anodic : Double
+  alpha_cathodic : Double
+  r_squared : Double
+  converged : Bool
+  y_calc : Array[Double]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CvPeakAnalysis {
+  e_pa_v : Double
+  i_pa_a : Double
+  e_pc_v : Double
+  i_pc_a : Double
+  delta_ep_v : Double
+  e_half_v : Double
+  peak_current_ratio : Double
+}
+
+#derive(@debug.Debug)
+pub(all) struct CvScan {
+  potential_v : Array[Double]
+  current_a : Array[Double]
+  scan_rate_v_s : Double
+}
+pub fn CvScan::new(Array[Double], Array[Double], Double) -> Self raise ElectrochemError
+
+#derive(@debug.Debug)
+pub(all) struct CycleData {
+  cycle_number : Int32
+  charge : HalfCycle
+  discharge : HalfCycle
+}
+pub fn CycleData::new(Int32, HalfCycle, HalfCycle) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct CycleMetrics {
+  cycle_number : Int32
+  charge_capacity_mah_g : Double
+  discharge_capacity_mah_g : Double
+  coulombic_efficiency_pct : Double
+  charge_energy_wh_kg : Double
+  discharge_energy_wh_kg : Double
+  energy_efficiency_pct : Double
+  mean_charge_voltage_v : Double
+  mean_discharge_voltage_v : Double
+  voltage_hysteresis_v : Double
+}
+
+#derive(@debug.Debug)
+pub(all) struct CyclingSummary {
+  cycles : Array[CycleMetrics]
+  initial_discharge_mah_g : Double
+  final_discharge_mah_g : Double
+  capacity_retention_pct : Double
+  avg_coulombic_efficiency_pct : Double
+  fade_rate_pct_per_cycle : Double
+}
+
+#derive(@debug.Debug)
+pub(all) struct DifferentialCapacity {
+  voltage_v : Array[Double]
+  dq_dv : Array[Double]
+  peak_voltages_v : Array[Double]
+  peak_values : Array[Double]
+}
+
+#derive(@debug.Debug)
+pub(all) struct DunnAnalysisResult {
+  potential_v : Double
+  k1_capacitive : Double
+  k2_diffusive : Double
+  capacitive_fractions : Array[Double]
+  r_squared : Double
+}
+
+#derive(@debug.Debug)
+pub(all) struct GittPulse {
+  tau_s : Double
+  delta_e_s_v : Double
+  delta_e_t_v : Double
+  time_s : Array[Double]
+  voltage_v : Array[Double]
+}
+pub fn GittPulse::new(Double, Double, Double, time_s? : Array[Double], voltage_v? : Array[Double]) -> Self raise ElectrochemError
+
+#derive(Eq, @debug.Debug)
+pub(all) struct GittResult {
+  diffusion_cm2_s : Double
+  sqrt_t_slope_v_s_half : Double
+  sqrt_t_r_squared : Double
+}
+
+#derive(@debug.Debug)
+pub(all) struct HalfCycle {
+  voltage_v : Array[Double]
+  capacity_mah_g : Array[Double]
+}
+pub fn HalfCycle::length(Self) -> Int32
+pub fn HalfCycle::new(Array[Double], Array[Double]) -> Self raise ElectrochemError
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RandlesSevcikResult {
+  diffusion_cm2_s : Double
+  slope_a_sqrt_s_v : Double
+  intercept_a : Double
+  r_squared : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TafelResult {
+  tafel_slope_mv_dec : Double
+  exchange_current_density : Double
+  transfer_coeff : Double
+  intercept_v : Double
+  r_squared : Double
+}
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,7 @@
+import {
+  "ks250206/moonScienceCore/signal",
+  "ks250206/moonScienceCore/integrate",
+  "ks250206/moonScienceCore/stats",
+  "moonbitlang/core/math",
+  "moonbitlang/core/string",
+}

@@ -1,0 +1,694 @@
+---
+title: discovery — Materials Informatics & Autonomous Bayesian Discovery
+description: Exhaustive API reference for ks250206/moonMatlib/discovery covering 63-dim Magpie composition and 82-dim crystal structure/RDF featurizers, StandardScaler, dual-Gram PCA with nullspace completion, leak-free k-fold and LOO Gaussian Process cross-validation, pool-based Bayesian optimization, continuous simplex composition optimization, and multi-objective Pareto BO with 2D hypervolume.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**Package:** `ks250206/moonMatlib/discovery`
+
+The `discovery` package delivers an end-to-end pure-MoonBit materials informatics and autonomous experimental design toolkit powered by `ks250206/moonScienceCore/bayes`: **63-dimensional Magpie** compositional featurization, **82-dimensional** (default) crystallographic structure + radial distribution function (RDF) featurization, `StandardScaler` normalization, **PCA** with dual Gram-matrix acceleration for $n < d$ and orthonormal nullspace completion, leak-free target-stratified **$k$-fold / Leave-One-Out Gaussian Process cross-validation**, **pool-based Bayesian optimization** (EI / UCB / PI), **continuous composition-simplex Bayesian optimization**, and **multi-objective Pareto optimization** with exact 2D hypervolume computation.
+
+## Target & OS Support
+
+| Target | Status | Notes |
+| --- | --- | --- |
+| `wasm-gc` | ✅ Supported | Browser / Node.js / Wasmtime |
+| `wasm` (linear) | ✅ Supported | Pure MoonBit |
+| `js` | ✅ Supported | Browser / Node.js / Deno / Bun |
+| `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — pure MoonBit, zero external C FFI |
+
+## Quick Start
+
+```moonbit
+fn main {
+  // 1. Pool-based Bayesian discovery over oxide compositions (Magpie 63-dim descriptors)
+  let observed = [
+    (@composition.Composition::parse("TiO2"), 3.20),
+    (@composition.Composition::parse("ZrO2"), 5.10),
+    (@composition.Composition::parse("ZnO"), 3.37),
+    (@composition.Composition::parse("SnO2"), 3.60),
+  ] catch {
+    _ => return
+  }
+  let candidates = [
+    @composition.Composition::parse("HfO2"),
+    @composition.Composition::parse("In2O3"),
+    @composition.Composition::parse("Ga2O3"),
+  ] catch {
+    _ => return
+  }
+  let suggestion = @discovery.suggest_next_composition(
+    observed,
+    candidates,
+    maximize=true,
+    acquisition=@discovery.ExpectedImprovement(0.01),
+    noise_var=1.0e-4,
+  ) catch {
+    _ => return
+  }
+  println("Next material to synthesize: \{suggestion.best_label}")
+
+  // 2. Continuous Bayesian optimization over a ternary perovskite composition simplex
+  let endmembers = [
+    @composition.Composition::parse("BaTiO3"),
+    @composition.Composition::parse("SrTiO3"),
+    @composition.Composition::parse("CaTiO3"),
+  ] catch {
+    _ => return
+  }
+  let (opt_res, best_comp) = @discovery.optimize_composition_simplex(
+    endmembers,
+    fn(comp) {
+      let ba = comp.fraction("Ba")
+      let sr = comp.fraction("Sr")
+      // Synthetic dielectric objective peaking near Ba0.7Sr0.2Ca0.1TiO3
+      1.0 - (ba - 0.14) * (ba - 0.14) - (sr - 0.04) * (sr - 0.04)
+    },
+    n_init=6,
+    n_iter=12,
+    maximize=true,
+    seed=42UL,
+  ) catch {
+    _ => return
+  }
+  println(
+    "Best formula = \{best_comp.reduced_formula()}, y = \{opt_res.best_y}",
+  )
+}
+```
+
+---
+
+## Errors
+
+### `DiscoveryError`
+
+```moonbit
+pub(all) suberror DiscoveryError {
+  InvalidData(String)
+  InvalidParameter(String)
+  ModelFailed(String)
+}
+```
+
+| Variant | When Raised |
+| --- | --- |
+| `InvalidData(String)` | Empty or ragged feature matrices, non-finite inputs or objective outputs, dimension mismatches between train/test/label arrays, missing Magpie elemental properties (e.g., Pauling electronegativity or melting point for noble gases), structures with zero sites or non-positive lattice volume, or fewer than 2 samples for `fit_pca` / `cross_validate_gp`. |
+| `InvalidParameter(String)` | Non-positive `rdf_r_max` or `bond_cutoff`, `rdf_n_bins < 1`, `n_components` outside `[1, d]`, `n_folds == 1`, negative `noise_var`, negative UCB `kappa`, non-finite `xi` / `ref_point`, fewer than 2 endmembers or objectives, mismatched `maximize` / `ref_point` length, or invalid `n_init` / `n_iter`. |
+| `ModelFailed(String)` | Symmetric eigendecomposition (`@linalg.eigh`), Gaussian Process fitting (`@bayes.GaussianProcess`), normal CDF/PDF evaluation, Bayesian optimizer (`@bayes.bayesian_optimize`, `@bayes.multi_objective_bo`), or 2D hypervolume computation (`@bayes.hypervolume_2d`) fails numerically. |
+
+---
+
+## Types Reference
+
+### `FeatureVector`
+
+Labeled numerical descriptor vector produced by `featurize_composition` or `featurize_structure`.
+
+```moonbit
+pub struct FeatureVector {
+  label : String
+  names : Array[String]
+  values : Array[Double]
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `label` | `String` | Human-readable material label (defaults to `reduced_formula()` or `structure.name`). |
+| `names` | `Array[String]` | Ordered descriptor names aligned 1-to-1 with `values`. |
+| `values` | `Array[Double]` | Finite numerical descriptor values. |
+
+### `StandardScaler`
+
+Zero-mean, unit-variance feature standardizer ($z_j = (x_j - \mu_j) / \sigma_j$). Constant / zero-variance columns ($\sigma_j \le 10^{-12}$) are safely assigned `stds[j] = 1.0`.
+
+```moonbit
+pub struct StandardScaler {
+  means : Array[Double]
+  stds : Array[Double]
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `means` | `Array[Double]` | Per-feature sample means $\mu_j = \frac{1}{n}\sum_{i=1}^n x_{ij}$. |
+| `stds` | `Array[Double]` | Per-feature population standard deviations $\sigma_j$ (`1.0` when $\sigma_j \le 10^{-12}$). |
+
+### `PcaResult`
+
+Result of Principal Component Analysis on standardized feature matrices.
+
+```moonbit
+pub struct PcaResult {
+  scaler : StandardScaler
+  components : Array[Array[Double]]
+  explained_variance : Array[Double]
+  explained_variance_ratio : Array[Double]
+  transformed : Array[Array[Double]]
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `scaler` | `StandardScaler` | Fitted `StandardScaler` reused automatically by `PcaResult::project`. |
+| `components` | `Array[Array[Double]]` | Top `n_components` orthonormal principal axes ($k \times d$), deterministically sign-canonicalized by largest-magnitude entry. |
+| `explained_variance` | `Array[Double]` | Sample covariance eigenvalues $\lambda_k \ge 0$ in descending order (`0.0` for completed nullspace axes). |
+| `explained_variance_ratio` | `Array[Double]` | Fraction of total variance $\lambda_k / \sum_m \lambda_m$ explained by each principal component. |
+| `transformed` | `Array[Array[Double]]` | Training samples projected onto the top `n_components` principal axes ($n \times k$). |
+
+### `AcquisitionKind`
+
+Analytical acquisition function strategy for pool-based Bayesian optimization.
+
+```moonbit
+pub(all) enum AcquisitionKind {
+  ExpectedImprovement(Double)
+  UpperConfidenceBound(Double)
+  ProbabilityOfImprovement(Double)
+}
+```
+
+| Variant | Formula ($\Delta = \mu - y^* - \xi$ when maximizing; $\Delta = y^* - \mu - \xi$ when minimizing; $z = \Delta / \sigma$) | Parameter |
+| --- | --- | --- |
+| `ExpectedImprovement(xi)` | $\operatorname{EI}(x) = \Delta\,\Phi(z) + \sigma\,\phi(z)$ (or $\max(\Delta, 0)$ if $\sigma \le 10^{-12}$) | Exploration margin $\xi$ (finite, e.g., `0.01`). |
+| `UpperConfidenceBound(kappa)` | $\mu + \kappa\,\sigma$ (maximize) or $\kappa\,\sigma - \mu$ (minimize, i.e., negative LCB so higher score is always better) | Exploration weight $\kappa \ge 0$ (e.g., `2.0`). |
+| `ProbabilityOfImprovement(xi)` | $\operatorname{PI}(x) = \Phi(z)$ (or indicator $\mathbf{1}[\Delta > 0]$ if $\sigma \le 10^{-12}$) | Exploration margin $\xi$ (finite). |
+
+### `SurrogatePrediction`
+
+Gaussian Process posterior prediction and acquisition score for one pool candidate.
+
+```moonbit
+pub struct SurrogatePrediction {
+  label : String
+  mean : Double
+  std : Double
+  acquisition_score : Double
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `label` | `String` | Candidate material identifier. |
+| `mean` | `Double` | Unscaled GP posterior predictive mean $\mu(x)$. |
+| `std` | `Double` | Unscaled GP posterior predictive standard deviation $\sigma(x) \ge 0$. |
+| `acquisition_score` | `Double` | Evaluated acquisition score (higher is always preferred, regardless of `maximize`). |
+
+### `PoolSuggestion`
+
+Ranked recommendation across a discrete pool of candidate materials.
+
+```moonbit
+pub struct PoolSuggestion {
+  best_index : Int32
+  best_label : String
+  predictions : Array[SurrogatePrediction]
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `best_index` | `Int32` | Zero-based index of the candidate with the highest `acquisition_score`. |
+| `best_label` | `String` | Label of the top-ranked candidate (`predictions[best_index].label`). |
+| `predictions` | `Array[SurrogatePrediction]` | Predictions aligned 1-to-1 with the input candidate order. |
+
+### `CvValidationResult`
+
+Out-of-fold validation metrics and predictions from `cross_validate_gp`.
+
+```moonbit
+pub struct CvValidationResult {
+  n_folds : Int32
+  rmse : Double
+  mae : Double
+  r_squared : Double
+  y_true : Array[Double]
+  y_pred : Array[Double]
+  y_std : Array[Double]
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `n_folds` | `Int32` | Actual number of folds executed (equals $n$ for Leave-One-Out CV). |
+| `rmse` | `Double` | Root mean squared error $\sqrt{\frac{1}{n}\sum_i (\hat{y}_i - y_i)^2}$. |
+| `mae` | `Double` | Mean absolute error $\frac{1}{n}\sum_i \lvert\hat{y}_i - y_i\rvert$. |
+| `r_squared` | `Double` | Out-of-fold coefficient of determination $R^2 = 1 - \text{SS}_{\text{res}} / \text{SS}_{\text{tot}}$. |
+| `y_true` | `Array[Double]` | Copy of ground-truth target values aligned with input order. |
+| `y_pred` | `Array[Double]` | Out-of-fold GP posterior mean predictions aligned with input order. |
+| `y_std` | `Array[Double]` | Out-of-fold GP posterior standard deviations aligned with input order. |
+
+### `ContinuousOptResult`
+
+Optimization trace and optimum returned by `optimize_composition_simplex`.
+
+```moonbit
+pub struct ContinuousOptResult {
+  best_x : Array[Double]
+  best_y : Double
+  history_x : Array[Array[Double]]
+  history_y : Array[Double]
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `best_x` | `Array[Double]` | Optimal endmember **formula-unit mole fractions** $w$ ($w_k \ge 0$, $\sum_k w_k = 1$). |
+| `best_y` | `Double` | Best objective value in the user's original coordinate sign. |
+| `history_x` | `Array[Array[Double]]` | All evaluated simplex mole-fraction vectors (`n_init + n_iter` entries). |
+| `history_y` | `Array[Double]` | Corresponding objective values in original sign. |
+
+### `MultiObjectiveOptResult`
+
+Pareto-optimal compositions, trade-off objectives, evaluation history, and dominated hypervolume returned by `optimize_composition_pareto`.
+
+```moonbit
+pub struct MultiObjectiveOptResult {
+  pareto_weights : Array[Array[Double]]
+  pareto_compositions : Array[@composition.Composition]
+  pareto_objectives : Array[Array[Double]]
+  history_weights : Array[Array[Double]]
+  history_objectives : Array[Array[Double]]
+  hypervolume : Double
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `pareto_weights` | `Array[Array[Double]]` | Endmember **formula-unit mole fractions** $w$ for each non-dominated Pareto solution. |
+| `pareto_compositions` | `Array[@composition.Composition]` | Blended `Composition` corresponding to each vector in `pareto_weights`. |
+| `pareto_objectives` | `Array[Array[Double]]` | Objective vectors on the Pareto front in original user coordinates/signs. |
+| `history_weights` | `Array[Array[Double]]` | Full sequence of evaluated simplex mole-fraction vectors. |
+| `history_objectives` | `Array[Array[Double]]` | Full sequence of evaluated objective vectors in original coordinates. |
+| `hypervolume` | `Double` | Dominated hypervolume metric reported by `@bayes.multi_objective_bo`. |
+
+### `ParetoResult`
+
+Non-dominated Pareto front extracted from an existing multi-objective dataset by `extract_pareto_front`.
+
+```moonbit
+pub struct ParetoResult {
+  front_indices : Array[Int32]
+  front_labels : Array[String]
+  front_objectives : Array[Array[Double]]
+  hypervolume : Double?
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `front_indices` | `Array[Int32]` | Zero-based indices into the input `objectives` / `labels` arrays belonging to the non-dominated front. |
+| `front_labels` | `Array[String]` | Labels of the Pareto-optimal materials. |
+| `front_objectives` | `Array[Array[Double]]` | Objective vectors of the Pareto-optimal materials in original coordinates. |
+| `hypervolume` | `Double?` | Exact dominated 2D hypervolume (`Some(hv)`) when `ref_point` is supplied and the problem has 2 objectives; `None` otherwise. |
+
+---
+
+## Functions & Methods Reference
+
+### Materials Featurization
+
+#### `featurize_composition`
+
+```moonbit
+pub fn featurize_composition(
+  comp : @composition.Composition,
+  label~ : String = "",
+) -> FeatureVector raise DiscoveryError
+```
+
+Computes a deterministic, scale-invariant **63-dimensional Magpie** compositional descriptor vector from `comp` (via `@composition.magpie_features`):
+- **60 elemental-property statistics**: stoichiometry-weighted `mean`, `avg_dev` ($\sum_i f_i \lvert p_i - \bar{p}\rvert$), `std`, `min`, `max`, and `range` across 10 elemental properties (`z`, `atomic_weight`, `covalent_radius`, `electronegativity`, `valence_electrons`, `group`, `period`, `mendeleev_number`, `melting_point_k`, `first_ionization_ev`).
+- **3 stoichiometric norms**: `num_elements`, `stoich_l2_norm` $= \left(\sum_i f_i^2\right)^{1/2}$, and `stoich_l3_norm` $= \left(\sum_i f_i^3\right)^{1/3}$.
+
+<Aside type="caution" title="Strict Missing-Property Policy">
+  Missing elemental properties (such as Pauling electronegativity or melting point for noble gases) are **never silently dropped or renormalized**. If `@composition.magpie_features` reports any entry in `missing_properties`, `featurize_composition` raises `DiscoveryError::InvalidData` naming every missing property.
+</Aside>
+
+When `label` is `""`, `FeatureVector.label` defaults to `comp.reduced_formula()`. Scaling a formula (e.g., `TiO2` vs `Ti2O4`) yields identical descriptor values.
+
+```moonbit
+let comp = @composition.Composition::parse("LiFePO4")
+let fv = @discovery.featurize_composition(comp)
+println("\{fv.label}: \{fv.values.length()} Magpie features") // 63
+```
+
+#### `featurize_structure`
+
+```moonbit
+pub fn featurize_structure(
+  structure : @crystal.CrystalStructure,
+  rdf_r_max~ : Double = 6.0,
+  rdf_n_bins~ : Int32 = 12,
+  bond_cutoff~ : Double = 3.0,
+) -> FeatureVector raise DiscoveryError
+```
+
+Computes a combined compositional + crystallographic structural descriptor vector of length **$63 + 7 + \texttt{rdf\_n\_bins}$** (**82 dimensions** with the default `rdf_n_bins = 12`):
+- **63 Magpie compositional descriptors** extracted from `structure.expanded_sites()` (raises `InvalidData` on unknown elements or missing elemental properties).
+- **7 crystallographic descriptors**: `density_g_cm3`, `volume_per_atom_a3` ($V_{\text{cell}} / N_{\text{atoms}}$), `packing_fraction` ($\frac{4}{3}\pi \sum_i w_i r_{\text{cov}, i}^3 / V_{\text{cell}}$), `mean_coordination_number` (within `bond_cutoff` in $\text{\AA}$), `mean_nn_distance_a` ($\text{\AA}$), `space_group_number`, and `is_centrosymmetric` (`1.0` or `0.0`).
+- **`rdf_n_bins` normalized Radial Distribution Function bins** (`rdf_bin_0` … `rdf_bin_{k-1}`) over $[0, \texttt{rdf\_r\_max}]$ ($\text{\AA}$), normalized against ideal-gas shell pair density:
+
+$$
+g_k = \frac{\text{pair\_count}_k}{N_{\text{atoms}} \left(\dfrac{N_{\text{atoms}}}{V_{\text{cell}}}\right) \dfrac{4}{3}\pi\left(r_{k+1}^3 - r_k^3\right)}
+$$
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `structure` | `@crystal.CrystalStructure` | required | Crystal structure with non-empty expanded sites and positive cell volume. |
+| `rdf_r_max` | `Double` | `6.0` | Maximum RDF radius in $\text{\AA}$ (must be finite and $> 0$). |
+| `rdf_n_bins` | `Int32` | `12` | Number of uniform radial shells ($\ge 1$). |
+| `bond_cutoff` | `Double` | `3.0` | Distance cutoff ($\text{\AA}$) for `mean_coordination_number` (must be finite and $> 0$). |
+
+```moonbit
+let fv = @discovery.featurize_structure(
+  silicon_structure,
+  rdf_r_max=6.0,
+  rdf_n_bins=12,
+  bond_cutoff=2.6,
+)
+println("\{fv.label}: \{fv.values.length()} features") // 82
+```
+
+---
+
+### Feature Scaling & Principal Component Analysis
+
+#### `StandardScaler::fit`
+
+```moonbit
+pub fn StandardScaler::fit(
+  x : Array[Array[Double]],
+) -> StandardScaler raise DiscoveryError
+```
+
+Computes column-wise means and population standard deviations on an $n \times d$ feature matrix `x`. Constant columns ($\sigma_j \le 10^{-12}$) are assigned `stds[j] = 1.0` so standardized values cleanly become `0.0`. Raises `InvalidData` if `x` is empty, ragged, has zero features, or contains `NaN`/`Inf`.
+
+```moonbit
+let scaler = @discovery.StandardScaler::fit(feature_matrix)
+```
+
+#### `StandardScaler::transform_one`
+
+```moonbit
+pub fn StandardScaler::transform_one(
+  self : StandardScaler,
+  v : Array[Double],
+) -> Array[Double] raise DiscoveryError
+```
+
+Standardizes a single feature vector `v` via $z_j = (v_j - \mu_j) / \sigma_j$. Raises `InvalidData` on length mismatch or non-finite entries.
+
+```moonbit
+let z_one = scaler.transform_one(fv.values)
+```
+
+#### `StandardScaler::transform`
+
+```moonbit
+pub fn StandardScaler::transform(
+  self : StandardScaler,
+  x : Array[Array[Double]],
+) -> Array[Array[Double]] raise DiscoveryError
+```
+
+Standardizes a batch of feature vectors `x` using precomputed inverse standard deviations. Raises `InvalidData` if any row has mismatched length or contains non-finite values.
+
+```moonbit
+let z_batch = scaler.transform(feature_matrix)
+```
+
+#### `fit_pca`
+
+```moonbit
+pub fn fit_pca(
+  x : Array[Array[Double]],
+  n_components~ : Int32 = 2,
+) -> PcaResult raise DiscoveryError
+```
+
+Fits exact Principal Component Analysis on `x` ($n \times d$, requires $n \ge 2$ and $1 \le \texttt{n\_components} \le d$):
+1. Standardizes `x` into $Z$ with `StandardScaler`.
+2. Selects the optimal eigendecomposition path via `@linalg.eigh`:
+   - **Dual Gram matrix path ($n < d$, common for small materials datasets with 63–82 descriptors):** forms the $n \times n$ Gram matrix $G = \dfrac{1}{n-1} Z Z^T$, recovers exact principal axes $v_k = Z^T u_k / \lVert Z^T u_k \rVert_2$ with re-orthogonalization against prior axes, and completes any requested zero-eigenvalue axes beyond $\operatorname{rank}(Z)$ via Modified Gram–Schmidt orthonormal **nullspace completion**.
+   - **Primal covariance path ($n \ge d$):** forms the $d \times d$ covariance matrix $C = \dfrac{1}{n-1} Z^T Z$ via upper-triangle accumulation and takes the top `n_components` eigenvectors.
+3. Canonicalizes every principal axis sign by its largest-magnitude coordinate for deterministic cross-platform projections.
+
+```moonbit
+let pca = @discovery.fit_pca(feature_matrix, n_components=2)
+println("Explained variance ratios: \{pca.explained_variance_ratio}")
+```
+
+#### `PcaResult::project`
+
+```moonbit
+pub fn PcaResult::project(
+  self : PcaResult,
+  x : Array[Array[Double]],
+) -> Array[Array[Double]] raise DiscoveryError
+```
+
+Standardizes new samples `x` with `self.scaler` and projects them onto `self.components`, returning an $n_{\text{new}} \times k$ matrix.
+
+```moonbit
+let coords_new = pca.project(new_feature_matrix)
+```
+
+---
+
+### Surrogate Validation & Pool-Based Bayesian Optimization
+
+#### `cross_validate_gp`
+
+```moonbit
+pub fn cross_validate_gp(
+  x : Array[Array[Double]],
+  y : Array[Double],
+  n_folds~ : Int32 = 5,
+  noise_var~ : Double = 1.0e-4,
+) -> CvValidationResult raise DiscoveryError
+```
+
+Evaluates the Matérn-5/2 Gaussian Process surrogate via deterministic **target-stratified cyclic $k$-fold cross-validation**, or exact **Leave-One-Out (LOO) cross-validation** when `n_folds >= n` or `n_folds <= 0`.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `x` | `Array[Array[Double]]` | required | Feature matrix ($n \times d$, $n \ge 2$). |
+| `y` | `Array[Double]` | required | Target property values (length $n$, all finite). |
+| `n_folds` | `Int32` | `5` | Number of folds ($\ge 2$), or $\le 0$ / $\ge n$ for exact LOO CV. Passing `1` raises `InvalidParameter`. |
+| `noise_var` | `Double` | `1.0e-4` | Observation noise variance $\sigma_n^2 \ge 0$ in original target units. |
+
+Implementation notes:
+- **Zero data leakage:** Both `StandardScaler` feature standardization and target mean/std normalization are fitted strictly inside each training fold.
+- **Deterministic stratification:** Samples are sorted by ascending `y` (tie-breaking by ascending index) and assigned cyclically via `rank % k_folds` so every fold spans the full target range.
+- **Hyperparameter fitting:** Fits `@bayes.GaussianProcess::fit_auto` with `KernelFamily::Matern52Family` (falling back to fixed length-scale $l = \sqrt{d_{\text{active}}}$ when $n_{\text{train}} < 3$ or marginal-likelihood optimization fails).
+
+```moonbit
+let cv = @discovery.cross_validate_gp(x_mat, y_vals, n_folds=5, noise_var=1.0e-4)
+println("5-fold CV: RMSE = \{cv.rmse}, MAE = \{cv.mae}, R^2 = \{cv.r_squared}")
+
+// Leave-One-Out cross-validation
+let loo = @discovery.cross_validate_gp(x_mat, y_vals, n_folds=0)
+```
+
+#### `suggest_next_candidate`
+
+```moonbit
+pub fn suggest_next_candidate(
+  observed_x : Array[Array[Double]],
+  observed_y : Array[Double],
+  candidate_x : Array[Array[Double]],
+  candidate_labels : Array[String],
+  maximize~ : Bool = true,
+  acquisition~ : AcquisitionKind = ExpectedImprovement(0.01),
+  noise_var~ : Double = 1.0e-4,
+) -> PoolSuggestion raise DiscoveryError
+```
+
+Performs pool-based Gaussian Process Bayesian optimization over arbitrary feature vectors: standardizes `observed_x` and `observed_y`, fits an automatic Matérn-5/2 GP surrogate via `ks250206/moonScienceCore/bayes`, predicts unscaled $(\mu_i, \sigma_i)$ on every vector in `candidate_x`, and evaluates exact analytical `ExpectedImprovement`, `UpperConfidenceBound`, or `ProbabilityOfImprovement` scores.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `observed_x` | `Array[Array[Double]]` | required | Observed feature matrix ($n_{\text{obs}} \times d$). |
+| `observed_y` | `Array[Double]` | required | Observed property values (length $n_{\text{obs}}$). |
+| `candidate_x` | `Array[Array[Double]]` | required | Candidate pool feature matrix ($n_{\text{cand}} \times d$). |
+| `candidate_labels` | `Array[String]` | required | Labels aligned with `candidate_x`. |
+| `maximize` | `Bool` | `true` | `true` to maximize target property, `false` to minimize. |
+| `acquisition` | `AcquisitionKind` | `ExpectedImprovement(0.01)` | Analytical acquisition strategy. |
+| `noise_var` | `Double` | `1.0e-4` | Observation noise variance $\sigma_n^2 \ge 0$. |
+
+```moonbit
+let sug = @discovery.suggest_next_candidate(
+  obs_x,
+  obs_y,
+  cand_x,
+  ["CandA", "CandB", "CandC"],
+  maximize=true,
+  acquisition=@discovery.UpperConfidenceBound(2.0),
+)
+```
+
+#### `suggest_next_composition`
+
+```moonbit
+pub fn suggest_next_composition(
+  observed : Array[(@composition.Composition, Double)],
+  candidates : Array[@composition.Composition],
+  maximize~ : Bool = true,
+  acquisition~ : AcquisitionKind = ExpectedImprovement(0.01),
+  noise_var~ : Double = 1.0e-4,
+) -> PoolSuggestion raise DiscoveryError
+```
+
+High-level composition-first wrapper around `featurize_composition` + `suggest_next_candidate`: converts all observed and candidate `@composition.Composition` values into 63-dim Magpie descriptors, fits the Matérn-5/2 GP surrogate, and returns a `PoolSuggestion` labeled by each candidate's `reduced_formula()`. Raises `InvalidData` if either list is empty or any element lacks a Magpie property.
+
+```moonbit
+let sug = @discovery.suggest_next_composition(
+  observed_pairs,
+  candidate_compositions,
+  maximize=false,
+  acquisition=@discovery.ExpectedImprovement(0.01),
+)
+```
+
+#### `PoolSuggestion::ranked_indices`
+
+```moonbit
+pub fn PoolSuggestion::ranked_indices(self : PoolSuggestion) -> Array[Int32]
+```
+
+Returns all candidate indices `0 ..< predictions.length()` sorted by **descending** `acquisition_score` (with deterministic tie-breaking by ascending index). Useful for selecting top-$k$ batch synthesis recommendations.
+
+```moonbit
+let top_order = sug.ranked_indices()
+let best_pred = sug.predictions[top_order[0]]
+```
+
+---
+
+### Continuous Simplex & Multi-Objective Pareto Optimization
+
+#### `optimize_composition_simplex`
+
+```moonbit
+pub fn optimize_composition_simplex(
+  endmembers : Array[@composition.Composition],
+  objective : (@composition.Composition) -> Double,
+  n_init~ : Int32 = 8,
+  n_iter~ : Int32 = 20,
+  maximize~ : Bool = true,
+  seed~ : UInt64 = 42UL,
+) -> (ContinuousOptResult, @composition.Composition) raise DiscoveryError
+```
+
+Runs continuous Bayesian optimization (`@bayes.bayesian_optimize`, Matérn-5/2 kernel, Expected Improvement $\xi = 0.01$, 256 acquisition candidates per step) over the $(k - 1)$-dimensional composition simplex spanned by `endmembers` ($k \ge 2$).
+
+Internally maps unit-box coordinates $u \in [0, 1]^{k-1}$ onto the simplex $\Delta^{k-1} = \{w \in \mathbb{R}_{\ge 0}^k : \sum_{m=1}^k w_m = 1\}$ with uniform simplex measure via Beta stick-breaking:
+
+$$
+s_j = 1 - (1 - u_j)^{\frac{1}{k - 1 - j}}, \qquad w_j = s_j \prod_{m < j} (1 - s_m)
+$$
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `endmembers` | `Array[@composition.Composition]` | required | Endmember compositions spanning the simplex ($k \ge 2$). |
+| `objective` | `(@composition.Composition) -> Double` | required | Scalar property evaluator; returning `NaN` or `Inf` raises `InvalidData`. |
+| `n_init` | `Int32` | `8` | Number of initial space-filling evaluations ($\ge 1$). |
+| `n_iter` | `Int32` | `20` | Number of sequential BO iterations ($\ge 0$). |
+| `maximize` | `Bool` | `true` | `true` to maximize `objective`, `false` to minimize. |
+| `seed` | `UInt64` | `42UL` | Deterministic PRNG seed for reproducible runs. |
+
+<Aside type="note" title="Formula-Unit Mole Fractions vs. Atomic Fractions">
+  Both `optimize_composition_simplex` and `optimize_composition_pareto` blend endmembers by **formula-unit mole fractions** ($\sum_k w_k \cdot \text{endmembers}[k]$), preserving each endmember's written formula unit (for example, $0.5\,\text{Fe}_2\text{O}_3 + 0.5\,\text{MgO} \to \text{FeMg}_{0.5}\text{O}_2$). This differs from `@composition.Composition::blend`, which first normalizes every endmember to 1 atom and blends by **atomic fractions**. Whenever all endmembers have the same `total_atoms()` (e.g., $\text{BaTiO}_3 / \text{SrTiO}_3 / \text{CaTiO}_3$), both conventions coincide identically.
+</Aside>
+
+```moonbit
+let (res, best_comp) = @discovery.optimize_composition_simplex(
+  endmembers,
+  objective_fn,
+  n_init=8,
+  n_iter=20,
+  maximize=true,
+  seed=42UL,
+)
+```
+
+#### `optimize_composition_pareto`
+
+```moonbit
+pub fn optimize_composition_pareto(
+  endmembers : Array[@composition.Composition],
+  objectives : (@composition.Composition) -> Array[Double],
+  n_objectives : Int32,
+  maximize~ : Array[Bool] = [],
+  n_init~ : Int32 = 8,
+  n_iter~ : Int32 = 16,
+  ref_point? : Array[Double],
+  seed~ : UInt64 = 42UL,
+) -> MultiObjectiveOptResult raise DiscoveryError
+```
+
+Runs multi-objective Bayesian optimization (`@bayes.multi_objective_bo`) over the endmember composition simplex (using the same Beta stick-breaking parameterization and formula-unit mole-fraction blending) to discover the non-dominated Pareto front trading off `n_objectives >= 2` competing material properties.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `endmembers` | `Array[@composition.Composition]` | required | Endmember compositions ($k \ge 2$). |
+| `objectives` | `(@composition.Composition) -> Array[Double]` | required | Evaluator returning exactly `n_objectives` finite values per composition. |
+| `n_objectives` | `Int32` | required | Number of objectives ($\ge 2$). |
+| `maximize` | `Array[Bool]` | `[]` | Per-objective direction (`true` = maximize, `false` = minimize). Empty defaults to minimizing all objectives. |
+| `n_init` | `Int32` | `8` | Initial design evaluations ($\ge 1$). |
+| `n_iter` | `Int32` | `16` | Multi-objective BO iterations ($\ge 0$). |
+| `ref_point` | `Array[Double]?` | `None` | Optional hypervolume reference point in original user objective coordinates (length `n_objectives`). |
+| `seed` | `UInt64` | `42UL` | Deterministic PRNG seed. |
+
+```moonbit
+let mobo = @discovery.optimize_composition_pareto(
+  endmembers,
+  fn(comp) { [conductivity(comp), cost_usd_kg(comp)] },
+  2,
+  maximize=[true, false],
+  n_init=8,
+  n_iter=16,
+  ref_point=[0.0, 500.0],
+  seed=42UL,
+)
+println("Pareto size = \{mobo.pareto_compositions.length()}, HV = \{mobo.hypervolume}")
+```
+
+#### `extract_pareto_front`
+
+```moonbit
+pub fn extract_pareto_front(
+  objectives : Array[Array[Double]],
+  labels : Array[String],
+  maximize~ : Array[Bool] = [],
+  ref_point? : Array[Double],
+) -> ParetoResult raise DiscoveryError
+```
+
+Extracts the non-dominated Pareto front from an evaluated $n \times m$ multi-objective dataset using `@bayes.pareto_front`, returning the non-dominated indices (`front_indices`), labels (`front_labels`), and original-coordinate objective vectors (`front_objectives`).
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `objectives` | `Array[Array[Double]]` | required | Objective matrix ($n \times m$, all finite). |
+| `labels` | `Array[String]` | required | Material labels aligned with rows of `objectives`. |
+| `maximize` | `Array[Bool]` | `[]` | Per-objective direction (`true` = maximize, `false` = minimize); empty defaults to minimizing all objectives. |
+| `ref_point` | `Array[Double]?` | `None` | Optional reference point in original coordinates. When provided and $m = 2$, computes the exact dominated 2D hypervolume via `@bayes.hypervolume_2d` and stores `Some(hv)` in `ParetoResult.hypervolume` (`None` if omitted or $m \ne 2$). |
+
+```moonbit
+let objectives = [[4.2, 120.0], [5.1, 210.0], [3.8, 180.0], [5.5, 340.0]]
+let labels = ["Alloy-A", "Alloy-B", "Alloy-C", "Alloy-D"]
+let pareto = @discovery.extract_pareto_front(
+  objectives,
+  labels,
+  maximize=[true, false],
+  ref_point=[0.0, 500.0],
+)
+println("Front indices = \{pareto.front_indices}, HV = \{pareto.hypervolume}")
+```
+
+<Aside type="tip">
+  Visualize multi-objective trade-offs and highlight the non-dominated Pareto front directly with `@plot.render_pareto_svg(objectives, pareto, x_label="Conductivity", y_label="Cost")`.
+</Aside>

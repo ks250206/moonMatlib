@@ -1,0 +1,845 @@
+---
+title: mechanics — Single-Crystal Elasticity & Tensile Mechanics
+description: Exhaustive API reference for ks250206/moonMatlib/mechanics covering 6x6 Voigt elastic stiffness tensors for all 7 crystal systems, Born mechanical stability, Voigt-Reuss-Hill moduli, Pugh ductility, Chen/Tian Vickers hardness, Anderson acoustic velocities and Debye temperature, directional Young/shear/compressibility, Riemannian Newton 3D Young extrema, and uniaxial tensile/Hollomon analysis.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**Package:** `ks250206/moonMatlib/mechanics`
+
+The `mechanics` package provides pure-MoonBit **single-crystal tensor elasticity** and **uniaxial tensile stress–strain mechanics**: 6×6 Voigt stiffness tensor constructors covering all 7 crystal systems (plus isotropic media), exact universal Born mechanical stability, Voigt–Reuss–Hill (VRH) polycrystalline averages, empirical Chen & Tian Vickers hardness, Anderson (1963) sound velocities and Debye temperature, directional single-crystal Young's modulus / shear modulus / linear compressibility, 2D polar anisotropy slices, Riemannian Newton-polished 3D Young's modulus extrema, and $O(n)$ zero-allocation tensile curve & Hollomon work-hardening analysis.
+
+## Target & OS Support
+
+| Target | Status | Notes |
+| --- | --- | --- |
+| `wasm-gc` | ✅ Supported | Browser / Node.js / Wasmtime |
+| `wasm` (linear) | ✅ Supported | Pure MoonBit |
+| `js` | ✅ Supported | Browser / Node.js / Deno / Bun |
+| `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — pure MoonBit, zero external C FFI |
+
+<Aside type="note" title="Voigt Indexing & Units Convention">
+  Stiffness entries $C_{IJ}$ are stored in **$\text{GPa}$** as a symmetric $6 \times 6$ row-major `FixedArray[Double]` (36 elements) using standard Voigt index mapping: `0 -> 11`, `1 -> 22`, `2 -> 33`, `3 -> 23`, `4 -> 13`, `5 -> 12`. Compliance $S = C^{-1}$ is in **$\text{GPa}^{-1}$** with engineering shear factors $S_{ijkl} = S_{IJ} / (w_I w_J)$ where $w_I = 1$ for normal components ($I \in \{0, 1, 2\}$) and $w_I = 2$ for shear components ($I \in \{3, 4, 5\}$). Linear compressibility is reported in **$\text{TPa}^{-1}$** ($1\;\text{GPa}^{-1} = 1000\;\text{TPa}^{-1}$), tensile stress in **$\text{MPa}$**, strain in **$\text{m}/\text{m}$**, and energy density (resilience & toughness) in **$\text{MJ}\cdot\text{m}^{-3}$** ($1\;\text{MPa}\cdot 1\;\text{m}/\text{m} = 1\;\text{MJ}\cdot\text{m}^{-3}$).
+</Aside>
+
+## Quick Start
+
+```moonbit
+fn main {
+  // 1. FCC Copper cubic stiffness tensor (C11, C12, C44 in GPa)
+  let cu = @mechanics.ElasticTensor::cubic(168.4, 121.4, 75.4)
+  let moduli = cu.polycrystalline_moduli() catch { _ => return }
+  let hv = moduli.vickers_hardness_gpa()
+  let ext = cu.young_extrema_gpa(n_samples=1000) catch { _ => return }
+  let ac = cu.acoustic_debye(8.96, 63.546) catch { _ => return }
+  println(
+    "Cu: B_H=\{moduli.bulk_hill_gpa} GPa, G_H=\{moduli.shear_hill_gpa} GPa, E_H=\{moduli.young_hill_gpa} GPa",
+  )
+  println(
+    "Cu: Pugh B/G=\{moduli.pugh_ratio} (ductile=\{moduli.is_ductile_pugh}), A^U=\{moduli.universal_anisotropy}, H_V(Tian)=\{hv.tian_gpa} GPa",
+  )
+  println(
+    "Cu: E_min=\{ext.e_min_gpa} GPa, E_max=\{ext.e_max_gpa} GPa, Theta_D=\{ac.debye_temp_k} K",
+  )
+
+  // 2. Uniaxial engineering stress-strain analysis + Hollomon strain hardening
+  let curve = @mechanics.StressStrainCurve::new(
+    [0.0, 0.0005, 0.001, 0.0015, 0.003, 0.005, 0.02, 0.06, 0.12, 0.18],
+    [0.0, 100.0, 200.0, 300.0, 355.0, 380.0, 440.0, 510.0, 560.0, 520.0],
+  ) catch {
+    _ => return
+  }
+  let props = @mechanics.analyze_tensile(curve) catch { _ => return }
+  let true_curve = @mechanics.engineering_to_true(curve) catch { _ => return }
+  let hol = @mechanics.fit_hollomon(true_curve, 0.015, 0.115) catch {
+    _ => return
+  }
+  println(
+    "Tensile: E=\{props.young_modulus_gpa} GPa, sigma_0.2=\{props.yield_strength_02_mpa} MPa, UTS=\{props.uts_mpa} MPa, n=\{hol.hardening_exponent_n}",
+  )
+}
+```
+
+---
+
+## Errors
+
+### `MechanicsError`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) suberror MechanicsError {
+  InvalidTensor(String)
+  MechanicallyUnstable(String)
+  InvalidCurve(String)
+  InvalidParameter(String)
+}
+```
+
+| Variant | When Raised |
+| --- | --- |
+| `InvalidTensor(String)` | Matrix dimensions not $6 \times 6$, storage length $\ne 36$, non-finite stiffness entries, asymmetry exceeding $10^{-6}\;\text{GPa}$, or failed symmetric eigendecomposition. |
+| `MechanicallyUnstable(String)` | Singular stiffness tensor ($C^{-1}$ fails or produces non-finite entries), singular Reuss/Hill average denominator, Born-unstable crystal passed to `acoustic_debye`, or non-positive directional compliance $1/E(\mathbf{n})$ or $1/G(\mathbf{n}, \mathbf{m})$. |
+| `InvalidCurve(String)` | Stress–strain array length mismatch, insufficient points ($< 2$ for curve/Hollomon or $< 3$ for tensile analysis), non-finite values, decreasing strain, engineering strain $\le -1.0$, non-positive UTS or fitted Young's modulus, curve never intersecting the offset yield line, or non-positive true stress/strain in the Hollomon fit window. |
+| `InvalidParameter(String)` | Non-positive/non-finite isotropic moduli, density, average atomic mass, `offset_strain`, `elastic_max_strain`, or Hollomon bounds (`strain_min <= 0.0` or `strain_max <= strain_min`); invalid `n_samples < 1` or `n_angles < 2`; zero/non-finite direction vector; non-orthogonal `(dir_n, dir_m)` in `directional_shear_gpa`; linearly dependent `(plane_u, plane_v)` in `young_polar_slice`; or empty crystal structure in `acoustic_debye_from_structure`. |
+
+---
+
+## Constants
+
+`ks250206/moonMatlib/mechanics` does not export public constants. Internally, `acoustic_debye` uses exact 2019 SI physical constants: $h = 6.62607015 \times 10^{-34}\;\text{J}\cdot\text{s}$, $k_B = 1.380649 \times 10^{-23}\;\text{J}\cdot\text{K}^{-1}$, and $N_A = 6.02214076 \times 10^{23}\;\text{mol}^{-1}$.
+
+---
+
+## Types Reference
+
+### `ElasticTensor`
+
+Symmetric $6 \times 6$ Voigt elastic stiffness tensor $C_{IJ}$ in $\text{GPa}$.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct ElasticTensor {
+  c : FixedArray[Double]
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `c` | `FixedArray[Double]` | $\text{GPa}$ | Row-major 36-element Voigt stiffness matrix ($C_{IJ} = \text{c}[6I + J]$). |
+
+### `ElasticModuli`
+
+Polycrystalline Voigt–Reuss–Hill (VRH) elastic moduli, Pugh ductility indicator, elastic anisotropy indices, and Born mechanical stability status returned by `ElasticTensor::polycrystalline_moduli`.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct ElasticModuli {
+  bulk_voigt_gpa : Double
+  bulk_reuss_gpa : Double
+  bulk_hill_gpa : Double
+  shear_voigt_gpa : Double
+  shear_reuss_gpa : Double
+  shear_hill_gpa : Double
+  young_hill_gpa : Double
+  poisson_hill : Double
+  pugh_ratio : Double
+  is_ductile_pugh : Bool
+  universal_anisotropy : Double
+  zener_anisotropy : Double
+  born_stable : Bool
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `bulk_voigt_gpa` | `Double` | $\text{GPa}$ | Voigt upper-bound bulk modulus $B_V$. |
+| `bulk_reuss_gpa` | `Double` | $\text{GPa}$ | Reuss lower-bound bulk modulus $B_R$. |
+| `bulk_hill_gpa` | `Double` | $\text{GPa}$ | Hill average bulk modulus $B_H = \tfrac{1}{2}(B_V + B_R)$. |
+| `shear_voigt_gpa` | `Double` | $\text{GPa}$ | Voigt upper-bound shear modulus $G_V$. |
+| `shear_reuss_gpa` | `Double` | $\text{GPa}$ | Reuss lower-bound shear modulus $G_R$. |
+| `shear_hill_gpa` | `Double` | $\text{GPa}$ | Hill average shear modulus $G_H = \tfrac{1}{2}(G_V + G_R)$. |
+| `young_hill_gpa` | `Double` | $\text{GPa}$ | Polycrystalline Hill Young's modulus $E_H = \dfrac{9 B_H G_H}{3 B_H + G_H}$. |
+| `poisson_hill` | `Double` | dimensionless | Polycrystalline Hill Poisson's ratio $\nu_H = \dfrac{3 B_H - 2 G_H}{2(3 B_H + G_H)}$. |
+| `pugh_ratio` | `Double` | dimensionless | Pugh bulk-to-shear ratio $B_H / G_H$. |
+| `is_ductile_pugh` | `Bool` | — | Pugh ductility criterion: `true` if `pugh_ratio > 1.75` (ductile), `false` if brittle. |
+| `universal_anisotropy` | `Double` | dimensionless | Ranganathan–Ostoja-Starzewski universal elastic anisotropy index $A^U = 5(G_V / G_R) + (B_V / B_R) - 6 \ge 0$ (`0.0` for isotropic crystals). |
+| `zener_anisotropy` | `Double` | dimensionless | Cubic Zener shear anisotropy ratio $A_Z = \dfrac{2 C_{44}}{C_{11} - C_{12}}$ (`0.0` if $\lvert C_{11} - C_{12} \rvert < 10^{-15}$). |
+| `born_stable` | `Bool` | — | Exact universal Born stability (`true` iff all 6 eigenvalues of $C_{IJ}$ are strictly positive). |
+
+### `VickersHardness`
+
+Empirical polycrystalline Vickers hardness predictions returned by `ElasticModuli::vickers_hardness_gpa`.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct VickersHardness {
+  chen_gpa : Double
+  tian_gpa : Double
+  pugh_k : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `chen_gpa` | `Double` | $\text{GPa}$ | Chen et al. (2011) hardness $H_V^{\text{Chen}} = \max\!\left(0,\, 2(k^2 G_H)^{0.585} - 3\right)$. |
+| `tian_gpa` | `Double` | $\text{GPa}$ | Tian et al. (2012) hardness $H_V^{\text{Tian}} = 0.92\,k^{1.137}\,G_H^{0.708}$ (always non-negative, avoids negative predictions for soft metals). |
+| `pugh_k` | `Double` | dimensionless | Shear-to-bulk modulus ratio $k = G_H / B_H = 1 / \text{pugh\_ratio}$. |
+
+### `AcousticProperties`
+
+Polycrystalline acoustic sound velocities and Anderson (1963) elastic Debye temperature returned by `acoustic_debye` and `acoustic_debye_from_structure`.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct AcousticProperties {
+  v_longitudinal_m_s : Double
+  v_transverse_m_s : Double
+  v_mean_m_s : Double
+  debye_temp_k : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `v_longitudinal_m_s` | `Double` | $\text{m}\cdot\text{s}^{-1}$ | Longitudinal (compressional) acoustic velocity $v_l = \sqrt{(B_H + \tfrac{4}{3} G_H)/\rho}$. |
+| `v_transverse_m_s` | `Double` | $\text{m}\cdot\text{s}^{-1}$ | Transverse (shear) acoustic velocity $v_t = \sqrt{G_H / \rho}$. |
+| `v_mean_m_s` | `Double` | $\text{m}\cdot\text{s}^{-1}$ | Anderson mean acoustic velocity $v_m = \left[\tfrac{1}{3}\left(\tfrac{2}{v_t^3} + \tfrac{1}{v_l^3}\right)\right]^{-1/3}$. |
+| `debye_temp_k` | `Double` | $\text{K}$ | Elastic Debye temperature $\Theta_D = \dfrac{h}{k_B}\left(\dfrac{3 n_{\text{atom}}}{4\pi}\right)^{1/3} v_m$. |
+
+### `YoungExtrema`
+
+Global minimum and maximum single-crystal Young's modulus, their corresponding crystallographic unit vectors, and directional anisotropy ratio returned by `ElasticTensor::young_extrema_gpa`.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct YoungExtrema {
+  e_min_gpa : Double
+  dir_min : @crystal.Vec3
+  e_max_gpa : Double
+  dir_max : @crystal.Vec3
+  anisotropy_ratio : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `e_min_gpa` | `Double` | $\text{GPa}$ | Global minimum directional Young's modulus $E_{\min}$ on $S^2$. |
+| `dir_min` | `@crystal.Vec3` | unit vector | Crystallographic unit direction achieving $E_{\min}$ (unique up to inversion $\pm\mathbf{n}$). |
+| `e_max_gpa` | `Double` | $\text{GPa}$ | Global maximum directional Young's modulus $E_{\max}$ on $S^2$. |
+| `dir_max` | `@crystal.Vec3` | unit vector | Crystallographic unit direction achieving $E_{\max}$ (unique up to inversion $\pm\mathbf{n}$). |
+| `anisotropy_ratio` | `Double` | dimensionless | Ratio $E_{\max} / E_{\min} \ge 1.0$. |
+
+### `StressStrainCurve`
+
+Validated uniaxial stress–strain dataset (engineering or true).
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct StressStrainCurve {
+  strain : Array[Double]
+  stress_mpa : Array[Double]
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `strain` | `Array[Double]` | $\text{m}/\text{m}$ | Dimensionless uniaxial strain ($\varepsilon_e$ or $\varepsilon_t$). |
+| `stress_mpa` | `Array[Double]` | $\text{MPa}$ | Uniaxial stress ($\sigma_e$ or $\sigma_t$). |
+
+### `TensileProperties`
+
+Mechanical properties extracted from a uniaxial engineering stress–strain curve by `analyze_tensile`.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct TensileProperties {
+  young_modulus_gpa : Double
+  yield_strength_02_mpa : Double
+  yield_strain : Double
+  uts_mpa : Double
+  uniform_elongation : Double
+  fracture_elongation : Double
+  toughness_mj_m3 : Double
+  resilience_mj_m3 : Double
+  elastic_r_squared : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `young_modulus_gpa` | `Double` | $\text{GPa}$ | Young's modulus $E$ from OLS slope of the linear elastic region ($\text{slope}_{\text{MPa}} / 1000$). |
+| `yield_strength_02_mpa` | `Double` | $\text{MPa}$ | Offset yield strength $\sigma_{0.2}$ (at `offset_strain`, default `0.002`). |
+| `yield_strain` | `Double` | $\text{m}/\text{m}$ | Total engineering strain at the offset yield intersection. |
+| `uts_mpa` | `Double` | $\text{MPa}$ | Ultimate tensile strength (maximum engineering stress). |
+| `uniform_elongation` | `Double` | $\text{m}/\text{m}$ | Engineering strain at UTS (onset of necking). |
+| `fracture_elongation` | `Double` | $\text{m}/\text{m}$ | Final engineering strain `strain[n - 1]`. |
+| `toughness_mj_m3` | `Double` | $\text{MJ}\cdot\text{m}^{-3}$ | Full trapezoidal area under the stress–strain curve up to `fracture_elongation`. |
+| `resilience_mj_m3` | `Double` | $\text{MJ}\cdot\text{m}^{-3}$ | Modulus of resilience: trapezoidal integral up to `yield_strain`. |
+| `elastic_r_squared` | `Double` | dimensionless | Coefficient of determination $R^2$ of the linear elastic region fit. |
+
+### `HollomonResult`
+
+Power-law strain-hardening parameters $\sigma_t = K \varepsilon_t^n$ returned by `fit_hollomon`.
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct HollomonResult {
+  strength_coeff_k_mpa : Double
+  hardening_exponent_n : Double
+  r_squared : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `strength_coeff_k_mpa` | `Double` | $\text{MPa}$ | Hollomon strength coefficient $K = \exp(\text{intercept})$. |
+| `hardening_exponent_n` | `Double` | dimensionless | Strain-hardening exponent $n$ (Considère instability predicts uniform true strain $\varepsilon_{t,\text{UTS}} \approx n$). |
+| `r_squared` | `Double` | dimensionless | Coefficient of determination $R^2$ of the $\ln\sigma_t$ vs. $\ln\varepsilon_t$ regression. |
+
+---
+
+## Functions & Methods Reference
+
+### Elastic Stiffness Tensor Constructors & Indexing
+
+All 7 crystal systems plus isotropic media are supported:
+
+| Symmetry / Crystal System | Independent Constants | Constructor |
+| --- | :---: | --- |
+| Isotropic | 2 ($K, G$) | `ElasticTensor::isotropic` |
+| Cubic | 3 | `ElasticTensor::cubic` |
+| Hexagonal | 5 | `ElasticTensor::hexagonal` |
+| Tetragonal ($4/mmm$, high symmetry) | 6 | `ElasticTensor::tetragonal_high` |
+| Orthorhombic | 9 | `ElasticTensor::orthorhombic` |
+| Monoclinic ($b$-unique) | 13 | `ElasticTensor::monoclinic` |
+| Trigonal, low-symmetry tetragonal ($4/m$), Triclinic | 6–21 | `ElasticTensor::from_matrix` |
+
+#### `ElasticTensor::from_matrix`
+
+```moonbit
+pub fn ElasticTensor::from_matrix(
+  rows : Array[Array[Double]],
+) -> ElasticTensor raise MechanicsError
+```
+
+Constructs a general (triclinic, trigonal, low-symmetry tetragonal, or arbitrary DFT-computed) $6 \times 6$ Voigt stiffness tensor from `rows` in $\text{GPa}$. Validates $6 \times 6$ dimensions, finiteness, and symmetry ($\lvert C_{IJ} - C_{JI} \rvert \le 10^{-6}\;\text{GPa}$), averaging off-diagonal pairs $\tfrac{1}{2}(C_{IJ} + C_{JI})$ for exact machine symmetry. Raises `InvalidTensor` on any violation.
+
+```moonbit
+let triclinic = @mechanics.ElasticTensor::from_matrix(mat_6x6_gpa)
+```
+
+#### `ElasticTensor::isotropic`
+
+```moonbit
+pub fn ElasticTensor::isotropic(
+  bulk_gpa : Double,
+  shear_gpa : Double,
+) -> ElasticTensor raise MechanicsError
+```
+
+Constructs an isotropic elastic stiffness tensor from bulk modulus $K = \text{bulk\_gpa} > 0$ and shear modulus $G = \text{shear\_gpa} > 0$:
+
+$$
+C_{11} = K + \frac{4}{3}G, \qquad C_{12} = K - \frac{2}{3}G, \qquad C_{44} = G
+$$
+
+Raises `InvalidParameter` if either modulus is non-positive or non-finite.
+
+```moonbit
+let glass = @mechanics.ElasticTensor::isotropic(36.9, 31.2)
+```
+
+#### `ElasticTensor::cubic`
+
+```moonbit
+pub fn ElasticTensor::cubic(
+  c11 : Double,
+  c12 : Double,
+  c44 : Double,
+) -> ElasticTensor
+```
+
+Constructs a cubic stiffness tensor from $(C_{11}, C_{12}, C_{44})$ in $\text{GPa}$ (with $C_{11} = C_{22} = C_{33}$, $C_{12} = C_{13} = C_{23}$, $C_{44} = C_{55} = C_{66}$). For cubic crystals, the Cauchy pressure is $P_C = C_{12} - C_{44} = \text{tensor.get(0, 1)} - \text{tensor.get(3, 3)}$ (positive for metallic bonding, negative for directional covalent bonding).
+
+```moonbit
+// Silicon diamond-cubic stiffness (GPa)
+let si = @mechanics.ElasticTensor::cubic(165.7, 63.9, 79.6)
+let cauchy_pressure_gpa = si.get(0, 1) - si.get(3, 3) // -15.7 GPa (covalent)
+```
+
+#### `ElasticTensor::hexagonal`
+
+```moonbit
+pub fn ElasticTensor::hexagonal(
+  c11 : Double,
+  c12 : Double,
+  c13 : Double,
+  c33 : Double,
+  c44 : Double,
+) -> ElasticTensor
+```
+
+Constructs a hexagonal stiffness tensor from $(C_{11}, C_{12}, C_{13}, C_{33}, C_{44})$ in $\text{GPa}$, automatically setting $C_{22} = C_{11}$, $C_{23} = C_{13}$, $C_{55} = C_{44}$, and the basal shear relation $C_{66} = \tfrac{1}{2}(C_{11} - C_{12})$.
+
+```moonbit
+// HCP Titanium (GPa)
+let ti = @mechanics.ElasticTensor::hexagonal(162.4, 92.0, 69.0, 180.7, 46.7)
+```
+
+#### `ElasticTensor::tetragonal_high`
+
+```moonbit
+pub fn ElasticTensor::tetragonal_high(
+  c11 : Double,
+  c12 : Double,
+  c13 : Double,
+  c33 : Double,
+  c44 : Double,
+  c66 : Double,
+) -> ElasticTensor
+```
+
+Constructs a high-symmetry tetragonal (Laue class $4/mmm$) stiffness tensor from its 6 independent constants $(C_{11}, C_{12}, C_{13}, C_{33}, C_{44}, C_{66})$ in $\text{GPa}$.
+
+```moonbit
+// Rutile TiO2 (GPa)
+let tio2 = @mechanics.ElasticTensor::tetragonal_high(271.4, 178.0, 149.6, 484.0, 124.4, 194.8)
+```
+
+#### `ElasticTensor::orthorhombic`
+
+```moonbit
+pub fn ElasticTensor::orthorhombic(
+  c11 : Double,
+  c22 : Double,
+  c33 : Double,
+  c12 : Double,
+  c13 : Double,
+  c23 : Double,
+  c44 : Double,
+  c55 : Double,
+  c66 : Double,
+) -> ElasticTensor
+```
+
+Constructs an orthorhombic stiffness tensor from its 9 independent constants in $\text{GPa}$.
+
+```moonbit
+// Forsterite Mg2SiO4 (GPa)
+let mg2sio4 = @mechanics.ElasticTensor::orthorhombic(
+  328.4, 199.8, 235.3, 63.9, 68.8, 73.8, 65.9, 81.2, 80.9,
+)
+```
+
+#### `ElasticTensor::monoclinic`
+
+```moonbit
+pub fn ElasticTensor::monoclinic(
+  c11 : Double,
+  c22 : Double,
+  c33 : Double,
+  c12 : Double,
+  c13 : Double,
+  c23 : Double,
+  c44 : Double,
+  c55 : Double,
+  c66 : Double,
+  c15 : Double,
+  c25 : Double,
+  c35 : Double,
+  c46 : Double,
+) -> ElasticTensor
+```
+
+Constructs a standard $b$-unique monoclinic stiffness tensor from its 13 independent Voigt constants in $\text{GPa}$ (including the monoclinic coupling entries $C_{15}, C_{25}, C_{35}, C_{46}$).
+
+```moonbit
+let mono = @mechanics.ElasticTensor::monoclinic(
+  210.0, 185.0, 195.0, 75.0, 68.0, 72.0,
+  60.0, 55.0, 62.0, -8.0, 5.0, -6.0, 4.0,
+)
+```
+
+#### `ElasticTensor::get`
+
+```moonbit
+pub fn ElasticTensor::get(self : ElasticTensor, i : Int32, j : Int32) -> Double
+```
+
+Returns Voigt stiffness entry $C_{ij}$ in $\text{GPa}$ for 0-indexed `i, j` in `0..5` (returns `0.0` if out of bounds).
+
+```moonbit
+let c11 = si.get(0, 0)
+let c44 = si.get(3, 3)
+```
+
+---
+
+### Born Stability, Compliance, Polycrystalline VRH Moduli & Hardness
+
+#### `ElasticTensor::eigenvalues`
+
+```moonbit
+pub fn ElasticTensor::eigenvalues(
+  self : ElasticTensor,
+) -> Array[Double] raise MechanicsError
+```
+
+Validates symmetry/finiteness and computes all 6 real eigenvalues of the symmetric $6 \times 6$ stiffness matrix $C_{IJ}$ in $\text{GPa}$ via `@linalg.eigh`, sorted in ascending order.
+
+```moonbit
+let evals = si.eigenvalues()
+```
+
+#### `ElasticTensor::is_born_stable`
+
+```moonbit
+pub fn ElasticTensor::is_born_stable(
+  self : ElasticTensor,
+) -> Bool raise MechanicsError
+```
+
+Evaluates the exact universal **Born mechanical stability criterion** (Mouhat & Coudert, *Phys. Rev. B* **90**, 224104 (2014)): returns `true` if and only if $C_{IJ}$ is strictly positive definite, i.e., all 6 eigenvalues satisfy $\lambda_k > 10^{-12} \max_{I,J}\lvert C_{IJ} \rvert$ (and the tensor is non-zero). Works identically for all 7 crystal systems including monoclinic and triclinic.
+
+```moonbit
+let stable = si.is_born_stable()
+```
+
+#### `ElasticTensor::compliance`
+
+```moonbit
+pub fn ElasticTensor::compliance(
+  self : ElasticTensor,
+) -> FixedArray[Double] raise MechanicsError
+```
+
+Computes the exact symmetrized $6 \times 6$ Voigt compliance matrix $S = C^{-1}$ in $\text{GPa}^{-1}$ (36 elements, row-major) via `@linalg.inv`. Raises `MechanicallyUnstable` if $C$ is singular or inversion yields non-finite values.
+
+```moonbit
+let s = si.compliance() // s[0] == S_11 in GPa^-1
+```
+
+#### `ElasticTensor::polycrystalline_moduli`
+
+```moonbit
+pub fn ElasticTensor::polycrystalline_moduli(
+  self : ElasticTensor,
+) -> ElasticModuli raise MechanicsError
+```
+
+Computes Voigt, Reuss, and Hill polycrystalline moduli, Pugh ratio ($B_H / G_H$ with ductility threshold $1.75$), universal elastic anisotropy $A^U$, Zener anisotropy $A_Z$, and Born stability:
+
+$$
+B_V = \frac{C_{11}+C_{22}+C_{33}+2(C_{12}+C_{23}+C_{13})}{9}, \qquad G_V = \frac{C_{11}+C_{22}+C_{33}-(C_{12}+C_{23}+C_{13})+3(C_{44}+C_{55}+C_{66})}{15}
+$$
+
+$$
+B_R = \frac{1}{S_{11}+S_{22}+S_{33}+2(S_{12}+S_{23}+S_{13})}, \qquad G_R = \frac{15}{4(S_{11}+S_{22}+S_{33})-4(S_{12}+S_{23}+S_{13})+3(S_{44}+S_{55}+S_{66})}
+$$
+
+$$
+B_H = \frac{B_V + B_R}{2}, \qquad G_H = \frac{G_V + G_R}{2}, \qquad E_H = \frac{9 B_H G_H}{3 B_H + G_H}, \qquad \nu_H = \frac{3 B_H - 2 G_H}{2(3 B_H + G_H)}
+$$
+
+$$
+A^U = 5\frac{G_V}{G_R} + \frac{B_V}{B_R} - 6, \qquad A_Z = \frac{2 C_{44}}{C_{11} - C_{12}}
+$$
+
+**Edge cases:** Raises `MechanicallyUnstable` if $C$ is singular or the Reuss/Hill denominators are effectively zero ($< 10^{-18}$).
+
+```moonbit
+let m = cu.polycrystalline_moduli()
+```
+
+#### `ElasticModuli::vickers_hardness_gpa`
+
+```moonbit
+pub fn ElasticModuli::vickers_hardness_gpa(
+  self : ElasticModuli,
+) -> VickersHardness
+```
+
+Predicts polycrystalline Vickers hardness ($\text{GPa}$) from $B_H$, $G_H$, and $k = G_H / B_H$ using **Chen et al. (2011, *Intermetallics* 19, 1275)** and **Tian et al. (2012, *IJRMHM* 33, 93)**:
+
+$$
+H_V^{\text{Chen}} = \max\!\left(0,\; 2\left(k^2 G_H\right)^{0.585} - 3\right), \qquad H_V^{\text{Tian}} = 0.92\,k^{1.137}\,G_H^{0.708}
+$$
+
+Returns zeros (`0.0`) if `bulk_hill_gpa <= 0.0`, `shear_hill_gpa <= 0.0`, or non-finite.
+
+```moonbit
+let hv = m.vickers_hardness_gpa()
+```
+
+---
+
+### Acoustic Velocities & Anderson Debye Temperature
+
+#### `ElasticTensor::acoustic_debye`
+
+```moonbit
+pub fn ElasticTensor::acoustic_debye(
+  self : ElasticTensor,
+  density_g_cm3 : Double,
+  avg_atomic_mass_g_mol : Double,
+) -> AcousticProperties raise MechanicsError
+```
+
+Computes polycrystalline longitudinal, transverse, and mean acoustic sound velocities ($\text{m}\cdot\text{s}^{-1}$) and the **Anderson (1963)** elastic Debye temperature ($\text{K}$):
+
+$$
+v_t = \sqrt{\frac{G_H}{\rho}}, \qquad v_l = \sqrt{\frac{B_H + \frac{4}{3} G_H}{\rho}}, \qquad v_m = \left[\frac{1}{3}\left(\frac{2}{v_t^3} + \frac{1}{v_l^3}\right)\right]^{-1/3}
+$$
+
+$$
+\Theta_D = \frac{h}{k_B}\left(\frac{3 N_A \rho}{4\pi \bar{M}}\right)^{1/3} v_m
+$$
+
+where $\rho$ is converted to $\text{kg}\cdot\text{m}^{-3}$ and $\bar{M}$ is the average atomic mass per atom in $\text{kg}\cdot\text{mol}^{-1}$.
+
+| Parameter | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `density_g_cm3` | `Double` | $\text{g}\cdot\text{cm}^{-3}$ | Bulk mass density $\rho > 0$. |
+| `avg_atomic_mass_g_mol` | `Double` | $\text{g}\cdot\text{mol}^{-1}$ | Mean atomic mass per atom $\bar{M} = M_{\text{cell}} / N_{\text{atoms}} > 0$. |
+
+**Edge cases:** Raises `InvalidParameter` for non-positive/non-finite density or atomic mass; raises `MechanicallyUnstable` if the crystal fails Born stability or has non-positive $B_H$ or $G_H$.
+
+```moonbit
+let ac = si.acoustic_debye(2.329, 28.0855)
+```
+
+#### `ElasticTensor::acoustic_debye_from_structure`
+
+```moonbit
+pub fn ElasticTensor::acoustic_debye_from_structure(
+  self : ElasticTensor,
+  structure : @crystal.CrystalStructure,
+) -> AcousticProperties raise MechanicsError
+```
+
+Convenience wrapper around `acoustic_debye` that derives theoretical bulk density (`structure.density_g_cm3()`) and occupancy-weighted mean atomic mass (`unit_cell_molar_mass / sum(site.total_occupancy())`) directly from a `@crystal.CrystalStructure`. Raises `InvalidParameter` if the structure has no occupied atomic sites or non-positive molar mass/density.
+
+```moonbit
+let ac = si.acoustic_debye_from_structure(si_structure)
+```
+
+---
+
+### Directional Anisotropy, 2D Polar Slices & 3D Extrema
+
+#### `ElasticTensor::directional_young_gpa`
+
+```moonbit
+pub fn ElasticTensor::directional_young_gpa(
+  self : ElasticTensor,
+  dir : @crystal.Vec3,
+) -> Double raise MechanicsError
+```
+
+Computes the exact single-crystal directional Young's modulus $E(\mathbf{n})$ in $\text{GPa}$ along normalized direction $\mathbf{n} = \text{dir} / \lVert\text{dir}\rVert$ using compact zero-allocation Voigt contraction:
+
+$$
+\frac{1}{E(\mathbf{n})} = \sum_{i,j,k,l=1}^{3} n_i n_j n_k n_l\, S_{ijkl} = \mathbf{v}(\mathbf{n})^{\mathsf{T}} S\, \mathbf{v}(\mathbf{n})
+$$
+
+where $\mathbf{v}(\mathbf{n}) = (n_x^2, n_y^2, n_z^2, n_y n_z, n_x n_z, n_x n_y)^{\mathsf{T}}$. Raises `InvalidParameter` for zero/non-finite `dir`, or `MechanicallyUnstable` if $1/E(\mathbf{n}) \le 10^{-18}$.
+
+```moonbit
+let e_100 = cu.directional_young_gpa(@crystal.Vec3::new(1.0, 0.0, 0.0))
+let e_111 = cu.directional_young_gpa(@crystal.Vec3::new(1.0, 1.0, 1.0))
+```
+
+#### `ElasticTensor::directional_shear_gpa`
+
+```moonbit
+pub fn ElasticTensor::directional_shear_gpa(
+  self : ElasticTensor,
+  dir_n : @crystal.Vec3,
+  dir_m : @crystal.Vec3,
+) -> Double raise MechanicsError
+```
+
+Computes the exact directional single-crystal shear modulus $G(\mathbf{n}, \mathbf{m})$ in $\text{GPa}$ for mutually orthogonal shear-plane normal `dir_n` and shear direction `dir_m`:
+
+$$
+\frac{1}{G(\mathbf{n}, \mathbf{m})} = 4 \sum_{i,j,k,l=1}^{3} n_i m_j n_k m_l\, S_{ijkl}
+$$
+
+**Edge cases:** Raises `InvalidParameter` if either direction is zero/non-finite or not orthogonal ($\lvert\hat{\mathbf{n}} \cdot \hat{\mathbf{m}}\rvert > 10^{-6}$); raises `MechanicallyUnstable` if $1/G \le 10^{-18}$.
+
+```moonbit
+// Shear modulus on (110) plane along [-1, 1, 0] -> (C11 - C12) / 2 in cubic crystals
+let g_110 = cu.directional_shear_gpa(
+  @crystal.Vec3::new(1.0, 1.0, 0.0),
+  @crystal.Vec3::new(-1.0, 1.0, 0.0),
+)
+```
+
+#### `ElasticTensor::directional_compressibility_tpa1`
+
+```moonbit
+pub fn ElasticTensor::directional_compressibility_tpa1(
+  self : ElasticTensor,
+  dir : @crystal.Vec3,
+) -> Double raise MechanicsError
+```
+
+Computes the directional linear compressibility $\beta(\mathbf{n})$ in $\text{TPa}^{-1}$ under hydrostatic pressure along `dir`:
+
+$$
+\beta(\mathbf{n}) = 1000 \sum_{i,j,k=1}^{3} S_{ijkk}\, n_i n_j \qquad \left[\text{TPa}^{-1}\right]
+$$
+
+Negative values cleanly reveal **negative linear compressibility (NLC)** directions in anisotropic crystals (e.g., $\text{Ag}_3[\text{Co}(\text{CN})_6]$, $\text{Zn}[\text{Au}(\text{CN})_2]$).
+
+```moonbit
+let beta_c = ti.directional_compressibility_tpa1(@crystal.Vec3::new(0.0, 0.0, 1.0))
+```
+
+#### `ElasticTensor::young_polar_slice`
+
+```moonbit
+pub fn ElasticTensor::young_polar_slice(
+  self : ElasticTensor,
+  plane_u : @crystal.Vec3,
+  plane_v : @crystal.Vec3,
+  n_angles~ : Int32 = 180,
+) -> (Array[Double], Array[Double]) raise MechanicsError
+```
+
+Computes a 2D polar slice `(angles_deg, young_gpa)` of directional Young's modulus $E(\theta)$ in the crystallographic plane spanned by `(plane_u, plane_v)` (Gram–Schmidt orthonormalized to $\mathbf{e}_1, \mathbf{e}_2$), sampling `n_angles` angles uniformly across $[0^{\circ}, 360^{\circ})$ via $\mathbf{n}(\theta) = \cos\theta\,\mathbf{e}_1 + \sin\theta\,\mathbf{e}_2$.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `plane_u` | `@crystal.Vec3` | — | In-plane reference axis ($\theta = 0^{\circ}$). |
+| `plane_v` | `@crystal.Vec3` | — | Second linearly independent vector defining the slice plane. |
+| `n_angles~` | `Int32` | `180` | Number of angular samples ($\ge 2$). |
+
+**Edge cases:** Raises `InvalidParameter` if `n_angles < 2`, either vector is zero/non-finite, or `plane_u` and `plane_v` are collinear ($\lVert \mathbf{v}_\perp \rVert \le 10^{-12}$).
+
+```moonbit
+// (001) basal-plane polar anisotropy of Cu
+let (angles, e_vals) = cu.young_polar_slice(
+  @crystal.Vec3::new(1.0, 0.0, 0.0),
+  @crystal.Vec3::new(0.0, 1.0, 0.0),
+  n_angles=360,
+)
+```
+
+#### `ElasticTensor::young_extrema_gpa`
+
+```moonbit
+pub fn ElasticTensor::young_extrema_gpa(
+  self : ElasticTensor,
+  n_samples~ : Int32 = 1000,
+) -> YoungExtrema raise MechanicsError
+```
+
+Finds the global minimum and maximum single-crystal Young's modulus $E(\mathbf{n})$ over the unit sphere $S^2$ in three stages:
+1. Evaluates 13 exact crystallographic high-symmetry axes (`[100]`, `[010]`, `[001]`, `[110]`, `[101]`, `[011]`, `[111]` and signed variants for monoclinic/triclinic crystals) plus `n_samples` uniform Fibonacci hemisphere points (exploiting inversion symmetry $E(-\mathbf{n}) = E(\mathbf{n})$).
+2. Selects up to 4 angularly distinct candidates ($> 15^{\circ}$ apart modulo inversion) for both minimum and maximum and refines each via 2D tangent-plane Nelder–Mead simplex optimization.
+3. Polishes each optimum with **exact damped Riemannian Newton iterations on $S^2$** using analytic Euclidean gradients and Hessians of $f(\mathbf{n}) = \mathbf{v}(\mathbf{n})^{\mathsf{T}} S \mathbf{v}(\mathbf{n})$ (with tiny regularization $10^{-13}\,\text{tr}(H)$ to handle cylindrical valleys in hexagonal/isotropic crystals), achieving directional accuracy better than $10^{-12}\;\text{rad}$.
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `n_samples~` | `Int32` | `1000` | Number of Fibonacci hemisphere sample directions ($\ge 1$). |
+
+**Edge cases:** Raises `InvalidParameter` if `n_samples < 1`; raises `MechanicallyUnstable` if directional compliance becomes non-positive.
+
+```moonbit
+let ext = ti.young_extrema_gpa(n_samples=1000)
+```
+
+---
+
+### Uniaxial Tensile Stress–Strain Analysis
+
+#### `StressStrainCurve::new`
+
+```moonbit
+pub fn StressStrainCurve::new(
+  strain : Array[Double],
+  stress_mpa : Array[Double],
+) -> StressStrainCurve raise MechanicsError
+```
+
+Constructs a validated `StressStrainCurve` by defensively copying matching finite `strain` ($\text{m}/\text{m}$) and `stress_mpa` ($\text{MPa}$) arrays with at least 2 points. Raises `InvalidCurve` on length mismatch, fewer than 2 points, or non-finite values.
+
+```moonbit
+let curve = @mechanics.StressStrainCurve::new(
+  [0.0, 0.001, 0.002, 0.005, 0.05],
+  [0.0, 200.0, 360.0, 410.0, 520.0],
+)
+```
+
+#### `engineering_to_true`
+
+```moonbit
+pub fn engineering_to_true(
+  curve : StressStrainCurve,
+) -> StressStrainCurve raise MechanicsError
+```
+
+Converts an engineering stress–strain curve $(\varepsilon_e, \sigma_e)$ into true stress–strain $(\varepsilon_t, \sigma_t)$ assuming constant-volume plastic deformation (valid up to necking / UTS):
+
+$$
+\varepsilon_t = \ln(1 + \varepsilon_e), \qquad \sigma_t = \sigma_e (1 + \varepsilon_e)
+$$
+
+**Edge cases:** Raises `InvalidCurve` if any point has $1 + \varepsilon_e \le 0$ or non-finite values.
+
+```moonbit
+let true_curve = @mechanics.engineering_to_true(curve)
+```
+
+#### `analyze_tensile`
+
+```moonbit
+pub fn analyze_tensile(
+  curve : StressStrainCurve,
+  elastic_max_strain? : Double,
+  offset_strain~ : Double = 0.002,
+) -> TensileProperties raise MechanicsError
+```
+
+Extracts full uniaxial tensile properties from an engineering stress–strain curve:
+- **Linear elastic region & Young's modulus $E$**:
+  - When `elastic_max_strain` is supplied, fits OLS linear regression across all points with $\varepsilon \le \text{elastic\_max\_strain}$.
+  - When `elastic_max_strain` is omitted (`None`), runs an internal **$O(n)$ zero-allocation online Welford/Chan regression** (`auto_fit_elastic_region`) starting from the earliest segment up to $70\%$ of UTS, growing the elastic window while $R^2 \ge 0.9995$, local secant slope stays within $\pm 5\%$ of the initial slope, and cumulative OLS slope stays within $\pm 0.5\%$ (falling back cleanly to points up to $40\%$ of UTS on noisy experimental curves).
+- **Offset yield strength ($\sigma_{0.2}$)**: linearly interpolates the exact crossing with the offset line $\sigma_{\text{off}}(\varepsilon) = E_{\text{MPa}}(\varepsilon - \varepsilon_{\text{offset}}) + \sigma_0$.
+- **UTS & Elongations**: locates peak engineering stress (`uts_mpa`), strain at UTS (`uniform_elongation`), and final strain (`fracture_elongation`).
+- **Energy densities**: trapezoidal integration of $\int \sigma\,d\varepsilon$ in $\text{MJ}\cdot\text{m}^{-3}$ up to `yield_strain` (`resilience_mj_m3`) and up to `fracture_elongation` (`toughness_mj_m3`).
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `curve` | `StressStrainCurve` | — | Engineering stress–strain dataset ($\ge 3$ points, monotonically non-decreasing strain). |
+| `elastic_max_strain?` | `Double` | `None` | Optional upper strain cutoff for the linear elastic fit; `None` enables automatic $O(n)$ Welford elastic detection. |
+| `offset_strain~` | `Double` | `0.002` | Plastic offset strain for yield strength ($0.002 = 0.2\%$ offset). |
+
+**Edge cases:** Raises `InvalidParameter` for non-positive/non-finite `offset_strain` or `elastic_max_strain`. Raises `InvalidCurve` for fewer than 3 points, decreasing strain ($\varepsilon_i < \varepsilon_{i-1} - 10^{-12}$), non-positive UTS or fitted modulus, fewer than 2 points within `elastic_max_strain`, or if the curve never intersects the offset yield line.
+
+```moonbit
+// Automatic O(n) Welford elastic detection with standard 0.2% offset
+let props = @mechanics.analyze_tensile(curve)
+
+// Explicit elastic cutoff and 0.1% offset yield
+let props_01 = @mechanics.analyze_tensile(
+  curve,
+  elastic_max_strain=0.0015,
+  offset_strain=0.001,
+)
+```
+
+#### `fit_hollomon`
+
+```moonbit
+pub fn fit_hollomon(
+  true_curve : StressStrainCurve,
+  strain_min : Double,
+  strain_max : Double,
+) -> HollomonResult raise MechanicsError
+```
+
+Fits the **Hollomon** power-law work-hardening equation over the uniform plastic regime $[\text{strain\_min}, \text{strain\_max}]$ of a true stress–strain curve via log–log ordinary least squares:
+
+$$
+\sigma_t = K\,\varepsilon_t^n \quad\Longleftrightarrow\quad \ln\sigma_t = \ln K + n\ln\varepsilon_t
+$$
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `true_curve` | `StressStrainCurve` | True stress–strain curve (typically from `engineering_to_true`). |
+| `strain_min` | `Double` | Lower bound of plastic true-strain fit window ($> 0$). |
+| `strain_max` | `Double` | Upper bound of plastic true-strain fit window (`> strain_min`, typically $\le \varepsilon_{t,\text{UTS}}$). |
+
+**Edge cases:** Raises `InvalidParameter` if `strain_min <= 0.0`, `strain_max <= strain_min`, or non-finite. Raises `InvalidCurve` if fewer than 2 points lie in `[strain_min, strain_max]` or any point in the window has non-positive stress or strain.
+
+```moonbit
+let hol = @mechanics.fit_hollomon(true_curve, 0.02, 0.12)
+println("K = \{hol.strength_coeff_k_mpa} MPa, n = \{hol.hardening_exponent_n}, R^2 = \{hol.r_squared}")
+```
+
+<Aside type="tip">
+  Visualize 2D single-crystal Young's modulus polar anisotropy plots and annotated uniaxial tensile stress–strain curves directly with `@plot.render_elastic_polar_svg(angles, e_vals, plane_label="(001)")` and `@plot.render_stress_strain_svg(curve, props)`.
+</Aside>

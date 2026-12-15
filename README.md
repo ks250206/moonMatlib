@@ -1,8 +1,8 @@
 # moonMatlib
 
 <p align="center">
-  <strong>A pure MoonBit materials science &amp; characterization library — zero mandatory C FFI.</strong><br/>
-  Runs identically across <strong>Native (Linux / macOS / Windows)</strong>, <strong>Wasm-GC</strong>, and <strong>JavaScript</strong>.
+  <strong>A pure MoonBit materials science &amp; characterization library (v0.2.0) — zero mandatory C FFI.</strong><br/>
+  Runs identically across <strong>Native (Linux / macOS / Windows)</strong>, <strong>Wasm-GC</strong>, <strong>Wasm (linear)</strong>, and <strong>JavaScript</strong>.
 </p>
 
 <p align="center">
@@ -27,7 +27,9 @@
 
 ## Overview
 
-**moonMatlib** provides 11 composable Pure MoonBit packages covering crystallography, diffraction & scattering, spectroscopy, electrochemistry, microscopy, and Nature/ACS publication-quality plotting.
+**moonMatlib** v0.2.0 provides **19 composable Pure MoonBit packages** built on [`ks250206/moonScienceCore@0.3.1`](https://mooncakes.io/docs/ks250206/moonScienceCore) covering chemical composition & descriptors, N-D phase diagrams & Pourbaix/Ellingham thermodynamics, crystallography, diffraction & scattering, spectroscopy & optics, electrochemistry, thermal analysis, mechanics, gas sorption, microscopy, Bayesian materials discovery, and Nature/ACS publication-quality plotting.
+
+> **What's New in v0.2.0:** 8 new packages (`composition`, `thermo`, `electrochem`, `optics`, `thermal`, `mechanics`, `sorption`, `discovery`), `CrystalStructure::composition` interop in `crystal`, and 14 new domain SVG plotters + 11 new `FigurePanel` variants (30 total) + `PlotError` in `plot`.
 
 <p align="center">
   <img src="site/public/figures/rietveld_xps.svg" alt="Nature Double Column 2-panel figure: multi-phase TiO2 Rietveld refinement and Ti 2p XPS doublet deconvolution" width="100%" />
@@ -37,16 +39,25 @@
 
 ```mermaid
 flowchart LR
+  comp["composition<br/>Formulas · Shannon · Magpie · Batching"]
+  thermo["thermo · discovery<br/>N-D Hulls · Pourbaix · GP BO · Pareto"]
   crystal["crystal<br/>230 Space Groups · ADPs · I/O"]
   diff["xrd · xrr · tem<br/>Rietveld · RSM · PDF · Parratt · SAED"]
-  spec["xps · xafs · raman · eis<br/>Spectroscopy & Electrochemistry"]
+  spec["xps · xafs · raman · optics<br/>Spectroscopy &amp; Tauc / TMM"]
+  prop["eis · electrochem · thermal · mechanics · sorption<br/>Battery · Kinetics · TGA/DSC · Elasticity · BET/BJH"]
   micro["afm · sem<br/>Surface &amp; Micrograph Analysis"]
-  plot["plot<br/>Nature/ACS · Crystal 3D · SVG/PDF/EPS/PNG/TIFF"]
+  plot["plot<br/>Nature/ACS · 30 Panels · SVG/PDF/EPS/PNG/TIFF"]
 
+  comp --> crystal
+  comp --> thermo
   crystal --> diff
+  crystal --> prop
+  crystal --> thermo
   crystal --> plot
+  thermo --> plot
   diff --> plot
   spec --> plot
+  prop --> plot
   micro --> plot
 ```
 
@@ -56,17 +67,25 @@ Full API guides, equations, and runnable examples are available in the **[Refere
 
 | Package | Domain | Highlights |
 | --- | --- | --- |
-| [`crystal`](https://ks250206.github.io/moonMatlib/reference/crystal/) | Crystallography | All 230 space groups (530 ITC settings), 3,467 Wyckoff positions, anisotropic ADPs ($U_{ij}/\beta_{ij}$), Niggli reduction & P1 symmetry detection, BVS/polyhedra, CIF / VASP POSCAR / QE `pw.x` / EXTXYZ I/O |
-| [`xrd`](https://ks250206.github.io/moonMatlib/reference/xrd/) | Powder & Epitaxial XRD | Single-/multi-phase Rietveld (isotropic & anisotropic $U_{ij}$), Le Bail, Scherrer & Williamson–Hall, 2D RSM, X-ray PDF $G(r)$, XY / XRDML parsers |
-| [`xrr`](https://ks250206.github.io/moonMatlib/reference/xrr/) | XRR / NRR Reflectometry | Parratt (1954) recursion + Névot–Croce roughness, X-ray $(\delta, \beta)$ & NIST neutron SLD, depth SLD profiles, multilayer fitting |
-| [`tem`](https://ks250206.github.io/moonMatlib/reference/tem/) | Electron Diffraction | Relativistic $\lambda_e(V)$, Mott–Bethe scattering, zone-axis SAED simulation (ZOLZ/HOLZ), stereographic projection & Wulff net |
+| [`composition`](https://ks250206.github.io/moonMatlib/reference/composition/) | Stoichiometry &amp; Descriptors | Formula parser (nested groups, hydrates), Hill/anonymous/markup strings, Shannon radii, oxidation-state inference, precursor batch balancing, Goldschmidt/Bartel perovskite factors, HEA descriptors, 132 Magpie features |
+| [`thermo`](https://ks250206.github.io/moonMatlib/reference/thermo/) | Phase Diagrams &amp; Equilibria | N-D convex hulls ($E_{\text{hull}}$, decomposition reactions, chemical potentials), grand-potential hulls, battery voltage profiles, $E$–pH Pourbaix diagrams, Redlich–Kister miscibility gaps, Ellingham diagrams |
+| [`discovery`](https://ks250206.github.io/moonMatlib/reference/discovery/) | Materials Informatics &amp; BO | Composition &amp; crystal-structure featurizers, scaling &amp; PCA, GP cross-validation, pool &amp; simplex Bayesian optimization (EI/UCB/PI), multi-objective Pareto fronts &amp; hypervolume |
+| [`crystal`](https://ks250206.github.io/moonMatlib/reference/crystal/) | Crystallography | All 230 space groups (530 ITC settings), 3,467 Wyckoff positions, anisotropic ADPs ($U_{ij}/\beta_{ij}$), Niggli reduction &amp; P1 symmetry detection, BVS/polyhedra, `CrystalStructure::composition`, CIF / VASP POSCAR / QE `pw.x` / EXTXYZ I/O |
+| [`xrd`](https://ks250206.github.io/moonMatlib/reference/xrd/) | Powder &amp; Epitaxial XRD | Single-/multi-phase Rietveld (isotropic &amp; anisotropic $U_{ij}$), Le Bail, Scherrer &amp; Williamson–Hall, 2D RSM, X-ray PDF $G(r)$, XY / XRDML parsers |
+| [`xrr`](https://ks250206.github.io/moonMatlib/reference/xrr/) | XRR / NRR Reflectometry | Parratt (1954) recursion + Névot–Croce roughness, X-ray $(\delta, \beta)$ &amp; NIST neutron SLD, depth SLD profiles, multilayer fitting |
+| [`tem`](https://ks250206.github.io/moonMatlib/reference/tem/) | Electron Diffraction | Relativistic $\lambda_e(V)$, Mott–Bethe scattering, zone-axis SAED simulation (ZOLZ/HOLZ), stereographic projection &amp; Wulff net |
 | [`xps`](https://ks250206.github.io/moonMatlib/reference/xps/) | Photoelectron Spectroscopy | Shirley / Tougaard / Linear backgrounds, Voigt / GL / SGL / Doniach–Šunjić lineshapes, spin–orbit doublet fitting, Scofield RSF, XY / VAMAS ISO 14976 |
-| [`xafs`](https://ks250206.github.io/moonMatlib/reference/xafs/) | XANES & EXAFS | Athena-style normalization & $E_0$, XANES LCF, AUTOBK EXAFS extraction, windowed FT, Artemis-style $k$- & $R$-space multi-shell fitting |
+| [`xafs`](https://ks250206.github.io/moonMatlib/reference/xafs/) | XANES &amp; EXAFS | Athena-style normalization &amp; $E_0$, XANES LCF, AUTOBK EXAFS extraction, windowed FT, Artemis-style $k$- &amp; $R$-space multi-shell fitting |
 | [`raman`](https://ks250206.github.io/moonMatlib/reference/raman/) | Vibrational Spectroscopy | Whitaker–Hayes despiking, AsLS / SNIP baselines, Lorentzian / Gaussian / PseudoVoigt / BWF-Fano fitting, thermometry, graphene $L_a/L_D$, Si stress |
-| [`eis`](https://ks250206.github.io/moonMatlib/reference/eis/) | Impedance Spectroscopy | Composable circuit AST (`R`, `C`, `L`, `CPE`, Warburg), Randles & Dual-RC CNLS fitting, Lin-KK validation, Tikhonov DRT |
+| [`optics`](https://ks250206.github.io/moonMatlib/reference/optics/) | Optical Spectroscopy &amp; TMM | UV-Vis &amp; Kubelka–Munk diffuse reflectance, Tauc optical bandgap &amp; Urbach tail fitting, Drude/Lorentz/Tauc–Lorentz/Cauchy/Sellmeier dispersion, Kramers–Kronig, Abeles transfer-matrix multilayer fitting |
+| [`eis`](https://ks250206.github.io/moonMatlib/reference/eis/) | Impedance Spectroscopy | Composable circuit AST (`R`, `C`, `L`, `CPE`, Warburg), Randles &amp; Dual-RC CNLS fitting, Lin-KK validation, Tikhonov DRT |
+| [`electrochem`](https://ks250206.github.io/moonMatlib/reference/electrochem/) | Batteries &amp; Electrocatalysis | Galvanostatic cycling &amp; CE, Savitzky–Golay $dQ/dV$ &amp; $dV/dQ$, GITT diffusivity, CV Randles–Ševčík / Dunn / $b$-value / ECSA, $iR$/RHE conversion, Tafel &amp; Butler–Volmer kinetics |
+| [`thermal`](https://ks250206.github.io/moonMatlib/reference/thermal/) | Thermal Analysis | TGA/DTG mass-loss step detection, DSC enthalpy integration, polymer $T_g$ &amp; crystallinity %, sapphire $C_p$, Kissinger &amp; FWO/KAS isoconversional kinetics |
+| [`mechanics`](https://ks250206.github.io/moonMatlib/reference/mechanics/) | Elasticity &amp; Tensile | $6 \times 6$ Voigt stiffness/compliance, Born stability, VRH polycrystalline moduli, Vickers hardness, directional $E$/$G$/$\beta$, acoustic Debye temperature, tensile &amp; Hollomon plasticity |
+| [`sorption`](https://ks250206.github.io/moonMatlib/reference/sorption/) | Gas Physisorption | $\text{N}_2$/Ar/$\text{CO}_2$ isotherm parsing &amp; branch splitting, Rouquerol BET area, Harkins–Jura/Halsey $t$-plot, Kelvin/BJH mesopore PSD, Langmuir/Freundlich/Sips/DR fits |
 | [`afm`](https://ks250206.github.io/moonMatlib/reference/afm/) | Scanning Probe Microscopy | Plane/poly leveling, row alignment, scar removal, ISO 25178 roughness ($S_a, S_q, S_z, S_{sk}, S_{ku}$), step height, grains, $H(r)$, GSF/ASCII I/O |
-| [`sem`](https://ks250206.github.io/moonMatlib/reference/sem/) | Electron Microscopy | PNG / TIFF / JPEG / BMP decoding, filtering, Otsu & adaptive thresholding, morphology, particle stats (D10/D50/D90), ASTM E112 Heyn grain size |
-| [`plot`](https://ks250206.github.io/moonMatlib/reference/plot/) | Publication Figures | Nature / ACS presets, VESTA-style 3D crystal renderer (supercells, polyhedra, ORTEP ellipsoids), multi-panel composer, pure MoonBit **SVG / PDF / EPS / PNG / TIFF / JPEG / BMP** export |
+| [`sem`](https://ks250206.github.io/moonMatlib/reference/sem/) | Electron Microscopy | PNG / TIFF / JPEG / BMP decoding, filtering, Otsu &amp; adaptive thresholding, morphology, particle stats (D10/D50/D90), ASTM E112 Heyn grain size |
+| [`plot`](https://ks250206.github.io/moonMatlib/reference/plot/) | Publication Figures | Nature / ACS presets, VESTA-style 3D crystal renderer, **30 `FigurePanel` variants** covering every domain (including hulls, Pourbaix, dQ/dV, CV, Tafel, Tauc, TGA/DSC, stress–strain, elastic polar, BET/BJH, Pareto), pure MoonBit **SVG / PDF / EPS / PNG / TIFF / JPEG / BMP** export |
 
 ## Figure Gallery
 
@@ -86,10 +105,10 @@ All figures below were computed and rendered directly in pure MoonBit (zero Pyth
 
 ## Target & OS Support
 
-| Package | `wasm-gc` | `wasm` (linear) | `js` (Browser / Node) | `native` (Linux / macOS / Windows) |
+| Package | `wasm-gc` | `wasm` (linear) | `js` (Browser / Node / Deno / Bun) | `native` (Linux / macOS / Windows) |
 | --- | :---: | :---: | :---: | :---: |
-| `crystal`, `xrd`, `xrr`, `tem`, `xps`, `xafs`, `raman`, `eis`, `afm` | ✅ | ✅ | ✅ | ✅ Linux (`x86_64`/`arm64`), macOS (`arm64`/`x86_64`), Windows (`x86_64`) |
-| `sem`, `plot` | ✅ | ❌<sup>1</sup> | ✅ | ✅ Linux (`x86_64`/`arm64`), macOS (`arm64`/`x86_64`), Windows (`x86_64`) |
+| `composition`, `thermo`, `discovery`, `crystal`, `xrd`, `xrr`, `tem`, `xps`, `xafs`, `raman`, `optics`, `eis`, `electrochem`, `thermal`, `mechanics`, `sorption`, `afm` (**17 packages**) | ✅ | ✅ | ✅ | ✅ Linux (`x86_64`/`arm64`), macOS (Apple Silicon `arm64`/Intel `x86_64`), Windows (`x86_64`) |
+| `sem`, `plot` (**2 packages**) | ✅ | ❌<sup>1</sup> | ✅ | ✅ Linux (`x86_64`/`arm64`), macOS (Apple Silicon `arm64`/Intel `x86_64`), Windows (`x86_64`) |
 | `examples/pub_figure` | ✅<sup>2</sup> | ❌ | ✅<sup>2</sup> | ✅ Linux / macOS / Windows |
 
 > <sup>1</sup> `sem` and `plot` depend on `riantr/moonbit_image` (`+native+js+wasm-gc`). All in-memory `String` / `Bytes` APIs work directly in browsers and Wasm-GC.<br/>
@@ -97,10 +116,10 @@ All figures below were computed and rendered directly in pure MoonBit (zero Pyth
 
 ## Quick Start
 
-Add `moonMatlib` to your `moon.mod` and import the packages you need:
+Add `ks250206/moonMatlib@0.2.0` to your `moon.mod` and import the packages you need:
 
 ```moonbit
-// Build a space-group crystal structure and export a 2x2x2 supercell figure to PDF & PNG
+// 1. Build a space-group crystal structure, inspect its typed Composition, and export PDF & PNG
 let rutile = @crystal.CrystalStructure::new(
   "Rutile TiO2",
   @crystal.Lattice::tetragonal(4.5937, 2.9587),
@@ -110,12 +129,22 @@ let rutile = @crystal.CrystalStructure::new(
     @crystal.Site::single("O1", "O2-", @crystal.Vec3::new(0.3048, 0.3048, 0.0)),
   ],
 )
+let comp = rutile.composition() // @composition.Composition (Ti2O4)
 let svg = @plot.render_crystal_structure_svg(
   rutile,
-  @plot.CrystalPlotConfig::default(repeat=(2, 2, 2), view_along=Some((1, 1, 0))),
+  config=@plot.CrystalPlotConfig::default(repeat=(2, 2, 2), view_along=Some((1, 1, 0))),
 )
 let pdf_bytes = @plot.export_pdf(svg)
 let png_bytes = @plot.export_png(svg, dpi=300)
+
+// 2. v0.2.0 workflow: evaluate binary convex-hull stability & render a publication hull SVG
+let pd = @thermo.PhaseDiagram::build([
+  @thermo.PhaseEntry::new("Li", "Li", 0.0),
+  @thermo.PhaseEntry::new("O2", "O", 0.0),
+  @thermo.PhaseEntry::new("Li2O", "Li2O", -2.07),
+  @thermo.PhaseEntry::new("Li2O2", "Li2O2", -1.65),
+])
+let hull_svg = @plot.render_binary_hull_svg(pd, title="Li–O Convex Hull")
 ```
 
 Run the bundled publication figure generator:
@@ -141,7 +170,7 @@ moon run examples/pub_figure --target native -- figure
 
 ## Development
 
-`moonMatlib` depends on [`ks250206/moonScienceCore`](https://mooncakes.io/docs/ks250206/moonScienceCore) from mooncakes.io — no sibling checkout is required:
+`moonMatlib` v0.2.0 depends on [`ks250206/moonScienceCore@0.3.1`](https://mooncakes.io/docs/ks250206/moonScienceCore) from mooncakes.io — no sibling checkout is required:
 
 ```bash
 # Sync dependencies from mooncakes.io
@@ -153,7 +182,7 @@ moon check --target wasm --deny-warn
 moon check --target js --deny-warn
 moon check --target native --deny-warn
 
-# Run the full test suite (133 tests across all 11 packages; 111 on linear wasm)
+# Run the full test suite across all 19 packages (17 packages on linear wasm)
 moon test --target wasm-gc
 moon test --target wasm
 moon test --target js

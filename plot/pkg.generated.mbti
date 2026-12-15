@@ -4,10 +4,17 @@ package "ks250206/moonMatlib/plot"
 import {
   "ks250206/moonMatlib/afm",
   "ks250206/moonMatlib/crystal",
+  "ks250206/moonMatlib/discovery",
   "ks250206/moonMatlib/eis",
+  "ks250206/moonMatlib/electrochem",
+  "ks250206/moonMatlib/mechanics",
+  "ks250206/moonMatlib/optics",
   "ks250206/moonMatlib/raman",
   "ks250206/moonMatlib/sem",
+  "ks250206/moonMatlib/sorption",
   "ks250206/moonMatlib/tem",
+  "ks250206/moonMatlib/thermal",
+  "ks250206/moonMatlib/thermo",
   "ks250206/moonMatlib/xafs",
   "ks250206/moonMatlib/xps",
   "ks250206/moonMatlib/xrd",
@@ -25,7 +32,7 @@ pub fn build_polyline_path(AxisMap, Array[Double], Array[Double]) -> String
 
 pub fn choose_y_multiplier(Double) -> (Double, Int32)
 
-pub fn compose_figure_svg(Array[FigurePanel], cols? : Int32, preset? : JournalPreset, palette? : Palette?, gap_mm? : Double) -> String
+pub fn compose_figure_svg(Array[FigurePanel], cols? : Int32, preset? : JournalPreset, palette? : Palette?, gap_mm? : Double) -> String raise PlotError
 
 pub fn compute_nice_ticks(Double, Double, target_count? : Int32, minor_subdivisions? : Int32) -> AxisTicks
 
@@ -63,17 +70,35 @@ pub fn rasterize_svg(String, dpi? : Int32) -> @moonbit_image.Image raise ExportE
 
 pub fn render_afm_svg(@afm.AfmImage, config? : AfmPlotConfig) -> String
 
+pub fn render_binary_hull_svg(@thermo.PhaseDiagram, preset? : JournalPreset, title? : String) -> String raise PlotError
+
+pub fn render_bjh_svg(@sorption.BjhResult, preset? : JournalPreset, title? : String) -> String
+
 pub fn render_crystal_structure_svg(@crystal.CrystalStructure, config? : CrystalPlotConfig) -> String
+
+pub fn render_cv_svg(Array[(String, @electrochem.CvScan)], preset? : JournalPreset, title? : String) -> String
+
+pub fn render_dqdv_svg(@electrochem.DifferentialCapacity, preset? : JournalPreset, title? : String) -> String
+
+pub fn render_dsc_svg(@thermal.DscCurve, peak? : @thermal.DscPeakResult, tg? : @thermal.GlassTransitionResult, preset? : JournalPreset, title? : String) -> String
 
 pub fn render_eis_drt_svg(@eis.DrtResult, config? : EisPlotConfig) -> String
 
 pub fn render_eis_nyquist_svg(@eis.EisSpectrum, calc? : @eis.EisSpectrum?, config? : EisPlotConfig) -> String
 
+pub fn render_elastic_polar_svg(Array[Double], Array[Double], plane_label? : String, preset? : JournalPreset, title? : String) -> String
+
 pub fn render_exafs_k_svg(@xafs.ExafsFitResult, config? : XafsPlotConfig) -> String
 
 pub fn render_exafs_r_svg(@xafs.ExafsFitResult, config? : XafsPlotConfig) -> String
 
+pub fn render_isotherm_svg(@sorption.Isotherm, bet? : @sorption.BetResult, preset? : JournalPreset, title? : String) -> String
+
+pub fn render_pareto_svg(Array[Array[Double]], @discovery.ParetoResult, x_label? : String, y_label? : String, preset? : JournalPreset, title? : String) -> String
+
 pub fn render_pdf_svg(@xrd.PdfPattern, config? : PdfPlotConfig) -> String
+
+pub fn render_pourbaix_svg(@thermo.PourbaixGrid, preset? : JournalPreset, title? : String, show_water_lines? : Bool) -> String raise PlotError
 
 pub fn render_raman_svg(@raman.RamanSpectrum, @raman.RamanFitResult, config? : RamanPlotConfig) -> String
 
@@ -89,6 +114,16 @@ pub fn render_sem_svg(@sem.SemImage, config? : SemPlotConfig) -> String
 
 pub fn render_stereogram_svg(@tem.Stereogram, config? : StereogramPlotConfig) -> String
 
+pub fn render_stress_strain_svg(@mechanics.StressStrainCurve, @mechanics.TensileProperties, preset? : JournalPreset, title? : String) -> String
+
+pub fn render_tafel_svg(Array[Double], Array[Double], @electrochem.TafelResult, preset? : JournalPreset, title? : String) -> String
+
+pub fn render_tauc_svg(@optics.TaucResult, preset? : JournalPreset, title? : String) -> String
+
+pub fn render_ternary_phase_svg(@thermo.PhaseDiagram, preset? : JournalPreset, title? : String) -> String raise PlotError
+
+pub fn render_tga_svg(@thermal.TgaCurve, @thermal.TgaAnalysis, preset? : JournalPreset, title? : String) -> String
+
 pub fn render_williamson_hall_svg(@xrd.WilliamsonHallResult, config? : WilliamsonHallPlotConfig) -> String
 
 pub fn render_xafs_norm_svg(@xafs.NormalizedXafs, config? : XafsPlotConfig) -> String
@@ -99,6 +134,10 @@ pub fn sample_colormap_hex(ColorMap, Double) -> String
 
 pub fn svg_begin(StringBuilder, PlotStyle) -> Unit
 
+pub fn v02_species_markup(String) -> String
+
+pub fn v02_species_markup_with_charge(String, Int32) -> String
+
 pub fn xml_escape(String) -> String
 
 // Errors
@@ -107,6 +146,12 @@ pub(all) suberror ExportError {
   InvalidSvg(String)
   EncodeFailed(String)
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror PlotError {
+  InvalidInput(String)
+}
+pub impl Show for PlotError
 
 // Types and methods
 #derive(@debug.Debug)
@@ -210,6 +255,17 @@ pub(all) enum FigurePanel {
   EisNyquistPanel(@eis.EisSpectrum, @eis.EisSpectrum?, EisPlotConfig)
   EisDrtPanel(@eis.DrtResult, EisPlotConfig)
   RamanPanel(@raman.RamanSpectrum, @raman.RamanFitResult, RamanPlotConfig)
+  BinaryHullPanel(@thermo.PhaseDiagram, String)
+  TernaryPhasePanel(@thermo.PhaseDiagram, String)
+  PourbaixPanel(@thermo.PourbaixGrid, String)
+  DqdvPanel(@electrochem.DifferentialCapacity, String)
+  TafelPanel(Array[Double], Array[Double], @electrochem.TafelResult, String)
+  TaucPanel(@optics.TaucResult, String)
+  TgaPanel(@thermal.TgaCurve, @thermal.TgaAnalysis, String)
+  StressStrainPanel(@mechanics.StressStrainCurve, @mechanics.TensileProperties, String)
+  ElasticPolarPanel(Array[Double], Array[Double], String, String)
+  BjhPanel(@sorption.BjhResult, String)
+  ParetoPanel(Array[Array[Double]], @discovery.ParetoResult, String, String, String)
 }
 
 #derive(Eq, @debug.Debug)

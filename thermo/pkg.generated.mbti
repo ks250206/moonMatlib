@@ -1,0 +1,187 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "ks250206/moonMatlib/thermo"
+
+import {
+  "ks250206/moonMatlib/composition",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const EV_TO_KJ_MOL : Double = 96.48533212
+
+pub const FARADAY_C_MOL : Double = 96485.33212
+
+pub const GAS_CONST_J_MOL_K : Double = 8.314462618
+
+pub fn compute_pourbaix_diagram(Array[PourbaixSpecies], ph_min? : Double, ph_max? : Double, n_ph? : Int32, e_min_v? : Double, e_max_v? : Double, n_e? : Int32, temp_k? : Double) -> PourbaixGrid raise ThermoError
+
+pub fn compute_voltage_profile(PhaseDiagram, String, @composition.Composition, ion_ref_energy_ev? : Double, ion_charge? : Int32) -> VoltageProfile raise ThermoError
+
+pub fn dominant_pourbaix_species(Array[PourbaixSpecies], Double, Double, temp_k? : Double) -> (Int32, Double) raise ThermoError
+
+pub fn ellingham_crossover_temp_k(EllinghamLine, EllinghamLine) -> Double?
+
+pub fn ideal_mixing_gibbs_j_mol(Double, Double) -> Double raise ThermoError
+
+pub fn regular_solution_critical_temp_k(Double) -> Double raise ThermoError
+
+pub fn water_her_potential_v(Double, temp_k? : Double) -> Double
+
+pub fn water_oer_potential_v(Double, temp_k? : Double) -> Double
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror ThermoError {
+  InvalidEntry(String)
+  IncompleteSystem(String)
+  InvalidParameter(String)
+  SolverFailed(String)
+}
+pub impl Show for ThermoError
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub struct DecompositionProduct {
+  entry_name : String
+  formula : String
+  atomic_fraction : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub struct EllinghamLine {
+  reaction : String
+  delta_h_kj_mol_o2 : Double
+  delta_s_j_mol_o2_k : Double
+  t_min_k : Double
+  t_max_k : Double
+}
+pub fn EllinghamLine::delta_g_kj(Self, Double) -> Double
+pub fn EllinghamLine::eq_log10_po2(Self, Double) -> Double raise ThermoError
+pub fn EllinghamLine::new(String, Double, Double, t_min_k? : Double, t_max_k? : Double) -> Self raise ThermoError
+
+#derive(Eq, @debug.Debug)
+pub struct GrandPotentialEntry {
+  name : String
+  composition : @composition.Composition
+  grand_potential_ev_per_non_open : Double
+  open_fraction_per_non_open : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub struct GrandPotentialResult {
+  open_element : String
+  mu_open_ev : Double
+  stable_phases : Array[GrandPotentialEntry]
+  entries : Array[GrandPotentialEntry]
+}
+
+#derive(Eq, @debug.Debug)
+pub struct HullStability {
+  entry_name : String
+  formula : String
+  formation_energy_ev_atom : Double
+  e_above_hull_ev_atom : Double
+  distance_to_hull_ev_atom : Double
+  is_stable : Bool
+  decomposition : Array[DecompositionProduct]
+}
+
+#derive(Eq, @debug.Debug)
+pub struct MiscibilityGap {
+  temp_k : Double
+  has_gap : Bool
+  binodal_x1 : Double
+  binodal_x2 : Double
+  spinodal_x1 : Double
+  spinodal_x2 : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub struct PhaseDiagram {
+  elements : Array[String]
+  entries : Array[PhaseEntry]
+  element_refs : Array[Double]
+  stable_indices : Array[Int32]
+  simplices : Array[Array[Int32]]
+  // private fields
+}
+pub fn PhaseDiagram::all_stabilities(Self, tol? : Double) -> Array[HullStability] raise ThermoError
+pub fn PhaseDiagram::build(Array[PhaseEntry]) -> Self raise ThermoError
+pub fn PhaseDiagram::chemical_potentials(Self, String) -> Array[Array[(String, Double)]] raise ThermoError
+pub fn PhaseDiagram::evaluate(Self, PhaseEntry, tol? : Double, allow_negative? : Bool) -> HullStability raise ThermoError
+pub fn PhaseDiagram::formation_energy(Self, PhaseEntry) -> Double raise ThermoError
+pub fn PhaseDiagram::grand_potential(Self, String, Double, tol? : Double) -> GrandPotentialResult raise ThermoError
+pub fn PhaseDiagram::stable_entries(Self) -> Array[PhaseEntry]
+
+#derive(Eq, @debug.Debug)
+pub struct PhaseEntry {
+  name : String
+  composition : @composition.Composition
+  energy_per_atom_ev : Double
+}
+pub fn PhaseEntry::from_total_energy(String, String, Double) -> Self raise ThermoError
+pub fn PhaseEntry::new(String, String, Double) -> Self raise ThermoError
+
+#derive(Eq, @debug.Debug)
+pub struct PourbaixGrid {
+  ph_values : Array[Double]
+  e_values : Array[Double]
+  species_names : Array[String]
+  species_charges : Array[Int32]
+  dominant_index : Array[Int32]
+  nx_ph : Int32
+  ny_e : Int32
+  temperature_k : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub struct PourbaixSpecies {
+  name : String
+  formula : String
+  is_solid : Bool
+  charge : Int32
+  g0_ev : Double
+  n_metal : Double
+  n_o : Double
+  n_h : Double
+  log10_conc : Double
+}
+pub fn PourbaixSpecies::grand_potential_ev(Self, Double, Double, temp_k? : Double) -> Double
+pub fn PourbaixSpecies::new(String, String, Bool, Int32, Double, Double, Double, Double, log10_conc? : Double) -> Self raise ThermoError
+
+#derive(Eq, @debug.Debug)
+pub struct RedlichKisterModel {
+  l_params_j_mol : Array[Double]
+  l_temp_j_mol_k : Array[Double]
+}
+pub fn RedlichKisterModel::d2g_dx2_j_mol(Self, Double, Double) -> Double raise ThermoError
+pub fn RedlichKisterModel::excess_gibbs_j_mol(Self, Double, Double) -> Double
+pub fn RedlichKisterModel::find_miscibility_gap(Self, Double) -> MiscibilityGap raise ThermoError
+pub fn RedlichKisterModel::mixing_gibbs_j_mol(Self, Double, Double) -> Double raise ThermoError
+pub fn RedlichKisterModel::new(Array[Double], l_temp_j_mol_k? : Array[Double]) -> Self
+pub fn RedlichKisterModel::regular(Double) -> Self
+
+#derive(Eq, @debug.Debug)
+pub struct VoltageProfile {
+  working_ion : String
+  ion_charge : Int32
+  host_formula : String
+  steps : Array[VoltageStep]
+  average_voltage_v : Double
+  total_capacity_mah_g : Double
+  total_energy_wh_kg : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub struct VoltageStep {
+  voltage_v : Double
+  x_low : Double
+  x_high : Double
+  capacity_mah_g : Double
+  phase_low : String
+  phase_high : String
+}
+
+// Type aliases
+
+// Traits

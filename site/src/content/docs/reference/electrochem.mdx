@@ -1,0 +1,1016 @@
+---
+title: electrochem — Battery Cycling, CV, Electrocatalysis & GITT
+description: Exhaustive API reference for ks250206/moonMatlib/electrochem covering galvanostatic cycling metrics, monotonic segment extraction, dQ/dV & dV/dQ differentiation, CV peak analysis, Randles-Ševčík diffusion, Dunn capacitive/diffusive separation, power-law b-value, iR compensation, RHE conversion, Tafel & Butler-Volmer kinetics, overpotential interpolation, C_dl/ECSA, Weppner-Huggins GITT, and XY/CSV parsers.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**Package:** `ks250206/moonMatlib/electrochem`
+
+The `electrochem` package provides a pure-MoonBit **electrochemistry, battery analytics, and electrocatalysis** engine: galvanostatic charge/discharge cycling metrics (specific capacity, Coulombic efficiency, exact trapezoidal specific energy in $\text{Wh/kg}$, energy efficiency, capacity-weighted mean voltage, and voltage hysteresis), monotonic voltage-segment extraction and Savitzky–Golay differential capacity ($dQ/dV$) and differential voltage ($dV/dQ$) analysis, cyclic voltammetry (CV) peak extraction, temperature-dependent Randles–Ševčík diffusion fitting, Dunn capacitive/diffusive deconvolution, power-law $b$-value kinetics, electrocatalysis workflows (ohmic $iR$ drop compensation, RHE potential conversion, Tafel and full nonlinear Butler–Volmer fitting, mixed-sign overpotential interpolation $\eta_{10}$, and $C_{dl}/\text{ECSA}$ roughness factor estimation), Weppner–Huggins GITT solid-state diffusion analysis, and experimental CSV/TSV/XY text parsers.
+
+## Target & OS Support
+
+| Target | Status | Notes |
+| --- | --- | --- |
+| `wasm-gc` | ✅ Supported | Browser / Node.js / Wasmtime |
+| `wasm` (linear) | ✅ Supported | Pure MoonBit |
+| `js` | ✅ Supported | Browser / Node.js / Deno / Bun |
+| `native` | ✅ Supported | **Linux (x86_64 / arm64)**, **macOS (Apple Silicon / Intel)**, **Windows (x86_64)** — pure MoonBit, zero external C FFI |
+
+## Quick Start
+
+```moonbit
+fn main {
+  // 1. Galvanostatic battery cycling & differential capacity (dQ/dV)
+  let chg_v = [3.20, 3.45, 3.60, 3.68, 3.72, 3.76, 3.85, 4.05, 4.20]
+  let chg_q = [0.0, 15.0, 45.0, 95.0, 130.0, 155.0, 172.0, 185.0, 192.0]
+  let dis_v = [4.15, 3.95, 3.78, 3.68, 3.62, 3.55, 3.40, 3.20, 3.00]
+  let dis_q = [0.0, 14.0, 42.0, 92.0, 128.0, 152.0, 170.0, 182.0, 189.0]
+
+  let charge = @electrochem.HalfCycle::new(chg_v, chg_q) catch { _ => return }
+  let discharge = @electrochem.HalfCycle::new(dis_v, dis_q) catch {
+    _ => return
+  }
+  let cycle1 = @electrochem.CycleData::new(1, charge, discharge)
+  let summary = @electrochem.analyze_cycling([cycle1]) catch { _ => return }
+  println(
+    "CE = \{summary.avg_coulombic_efficiency_pct}%, Q_dis = \{summary.initial_discharge_mah_g} mAh/g",
+  )
+
+  // Isolate dominant monotonic voltage segment and compute Savitzky-Golay dQ/dV
+  let mono = @electrochem.extract_monotonic_voltage_segment(
+    charge,
+    monotonic_tol_v=0.001,
+  ) catch {
+    _ => return
+  }
+  let dqdv = @electrochem.compute_dqdv(
+    mono,
+    voltage_step_v=0.01,
+    smooth_window=9,
+    poly_order=2,
+    monotonic_tol_v=0.001,
+  ) catch {
+    _ => return
+  }
+  println("Detected dQ/dV redox peaks: \{dqdv.peak_voltages_v}")
+
+  // 2. Electrocatalysis: iR compensation, RHE conversion, Tafel & eta_10
+  let e_rhe = @electrochem.to_rhe(0.45, 0.197, 13.0, temp_k=298.15)
+  let etas = [0.05, 0.10, 0.15, 0.20, 0.25, 0.30]
+  let js = [0.35, 1.25, 4.45, 15.8, 56.2, 199.5]
+  let tafel = @electrochem.fit_tafel(etas, js, temp_k=298.15) catch {
+    _ => return
+  }
+  let eta10 = @electrochem.overpotential_at_current(
+    etas,
+    js,
+    target_j_ma_cm2=10.0,
+  ) catch {
+    _ => return
+  }
+  println(
+    "E_RHE = \{e_rhe} V, Tafel = \{tafel.tafel_slope_mv_dec} mV/dec, eta_10 = \{eta10} V",
+  )
+}
+```
+
+---
+
+## Errors
+
+### `ElectrochemError`
+
+```moonbit
+pub(all) suberror ElectrochemError {
+  InvalidData(String)
+  InvalidParameter(String)
+  FitFailed(String)
+}
+```
+
+| Variant | When Raised |
+| --- | --- |
+| `InvalidData(String)` | Array length mismatch, insufficient data points, non-finite values, non-positive scan rates or zero peak currents, zero net capacity span, voltage/capacity reversals exceeding `monotonic_tol_v` / `monotonic_tol`, negative GITT times, or polarization curves that never reach `target_j_ma_cm2`. |
+| `InvalidParameter(String)` | Invalid physical or algorithmic parameters (e.g., non-positive temperature, electron count, electrode area, concentration, molar volume/mass, pulse duration, step size, negative `r_u_ohm` or `monotonic_tol_v`, `compensation_fraction` outside `[0.0, 1.0]`, invalid `smooth_window` / `poly_order`, resampled grid outside `[2, 100000]`, or `log_j_min >= log_j_max`). |
+| `FitFailed(String)` | Regression or solver failure: zero-variance independent variable in OLS regression, zero Tafel slope, negative $C_{dl}$ slope, Savitzky–Golay differentiation failure, or Levenberg–Marquardt Butler–Volmer fit failure. |
+
+---
+
+## Constants
+
+| Constant | Type | Value | Unit | Description |
+| --- | --- | --- | --- | --- |
+| `FARADAY_C_MOL` | `Double` | `96485.33212` | $\text{C}\cdot\text{mol}^{-1}$ | Faraday constant $F$ (SI 2019 exact CODATA value). |
+| `GAS_CONST_J_MOL_K` | `Double` | `8.314462618` | $\text{J}\cdot\text{mol}^{-1}\cdot\text{K}^{-1}$ | Universal molar gas constant $R$ (SI 2019 exact CODATA value). |
+
+---
+
+## Types Reference
+
+### `HalfCycle`
+
+Single galvanostatic charge or discharge half-cycle trace storing voltage and specific capacity.
+
+```moonbit
+pub(all) struct HalfCycle {
+  voltage_v : Array[Double]
+  capacity_mah_g : Array[Double]
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `voltage_v` | `Array[Double]` | $\text{V}$ | Cell or half-cell potential trace in time order. |
+| `capacity_mah_g` | `Array[Double]` | $\text{mAh}\cdot\text{g}^{-1}$ | Specific capacity trace paired with `voltage_v`. |
+
+### `CycleData`
+
+One complete galvanostatic charge/discharge battery cycle.
+
+```moonbit
+pub(all) struct CycleData {
+  cycle_number : Int32
+  charge : HalfCycle
+  discharge : HalfCycle
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `cycle_number` | `Int32` | — | Cycle index (typically 1-based; used to compute cycle span in `analyze_cycling`). |
+| `charge` | `HalfCycle` | — | Charge half-cycle trace. |
+| `discharge` | `HalfCycle` | — | Discharge half-cycle trace. |
+
+### `CycleMetrics`
+
+Electrochemical performance metrics computed for a single charge/discharge cycle by `analyze_cycle`.
+
+```moonbit
+pub(all) struct CycleMetrics {
+  cycle_number : Int32
+  charge_capacity_mah_g : Double
+  discharge_capacity_mah_g : Double
+  coulombic_efficiency_pct : Double
+  charge_energy_wh_kg : Double
+  discharge_energy_wh_kg : Double
+  energy_efficiency_pct : Double
+  mean_charge_voltage_v : Double
+  mean_discharge_voltage_v : Double
+  voltage_hysteresis_v : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `cycle_number` | `Int32` | — | Cycle number copied from `CycleData`. |
+| `charge_capacity_mah_g` | `Double` | $\text{mAh}\cdot\text{g}^{-1}$ | Net charge capacity $Q_{\text{chg}} = \lvert Q_{\text{end}} - Q_{\text{start}} \rvert$. |
+| `discharge_capacity_mah_g` | `Double` | $\text{mAh}\cdot\text{g}^{-1}$ | Net discharge capacity $Q_{\text{dis}} = \lvert Q_{\text{end}} - Q_{\text{start}} \rvert$. |
+| `coulombic_efficiency_pct` | `Double` | $\%$ | Coulombic efficiency $\text{CE} = 100 \times Q_{\text{dis}} / Q_{\text{chg}}$. |
+| `charge_energy_wh_kg` | `Double` | $\text{Wh}\cdot\text{kg}^{-1}$ | Charge specific energy $E_{\text{chg}} = \int V\,dQ$ via exact trapezoidal rule ($1\;\text{V}\cdot\text{mAh/g} \equiv 1\;\text{Wh/kg}$). |
+| `discharge_energy_wh_kg` | `Double` | $\text{Wh}\cdot\text{kg}^{-1}$ | Discharge specific energy $E_{\text{dis}} = \int V\,dQ$. |
+| `energy_efficiency_pct` | `Double` | $\%$ | Round-trip energy efficiency $\text{EE} = 100 \times E_{\text{dis}} / E_{\text{chg}}$. |
+| `mean_charge_voltage_v` | `Double` | $\text{V}$ | Capacity-weighted mean charge voltage $\bar{V}_{\text{chg}} = E_{\text{chg}} / Q_{\text{chg}}$. |
+| `mean_discharge_voltage_v` | `Double` | $\text{V}$ | Capacity-weighted mean discharge voltage $\bar{V}_{\text{dis}} = E_{\text{dis}} / Q_{\text{dis}}$. |
+| `voltage_hysteresis_v` | `Double` | $\text{V}$ | Mean voltage polarization / hysteresis $\Delta\bar{V} = \bar{V}_{\text{chg}} - \bar{V}_{\text{dis}}$. |
+
+### `CyclingSummary`
+
+Aggregated multi-cycle performance summary returned by `analyze_cycling`.
+
+```moonbit
+pub(all) struct CyclingSummary {
+  cycles : Array[CycleMetrics]
+  initial_discharge_mah_g : Double
+  final_discharge_mah_g : Double
+  capacity_retention_pct : Double
+  avg_coulombic_efficiency_pct : Double
+  fade_rate_pct_per_cycle : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `cycles` | `Array[CycleMetrics]` | — | Per-cycle metrics in input order. |
+| `initial_discharge_mah_g` | `Double` | $\text{mAh}\cdot\text{g}^{-1}$ | Discharge capacity of the first cycle. |
+| `final_discharge_mah_g` | `Double` | $\text{mAh}\cdot\text{g}^{-1}$ | Discharge capacity of the last cycle. |
+| `capacity_retention_pct` | `Double` | $\%$ | Capacity retention $100 \times Q_{\text{dis,final}} / Q_{\text{dis,initial}}$. |
+| `avg_coulombic_efficiency_pct` | `Double` | $\%$ | Arithmetic mean of per-cycle Coulombic efficiency across all cycles. |
+| `fade_rate_pct_per_cycle` | `Double` | $\%\cdot\text{cycle}^{-1}$ | Average capacity fade rate $(100 - \text{retention}) / \Delta N_{\text{cycle}}$ (`0.0` for a single cycle). |
+
+### `DifferentialCapacity`
+
+Uniformly resampled $dQ/dV$ profile and detected redox plateau peaks returned by `compute_dqdv`.
+
+```moonbit
+pub(all) struct DifferentialCapacity {
+  voltage_v : Array[Double]
+  dq_dv : Array[Double]
+  peak_voltages_v : Array[Double]
+  peak_values : Array[Double]
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `voltage_v` | `Array[Double]` | $\text{V}$ | Uniformly spaced ascending voltage grid. |
+| `dq_dv` | `Array[Double]` | $\text{mAh}\cdot\text{g}^{-1}\cdot\text{V}^{-1}$ | Savitzky–Golay first derivative $dQ/dV$ evaluated at `voltage_v`. |
+| `peak_voltages_v` | `Array[Double]` | $\text{V}$ | Voltages of detected prominent redox plateau peaks (sorted in ascending voltage order). |
+| `peak_values` | `Array[Double]` | $\text{mAh}\cdot\text{g}^{-1}\cdot\text{V}^{-1}$ | Signed $dQ/dV$ peak heights corresponding to `peak_voltages_v` (positive for charge, negative for discharge). |
+
+### `CvScan`
+
+Single cyclic voltammogram trace recorded at a constant scan rate $\nu$.
+
+```moonbit
+pub(all) struct CvScan {
+  potential_v : Array[Double]
+  current_a : Array[Double]
+  scan_rate_v_s : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `potential_v` | `Array[Double]` | $\text{V}$ | Applied electrode potential trace. |
+| `current_a` | `Array[Double]` | $\text{A}$ | Measured Faradaic + capacitive current trace. |
+| `scan_rate_v_s` | `Double` | $\text{V}\cdot\text{s}^{-1}$ | Strictly positive potential sweep rate $\nu > 0$. |
+
+### `CvPeakAnalysis`
+
+Anodic and cathodic peak parameters extracted from a cyclic voltammogram by `analyze_cv_peaks`.
+
+```moonbit
+pub(all) struct CvPeakAnalysis {
+  e_pa_v : Double
+  i_pa_a : Double
+  e_pc_v : Double
+  i_pc_a : Double
+  delta_ep_v : Double
+  e_half_v : Double
+  peak_current_ratio : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `e_pa_v` | `Double` | $\text{V}$ | Anodic peak potential $E_{pa}$ (potential at maximum current). |
+| `i_pa_a` | `Double` | $\text{A}$ | Anodic peak current $i_{pa}$ (global maximum current). |
+| `e_pc_v` | `Double` | $\text{V}$ | Cathodic peak potential $E_{pc}$ (potential at minimum current). |
+| `i_pc_a` | `Double` | $\text{A}$ | Cathodic peak current $i_{pc}$ (global minimum current). |
+| `delta_ep_v` | `Double` | $\text{V}$ | Peak-to-peak separation $\Delta E_p = E_{pa} - E_{pc}$ ($\approx 59/n\;\text{mV}$ at $298.15\;\text{K}$ for Nernstian reversibility). |
+| `e_half_v` | `Double` | $\text{V}$ | Half-wave / formal potential estimate $E_{1/2} = (E_{pa} + E_{pc}) / 2$. |
+| `peak_current_ratio` | `Double` | dimensionless | Absolute peak current ratio $\lvert i_{pa} / i_{pc} \rvert$ (near `1.0` for chemically reversible couples). |
+
+### `RandlesSevcikResult`
+
+Result of Randles–Ševčík diffusion regression ($I_p$ vs. $\sqrt{\nu}$) returned by `fit_randles_sevcik`.
+
+```moonbit
+pub(all) struct RandlesSevcikResult {
+  diffusion_cm2_s : Double
+  slope_a_sqrt_s_v : Double
+  intercept_a : Double
+  r_squared : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `diffusion_cm2_s` | `Double` | $\text{cm}^2\cdot\text{s}^{-1}$ | Chemical/species diffusion coefficient $D$. |
+| `slope_a_sqrt_s_v` | `Double` | $\text{A}\cdot\text{s}^{1/2}\cdot\text{V}^{-1/2}$ | OLS slope $dI_p / d\sqrt{\nu}$ (retains sign of `peak_currents_a`). |
+| `intercept_a` | `Double` | $\text{A}$ | OLS intercept at $\sqrt{\nu} = 0$. |
+| `r_squared` | `Double` | dimensionless | Coefficient of determination $R^2 \in [0, 1]$. |
+
+### `DunnAnalysisResult`
+
+Result of Dunn capacitive/diffusive charge-storage separation at a fixed potential returned by `dunn_capacitive_analysis`.
+
+```moonbit
+pub(all) struct DunnAnalysisResult {
+  potential_v : Double
+  k1_capacitive : Double
+  k2_diffusive : Double
+  capacitive_fractions : Array[Double]
+  r_squared : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `potential_v` | `Double` | $\text{V}$ | Fixed potential $V$ at which currents were sampled across scan rates. |
+| `k1_capacitive` | `Double` | $\text{A}\cdot\text{s}\cdot\text{V}^{-1}$ | Surface capacitive proportionality constant $k_1$ in $i(V) = k_1\nu + k_2\nu^{1/2}$. |
+| `k2_diffusive` | `Double` | $\text{A}\cdot\text{s}^{1/2}\cdot\text{V}^{-1/2}$ | Diffusion-controlled proportionality constant $k_2$. |
+| `capacitive_fractions` | `Array[Double]` | dimensionless | Capacitive current fraction $k_1\nu / (k_1\nu + k_2\nu^{1/2})$, clamped to $[0, 1]$, at each input scan rate. |
+| `r_squared` | `Double` | dimensionless | Coefficient of determination $R^2$ for the transformed regression $i/\nu^{1/2}$ vs. $\nu^{1/2}$. |
+
+### `TafelResult`
+
+Result of linear Tafel regression returned by `fit_tafel`.
+
+```moonbit
+pub(all) struct TafelResult {
+  tafel_slope_mv_dec : Double
+  exchange_current_density : Double
+  transfer_coeff : Double
+  intercept_v : Double
+  r_squared : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `tafel_slope_mv_dec` | `Double` | $\text{mV}\cdot\text{dec}^{-1}$ | Tafel slope $1000\,b$ from $\eta = a + b\log_{10}\lvert j \rvert$. |
+| `exchange_current_density` | `Double` | same as input $j$ (e.g., $\text{mA}\cdot\text{cm}^{-2}$) | Extrapolated exchange current density $j_0 = 10^{-a / b}$ at $\eta = 0$. |
+| `transfer_coeff` | `Double` | dimensionless | **Apparent charge-transfer coefficient** $\alpha n = \dfrac{R T \ln 10}{F \lvert b \rvert}$. Because the Tafel slope depends only on the product $\alpha n$, `transfer_coeff` reports $\alpha n$ without assuming $n = 1$. |
+| `intercept_v` | `Double` | $\text{V}$ | Linear regression intercept $a$ at $\log_{10}\lvert j \rvert = 0$. |
+| `r_squared` | `Double` | dimensionless | Coefficient of determination $R^2$ inside the fitted window. |
+
+### `ButlerVolmerResult`
+
+Result of full nonlinear Butler–Volmer kinetic fitting returned by `fit_butler_volmer`.
+
+```moonbit
+pub(all) struct ButlerVolmerResult {
+  j0_ma_cm2 : Double
+  alpha_anodic : Double
+  alpha_cathodic : Double
+  r_squared : Double
+  converged : Bool
+  y_calc : Array[Double]
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `j0_ma_cm2` | `Double` | $\text{mA}\cdot\text{cm}^{-2}$ | Fitted exchange current density $j_0 > 0$. |
+| `alpha_anodic` | `Double` | dimensionless | Anodic charge-transfer coefficient $\alpha_a$. |
+| `alpha_cathodic` | `Double` | dimensionless | Cathodic charge-transfer coefficient $\alpha_c$ (equals $1 - \alpha_a$ when `constrain_sum_one = true`). |
+| `r_squared` | `Double` | dimensionless | Coefficient of determination $R^2$ across all input points. |
+| `converged` | `Bool` | — | Whether `@fit.fit_array` satisfied Levenberg–Marquardt convergence tolerances (`1e-12`). |
+| `y_calc` | `Array[Double]` | $\text{mA}\cdot\text{cm}^{-2}$ | Evaluated Butler–Volmer current densities at each input `overpotential_v`. |
+
+### `GittPulse`
+
+Single Galvanostatic Intermittent Titration Technique (GITT) current pulse and optional transient voltage trace.
+
+```moonbit
+pub(all) struct GittPulse {
+  tau_s : Double
+  delta_e_s_v : Double
+  delta_e_t_v : Double
+  time_s : Array[Double]
+  voltage_v : Array[Double]
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `tau_s` | `Double` | $\text{s}$ | Constant-current titration pulse duration $\tau > 0$. |
+| `delta_e_s_v` | `Double` | $\text{V}$ | Steady-state open-circuit voltage (OCV) change $\Delta E_s$ between consecutive relaxed states. |
+| `delta_e_t_v` | `Double` | $\text{V}$ | Total transient voltage change $\Delta E_t$ during the pulse after subtracting the instantaneous ohmic $iR$ drop (must be non-zero). |
+| `time_s` | `Array[Double]` | $\text{s}$ | Optional elapsed pulse times ($t \ge 0$) for $E$ vs. $\sqrt{t}$ Fickian linearity checking (empty or `length >= 2`). |
+| `voltage_v` | `Array[Double]` | $\text{V}$ | Optional transient voltages paired with `time_s`. |
+
+### `GittResult`
+
+Solid-state chemical diffusion coefficient and transient Fickian linearity diagnostics returned by `analyze_gitt_pulse`.
+
+```moonbit
+pub(all) struct GittResult {
+  diffusion_cm2_s : Double
+  sqrt_t_slope_v_s_half : Double
+  sqrt_t_r_squared : Double
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `diffusion_cm2_s` | `Double` | $\text{cm}^2\cdot\text{s}^{-1}$ | Weppner–Huggins chemical diffusion coefficient $D$. |
+| `sqrt_t_slope_v_s_half` | `Double` | $\text{V}\cdot\text{s}^{-1/2}$ | OLS slope $dE / d\sqrt{t}$ of the transient pulse (`0.0` if `time_s` / `voltage_v` are empty). |
+| `sqrt_t_r_squared` | `Double` | dimensionless | Linearity $R^2$ of $E$ vs. $\sqrt{t}$ (`0.0` if transient arrays are empty; close to `1.0` validates the semi-infinite Fickian approximation). |
+
+---
+
+## Functions & Methods Reference
+
+### Galvanostatic Battery Cycling & Differential Analysis
+
+#### `HalfCycle::new`
+
+```moonbit
+pub fn HalfCycle::new(
+  voltage_v : Array[Double],
+  capacity_mah_g : Array[Double],
+) -> HalfCycle raise ElectrochemError
+```
+
+Constructs a validated `HalfCycle` by cloning both arrays. Raises `InvalidData` if arrays have mismatched lengths, fewer than 2 points, or any non-finite (`NaN`/`Inf`) value.
+
+```moonbit
+let chg = @electrochem.HalfCycle::new(
+  [3.2, 3.6, 3.8, 4.2],
+  [0.0, 60.0, 140.0, 190.0],
+)
+```
+
+#### `HalfCycle::length`
+
+```moonbit
+pub fn HalfCycle::length(self : HalfCycle) -> Int32
+```
+
+Returns the number of `(voltage_v, capacity_mah_g)` data points stored in `self`.
+
+```moonbit
+let n = chg.length()
+```
+
+#### `CycleData::new`
+
+```moonbit
+pub fn CycleData::new(
+  cycle_number : Int32,
+  charge : HalfCycle,
+  discharge : HalfCycle,
+) -> CycleData
+```
+
+Packages a `cycle_number` with its `charge` and `discharge` `HalfCycle` traces into a `CycleData` record.
+
+```moonbit
+let cycle = @electrochem.CycleData::new(1, chg, dis)
+```
+
+#### `analyze_cycle`
+
+```moonbit
+pub fn analyze_cycle(cycle : CycleData) -> CycleMetrics raise ElectrochemError
+```
+
+Computes exact galvanostatic metrics for a single cycle using trapezoidal integration of $V(Q)$:
+
+$$
+Q = \lvert Q_{n-1} - Q_0 \rvert, \qquad E\;(\text{Wh/kg}) = \operatorname{sgn}(Q_{n-1} - Q_0) \sum_{i=0}^{n-2} \frac{V_i + V_{i+1}}{2}\,(Q_{i+1} - Q_i), \qquad \bar{V} = \frac{E}{Q}
+$$
+
+Because $1\;\text{V} \times 1\;\text{mAh/g} \equiv 1\;\text{Wh/kg}$ identically, no unit conversion factor is required. Computes:
+
+$$
+\text{CE}\;(\%) = 100\,\frac{Q_{\text{dis}}}{Q_{\text{chg}}}, \qquad \text{EE}\;(\%) = 100\,\frac{E_{\text{dis}}}{E_{\text{chg}}}, \qquad \Delta\bar{V} = \bar{V}_{\text{chg}} - \bar{V}_{\text{dis}}
+$$
+
+Handles both ascending and descending capacity axes cleanly. Raises `InvalidData` if either half-cycle has fewer than 2 points, non-finite values, zero net capacity span, or zero charge energy.
+
+```moonbit
+let m = @electrochem.analyze_cycle(cycle)
+println("EE = \{m.energy_efficiency_pct}%, hysteresis = \{m.voltage_hysteresis_v} V")
+```
+
+#### `analyze_cycling`
+
+```moonbit
+pub fn analyze_cycling(
+  cycles : Array[CycleData],
+) -> CyclingSummary raise ElectrochemError
+```
+
+Runs `analyze_cycle` across an ordered array of cycles and computes `capacity_retention_pct`, `avg_coulombic_efficiency_pct`, and `fade_rate_pct_per_cycle`:
+
+$$
+\text{Retention}\;(\%) = 100\,\frac{Q_{\text{dis,final}}}{Q_{\text{dis,initial}}}, \qquad \text{Fade Rate}\;(\%/\text{cycle}) = \frac{100 - \text{Retention}}{\Delta N}
+$$
+
+where $\Delta N = N_{\text{final}} - N_{\text{initial}}$ when positive (falling back to `cycles.length() - 1` otherwise, and `0.0` when only one cycle is supplied). Raises `InvalidData` if `cycles` is empty or any cycle fails validation.
+
+```moonbit
+let summary = @electrochem.analyze_cycling([cycle1, cycle2, cycle3])
+println("Retention = \{summary.capacity_retention_pct}%, fade = \{summary.fade_rate_pct_per_cycle} %/cycle")
+```
+
+#### `extract_monotonic_voltage_segment`
+
+```moonbit
+pub fn extract_monotonic_voltage_segment(
+  half_cycle : HalfCycle,
+  monotonic_tol_v~ : Double = 0.001,
+) -> HalfCycle raise ElectrochemError
+```
+
+Extracts the dominant contiguous monotonic voltage segment (either non-decreasing charge or non-increasing discharge) in original time order, absorbing small ADC/measurement jitter up to `monotonic_tol_v` (default `0.001` $\text{V}$ = `1 mV`) via a running extremum envelope. Selects the maximal run with the largest voltage span $\lvert V_{\text{end}} - V_{\text{start}} \rvert$ (breaking ties by point count).
+
+| Parameter | Type | Default | Unit | Description |
+| --- | --- | --- | --- | --- |
+| `half_cycle` | `HalfCycle` | — | — | Input charge/discharge trace (may contain rest/relaxation tails, initial ohmic overshoots, or mixed loops). |
+| `monotonic_tol_v` | `Double` | `0.001` | $\text{V}$ | Maximum allowed voltage reversal jitter (`>= 0.0`, default `1 mV`). |
+
+Raises `InvalidParameter` if `monotonic_tol_v < 0.0` or non-finite, and `InvalidData` if no monotonic segment with a non-zero voltage span exists.
+
+```moonbit
+// Cleanly isolate the main charge ramp before dQ/dV differentiation
+let clean_hc = @electrochem.extract_monotonic_voltage_segment(
+  raw_charge,
+  monotonic_tol_v=0.002,
+)
+```
+
+#### `compute_dqdv`
+
+```moonbit
+pub fn compute_dqdv(
+  half_cycle : HalfCycle,
+  voltage_step_v~ : Double = 0.005,
+  smooth_window~ : Int32 = 9,
+  poly_order~ : Int32 = 2,
+  monotonic_tol_v~ : Double = 0.001,
+) -> DifferentialCapacity raise ElectrochemError
+```
+
+Computes differential capacity $dQ/dV$ by validating time-ordered monotonicity of `half_cycle.voltage_v` (absorbing measurement jitter up to `monotonic_tol_v`, default `1 mV`, via a cumulative maximum envelope and averaging collapsed equal-envelope points rather than blindly sorting by voltage), resampling onto a uniform ascending voltage grid with spacing `voltage_step_v` (capped at `100000` grid points), applying a Savitzky–Golay 1st-derivative filter via `@signal.savgol_filter`, and detecting prominent positive (charge) and negative (discharge) redox plateau peaks (`height` and `prominence` $\ge 5\%$ of $\max \lvert dQ/dV \rvert$, minimum spacing `max(smooth_window / 2, 1)`).
+
+| Parameter | Type | Default | Unit | Description |
+| --- | --- | --- | --- | --- |
+| `half_cycle` | `HalfCycle` | — | — | Monotonic voltage half-cycle trace. |
+| `voltage_step_v` | `Double` | `0.005` | $\text{V}$ | Uniform resampled voltage grid spacing (`> 0.0`). |
+| `smooth_window` | `Int32` | `9` | points | Odd integer `>= 3` for the Savitzky–Golay window. |
+| `poly_order` | `Int32` | `2` | — | Polynomial order satisfying `1 <= poly_order < smooth_window`. |
+| `monotonic_tol_v` | `Double` | `0.001` | $\text{V}$ | Jitter envelope tolerance (`>= 0.0`, default `1 mV`). Larger voltage reversals raise `InvalidData`. |
+
+<Aside type="caution" title="Monotonicity & 100,000-Point Grid Cap">
+  `compute_dqdv` preserves chronological order rather than sorting points by voltage. If your trace includes an OCV rest/relaxation tail, ohmic overshoot, or mixed charge/discharge segment with voltage reversals larger than `monotonic_tol_v`, call `extract_monotonic_voltage_segment` first. Additionally, the uniform resampled grid size is capped at `100000` points (raising `InvalidParameter` if `voltage_step_v` is excessively tiny).
+</Aside>
+
+```moonbit
+let dqdv = @electrochem.compute_dqdv(
+  clean_hc,
+  voltage_step_v=0.005,
+  smooth_window=9,
+  poly_order=2,
+  monotonic_tol_v=0.001,
+)
+```
+
+#### `compute_dvdq`
+
+```moonbit
+pub fn compute_dvdq(
+  half_cycle : HalfCycle,
+  capacity_step~ : Double = 1.0,
+  smooth_window~ : Int32 = 9,
+  poly_order~ : Int32 = 2,
+  monotonic_tol~ : Double = 1.0e-3,
+) -> (Array[Double], Array[Double]) raise ElectrochemError
+```
+
+Computes differential voltage $dV/dQ$ (useful for graphite staging and loss-of-active-material / loss-of-lithium-inventory diagnostics) by resampling `half_cycle` onto a uniform ascending capacity grid with spacing `capacity_step` (capped at `100000` grid points) and applying a Savitzky–Golay 1st-derivative filter. Requires `half_cycle.capacity_mah_g` to be monotonic in time order within jitter tolerance `monotonic_tol` (default `1.0e-3` $\text{mAh/g}$). Returns `(capacity_grid_mah_g, dv_dq)`.
+
+| Parameter | Type | Default | Unit | Description |
+| --- | --- | --- | --- | --- |
+| `half_cycle` | `HalfCycle` | — | — | Half-cycle trace with monotonic capacity axis. |
+| `capacity_step` | `Double` | `1.0` | $\text{mAh}\cdot\text{g}^{-1}$ | Uniform resampled capacity grid spacing (`> 0.0`). |
+| `smooth_window` | `Int32` | `9` | points | Odd integer `>= 3` for the Savitzky–Golay window. |
+| `poly_order` | `Int32` | `2` | — | Polynomial order satisfying `1 <= poly_order < smooth_window`. |
+| `monotonic_tol` | `Double` | `1.0e-3` | $\text{mAh}\cdot\text{g}^{-1}$ | Jitter envelope tolerance on capacity (`>= 0.0`). |
+
+```moonbit
+let (q_grid, dv_dq) = @electrochem.compute_dvdq(
+  clean_hc,
+  capacity_step=1.0,
+  smooth_window=9,
+  poly_order=2,
+  monotonic_tol=1.0e-3,
+)
+```
+
+---
+
+### Cyclic Voltammetry (CV) & Storage Kinetics
+
+#### `CvScan::new`
+
+```moonbit
+pub fn CvScan::new(
+  potential_v : Array[Double],
+  current_a : Array[Double],
+  scan_rate_v_s : Double,
+) -> CvScan raise ElectrochemError
+```
+
+Constructs a validated `CvScan` by cloning the potential and current arrays. Raises `InvalidData` if lengths mismatch, fewer than 3 points are provided, or any array element is non-finite; raises `InvalidParameter` if `scan_rate_v_s <= 0.0` or non-finite.
+
+```moonbit
+let scan = @electrochem.CvScan::new(potentials, currents, 0.05)
+```
+
+#### `analyze_cv_peaks`
+
+```moonbit
+pub fn analyze_cv_peaks(scan : CvScan) -> CvPeakAnalysis raise ElectrochemError
+```
+
+Extracts the anodic peak (`e_pa_v`, `i_pa_a`, global maximum current) and cathodic peak (`e_pc_v`, `i_pc_a`, global minimum current) from a cyclic voltammogram, computing:
+
+$$
+\Delta E_p = E_{pa} - E_{pc}, \qquad E_{1/2} = \frac{E_{pa} + E_{pc}}{2}, \qquad \text{ratio} = \left\lvert \frac{i_{pa}}{i_{pc}} \right\rvert
+$$
+
+Raises `InvalidData` if `scan` is invalid or `|i_pc_a| <= 1e-30` (cannot compute ratio).
+
+<Aside type="note" title="Baseline & Multi-Couple Scans">
+  `analyze_cv_peaks` locates the global maximum and global minimum current across the provided trace without subtracting a capacitive baseline. For multi-couple voltammograms or strongly tilted non-Faradaic backgrounds, window around the target redox couple and subtract the baseline prior to calling `analyze_cv_peaks`.
+</Aside>
+
+```moonbit
+let peaks = @electrochem.analyze_cv_peaks(scan)
+println("E_1/2 = \{peaks.e_half_v} V, dE_p = \{peaks.delta_ep_v * 1000.0} mV")
+```
+
+#### `fit_randles_sevcik`
+
+```moonbit
+pub fn fit_randles_sevcik(
+  scan_rates_v_s : Array[Double],
+  peak_currents_a : Array[Double],
+  n_electrons : Double,
+  area_cm2 : Double,
+  conc_mol_cm3 : Double,
+  temp_k~ : Double = 298.15,
+) -> RandlesSevcikResult raise ElectrochemError
+```
+
+Fits the exact temperature-dependent **Randles–Ševčík equation** for electrochemically reversible, diffusion-controlled electron transfer via OLS regression of `peak_currents_a` ($I_p$) against $\sqrt{\nu}$:
+
+$$
+I_p = 0.4463\, n F A C \sqrt{\frac{n F \nu D}{R T}}
+$$
+
+At $T = 298.15\;\text{K}$, $0.4463\,F^{3/2}/\sqrt{RT} = 2.6865 \times 10^5\;\text{C}\cdot\text{mol}^{-1}\cdot\text{V}^{-1/2}$. Works identically for anodic (positive) or cathodic (negative) peak currents because $D = (\text{slope} / \text{prefactor})^2$.
+
+| Parameter | Type | Default | Unit | Description |
+| --- | --- | --- | --- | --- |
+| `scan_rates_v_s` | `Array[Double]` | — | $\text{V}\cdot\text{s}^{-1}$ | Strictly positive scan rates $\nu$ (`length >= 2`). |
+| `peak_currents_a` | `Array[Double]` | — | $\text{A}$ | Corresponding peak currents $I_p$ (anodic or cathodic). |
+| `n_electrons` | `Double` | — | — | Number of electrons transferred $n > 0$. |
+| `area_cm2` | `Double` | — | $\text{cm}^2$ | Electrochemically active electrode area $A > 0$. |
+| `conc_mol_cm3` | `Double` | — | $\text{mol}\cdot\text{cm}^{-3}$ | Bulk concentration $C > 0$ (note: $1\;\text{mM} = 10^{-6}\;\text{mol}\cdot\text{cm}^{-3}$). |
+| `temp_k` | `Double` | `298.15` | $\text{K}$ | Absolute temperature $T > 0$. |
+
+```moonbit
+let rs = @electrochem.fit_randles_sevcik(
+  [0.01, 0.025, 0.05, 0.1, 0.2],
+  [1.9e-5, 3.0e-5, 4.25e-5, 6.0e-5, 8.5e-5],
+  1.0,
+  0.0707,
+  1.0e-6,
+  temp_k=298.15,
+)
+println("D = \{rs.diffusion_cm2_s} cm^2/s (R^2 = \{rs.r_squared})")
+```
+
+#### `dunn_capacitive_analysis`
+
+```moonbit
+pub fn dunn_capacitive_analysis(
+  scan_rates_v_s : Array[Double],
+  currents_at_v : Array[Double],
+  potential_v : Double,
+) -> DunnAnalysisResult raise ElectrochemError
+```
+
+Performs **Dunn capacitive/diffusive charge-storage separation** at a fixed potential `potential_v` by fitting the transformed linear relation:
+
+$$
+i(V) = k_1 \nu + k_2 \nu^{1/2} \quad \Longleftrightarrow \quad \frac{i(V)}{\nu^{1/2}} = k_1 \nu^{1/2} + k_2
+$$
+
+Computes `k1_capacitive`, `k2_diffusive`, `r_squared`, and the capacitive contribution fraction $k_1 \nu / (k_1 \nu + k_2 \nu^{1/2})$ (clamped to $[0, 1]$) at each scan rate. Raises `InvalidData` if fewer than 2 points, length mismatch, non-finite inputs, or any $\nu \le 0$; raises `InvalidParameter` if `potential_v` is non-finite; raises `FitFailed` if all scan rates are identical.
+
+```moonbit
+let dunn = @electrochem.dunn_capacitive_analysis(
+  [0.001, 0.005, 0.01, 0.02, 0.05],
+  [0.0038, 0.0102, 0.0160, 0.0261, 0.0524],
+  0.40,
+)
+println("k1 = \{dunn.k1_capacitive}, k2 = \{dunn.k2_diffusive}, frac = \{dunn.capacitive_fractions}")
+```
+
+#### `power_law_b_value`
+
+```moonbit
+pub fn power_law_b_value(
+  scan_rates_v_s : Array[Double],
+  peak_currents : Array[Double],
+) -> (Double, Double) raise ElectrochemError
+```
+
+Fits the power-law kinetic exponent $b$ via log-log OLS regression:
+
+$$
+\lvert i \rvert = a\,\nu^b \quad \Longleftrightarrow \quad \ln \lvert i \rvert = b\,\ln \nu + \ln a
+$$
+
+Returns `(b, r_squared)`. Typically $b \approx 0.5$ indicates semi-infinite solid-state or solution diffusion control, whereas $b \approx 1.0$ indicates surface-controlled capacitive/pseudocapacitive kinetics. Raises `InvalidData` if fewer than 2 pairs, any $\nu \le 0$, or any `peak_currents[i] == 0.0`.
+
+```moonbit
+let (b, r2) = @electrochem.power_law_b_value(
+  [0.001, 0.002, 0.005, 0.01, 0.02],
+  [0.0012, 0.0019, 0.0036, 0.0058, 0.0094],
+)
+println("b-value = \{b} (R^2 = \{r2})")
+```
+
+---
+
+### Electrocatalysis: iR Drop, RHE, Tafel, Butler–Volmer & ECSA
+
+#### `ir_compensate`
+
+```moonbit
+pub fn ir_compensate(
+  potentials_v : Array[Double],
+  currents_a : Array[Double],
+  r_u_ohm : Double,
+  compensation_fraction~ : Double = 1.0,
+) -> Array[Double] raise ElectrochemError
+```
+
+Applies ohmic solution-resistance ($iR_u$) drop compensation to measured electrode potentials:
+
+$$
+E_{\text{corr},k} = E_{\text{meas},k} - f_{\text{comp}}\, I_k\, R_u
+$$
+
+Works for both anodic ($I > 0$) and cathodic ($I < 0$) polarization curves. Typical post-measurement partial compensation uses `compensation_fraction = 0.85` to `0.95` (default `1.0` for 100% $iR$ correction). Raises `InvalidData` if arrays are empty, mismatched, or non-finite; raises `InvalidParameter` if `r_u_ohm < 0.0` or `compensation_fraction` lies outside `[0.0, 1.0]`.
+
+```moonbit
+let e_corr = @electrochem.ir_compensate(
+  e_meas,
+  i_amps,
+  12.5,
+  compensation_fraction=0.90,
+)
+```
+
+#### `to_rhe`
+
+```moonbit
+pub fn to_rhe(
+  potential_v : Double,
+  ref_potential_vs_she_v : Double,
+  ph : Double,
+  temp_k~ : Double = 298.15,
+) -> Double
+```
+
+Converts an electrode potential measured against a reference electrode (with standard potential $E_{\text{ref}}^0$ vs. SHE, e.g., `+0.197` $\text{V}$ for $\text{Ag/AgCl}$ sat. $\text{KCl}$, `+0.241` $\text{V}$ for SCE, `+0.098` $\text{V}$ for $\text{Hg/HgO}$ in $1\;\text{M}\;\text{KOH}$) to the **Reversible Hydrogen Electrode (RHE)** scale:
+
+$$
+E_{\text{RHE}} = E_{\text{meas}} + E_{\text{ref}}^0 + \frac{R T \ln 10}{F}\,\text{pH}
+$$
+
+At `temp_k = 298.15` $\text{K}$, the Nernst factor is $0.059159\;\text{V/pH}$.
+
+```moonbit
+// Convert +0.52 V vs Ag/AgCl (sat. KCl) in 1 M KOH (pH 14) to V vs RHE
+let e_rhe = @electrochem.to_rhe(0.52, 0.197, 14.0, temp_k=298.15)
+```
+
+#### `fit_tafel`
+
+```moonbit
+pub fn fit_tafel(
+  overpotential_v : Array[Double],
+  current_density_ma_cm2 : Array[Double],
+  log_j_min~ : Double = -1.0e9,
+  log_j_max~ : Double = 1.0e9,
+  temp_k~ : Double = 298.15,
+) -> TafelResult raise ElectrochemError
+```
+
+Fits the linear **Tafel relation** over non-zero current points satisfying $\log_{10}\lvert j \rvert \in [\text{log\_j\_min}, \text{log\_j\_max}]$:
+
+$$
+\eta = a + b \log_{10}\lvert j \rvert, \qquad b_{\text{mV/dec}} = 1000\,b, \qquad j_0 = 10^{-a / b}, \qquad \alpha n = \frac{R T \ln 10}{F \lvert b \rvert}
+$$
+
+| Parameter | Type | Default | Unit | Description |
+| --- | --- | --- | --- | --- |
+| `overpotential_v` | `Array[Double]` | — | $\text{V}$ | Overpotential $\eta$ (positive for anodic OER, negative for cathodic HER). |
+| `current_density_ma_cm2` | `Array[Double]` | — | $\text{mA}\cdot\text{cm}^{-2}$ | Current density $j$ (zero points are automatically skipped before taking $\log_{10}\lvert j \rvert$). |
+| `log_j_min` | `Double` | `-1.0e9` | $\log_{10}(\text{mA}\cdot\text{cm}^{-2})$ | Lower bound on $\log_{10}\lvert j \rvert$ for the linear Tafel window. |
+| `log_j_max` | `Double` | `1.0e9` | $\log_{10}(\text{mA}\cdot\text{cm}^{-2})$ | Upper bound on $\log_{10}\lvert j \rvert$ for the linear Tafel window. |
+| `temp_k` | `Double` | `298.15` | $\text{K}$ | Absolute temperature $T > 0$. |
+
+<Aside type="note" title="Apparent Charge-Transfer Coefficient (alpha * n)">
+  Because the Tafel slope $b = \dfrac{2.303\,R T}{\alpha n F}$ depends only on the product $\alpha n$ and cannot separate the symmetry factor $\alpha$ from the electron-transfer number $n$ without independent knowledge of $n$, `TafelResult.transfer_coeff` reports the **apparent charge-transfer coefficient** $\alpha n$.
+</Aside>
+
+```moonbit
+let tafel = @electrochem.fit_tafel(
+  etas,
+  js,
+  log_j_min=0.0,
+  log_j_max=1.5,
+  temp_k=298.15,
+)
+println("Tafel = \{tafel.tafel_slope_mv_dec} mV/dec, alpha*n = \{tafel.transfer_coeff}")
+```
+
+#### `fit_butler_volmer`
+
+```moonbit
+pub fn fit_butler_volmer(
+  overpotential_v : Array[Double],
+  current_density_ma_cm2 : Array[Double],
+  n_electrons~ : Double = 1.0,
+  temp_k~ : Double = 298.15,
+  constrain_sum_one~ : Bool = true,
+) -> ButlerVolmerResult raise ElectrochemError
+```
+
+Fits the full nonlinear **Butler–Volmer kinetic equation** across both low-overpotential (linear/micropolarization) and high-overpotential (Tafel) regimes via coarse grid initialization followed by bounded Levenberg–Marquardt nonlinear least squares (`@fit.fit_array`, tolerances `1e-12`, up to `500` iterations, exponential arguments safely clamped to `[-120, 120]`):
+
+$$
+j(\eta) = j_0 \left[\exp\!\left(\frac{\alpha_a n F \eta}{R T}\right) - \exp\!\left(-\frac{\alpha_c n F \eta}{R T}\right)\right]
+$$
+
+| Parameter | Type | Default | Unit | Description |
+| --- | --- | --- | --- | --- |
+| `overpotential_v` | `Array[Double]` | — | $\text{V}$ | Signed overpotential $\eta$ (requires `>= 2` points if constrained, `>= 3` if unconstrained). |
+| `current_density_ma_cm2` | `Array[Double]` | — | $\text{mA}\cdot\text{cm}^{-2}$ | Measured signed current density $j(\eta)$. |
+| `n_electrons` | `Double` | `1.0` | — | Electron transfer number $n > 0$. |
+| `temp_k` | `Double` | `298.15` | $\text{K}$ | Absolute temperature $T > 0$. |
+| `constrain_sum_one` | `Bool` | `true` | — | When `true`, enforces $\alpha_a + \alpha_c = 1$ (elementary single-step electron transfer, $\alpha_a \in [10^{-4}, 1 - 10^{-4}]$). When `false`, refines $\alpha_a, \alpha_c \in [10^{-4}, 5.0]$ independently. |
+
+```moonbit
+let bv = @electrochem.fit_butler_volmer(
+  [-0.12, -0.08, -0.04, 0.0, 0.04, 0.08, 0.12],
+  [-12.4, -4.6, -1.45, 0.0, 1.85, 6.9, 24.1],
+  n_electrons=1.0,
+  temp_k=298.15,
+  constrain_sum_one=true,
+)
+println("j0 = \{bv.j0_ma_cm2} mA/cm^2, alpha_a = \{bv.alpha_anodic}, R^2 = \{bv.r_squared}")
+```
+
+#### `overpotential_at_current`
+
+```moonbit
+pub fn overpotential_at_current(
+  overpotential_v : Array[Double],
+  current_density_ma_cm2 : Array[Double],
+  target_j_ma_cm2~ : Double = 10.0,
+) -> Double raise ElectrochemError
+```
+
+Linearly interpolates the overpotential required to reach `target_j_ma_cm2` (default `10.0` $\text{mA/cm}^2$, the standard $\eta_{10}$ benchmark for OER/HER electrocatalysis).
+
+Handles **pure anodic**, **pure cathodic**, and **mixed-sign** polarization curves cleanly:
+- When `target_j_ma_cm2 < 0`: searches crossings of `target_j_ma_cm2` on the cathodic branch (`j <= 0`), falling back to any signed crossing across zero.
+- When `target_j_ma_cm2 > 0`: searches crossings of `target_j_ma_cm2` on the anodic branch (`j >= 0`), falling back to any signed crossing across zero. If no positive crossing exists and the curve is cathodic-dominated (`max_j < 0.25 * target_j_ma_cm2`, such as an HER sweep with a small positive OCV/capacitive current), automatically falls back to `-target_j_ma_cm2` on the cathodic branch.
+- When `target_j_ma_cm2 == 0.0`: searches for the zero-current crossing.
+
+Raises `InvalidData` if fewer than 2 points, mismatched lengths, non-finite values, or the curve never crosses the target current density; raises `InvalidParameter` if `target_j_ma_cm2` is non-finite.
+
+```moonbit
+// OER benchmark at +10 mA/cm^2
+let eta_oer = @electrochem.overpotential_at_current(etas, j_oer, target_j_ma_cm2=10.0)
+
+// Explicit cathodic HER benchmark at -10 mA/cm^2 on a mixed-sign curve
+let eta_her = @electrochem.overpotential_at_current(etas, j_mixed, target_j_ma_cm2=-10.0)
+```
+
+#### `estimate_cdl_ecsa`
+
+```moonbit
+pub fn estimate_cdl_ecsa(
+  scan_rates_v_s : Array[Double],
+  delta_j_ma_cm2 : Array[Double],
+  specific_capacitance_mf_cm2~ : Double = 0.04,
+) -> (Double, Double, Double) raise ElectrochemError
+```
+
+Estimates the electrochemical double-layer capacitance $C_{dl}$ ($\text{mF}\cdot\text{cm}^{-2}$) and **Electrochemically Active Surface Area (ECSA)** roughness factor $R_f$ from non-Faradaic CV current-density separation $\Delta j = j_a - j_c$ ($\text{mA}\cdot\text{cm}^{-2}$) versus scan rate $\nu$ ($\text{V}\cdot\text{s}^{-1}$):
+
+$$
+\frac{\Delta j}{2} = C_{dl}\,\nu, \qquad R_f = \frac{C_{dl}}{C_s}
+$$
+
+Uses the McCrory benchmark default `specific_capacitance_mf_cm2 = 0.04` ($40\;\mu\text{F}\cdot\text{cm}^{-2}$). Returns `(c_dl_mf_cm2, ecsa_roughness_factor, r_squared)`. Raises `FitFailed` if the fitted $C_{dl}$ slope is negative.
+
+```moonbit
+let (c_dl, rf, r2) = @electrochem.estimate_cdl_ecsa(
+  [0.02, 0.04, 0.06, 0.08, 0.10],
+  [0.16, 0.32, 0.48, 0.64, 0.80],
+  specific_capacitance_mf_cm2=0.04,
+)
+println("C_dl = \{c_dl} mF/cm^2, R_f = \{rf}, R^2 = \{r2}")
+```
+
+---
+
+### Galvanostatic Intermittent Titration Technique (GITT)
+
+#### `GittPulse::new`
+
+```moonbit
+pub fn GittPulse::new(
+  tau_s : Double,
+  delta_e_s_v : Double,
+  delta_e_t_v : Double,
+  time_s~ : Array[Double] = [],
+  voltage_v~ : Array[Double] = [],
+) -> GittPulse raise ElectrochemError
+```
+
+Constructs a validated `GittPulse`. `time_s` and `voltage_v` may be omitted (empty) if only the pulse duration $\tau$, steady-state OCV step $\Delta E_s$, and IR-corrected transient step $\Delta E_t$ are available. Raises `InvalidParameter` if `tau_s <= 0.0` or non-finite; raises `InvalidData` if `delta_e_t_v == 0.0`, transient arrays have mismatched lengths or length `1`, or any `time_s` entry is negative.
+
+```moonbit
+let pulse = @electrochem.GittPulse::new(
+  600.0,
+  0.015,
+  0.045,
+  time_s=[0.0, 100.0, 225.0, 400.0, 600.0],
+  voltage_v=[3.700, 3.718, 3.727, 3.736, 3.745],
+)
+```
+
+#### `analyze_gitt_pulse`
+
+```moonbit
+pub fn analyze_gitt_pulse(
+  pulse : GittPulse,
+  molar_volume_cm3_mol : Double,
+  active_mass_g : Double,
+  molar_mass_g_mol : Double,
+  electrode_area_cm2 : Double,
+) -> GittResult raise ElectrochemError
+```
+
+Computes the solid-state chemical diffusion coefficient $D$ ($\text{cm}^2\cdot\text{s}^{-1}$) using the **Weppner–Huggins (1977)** equation:
+
+$$
+D = \frac{4}{\pi \tau} \left(\frac{m_B V_M}{M_B S}\right)^2 \left(\frac{\Delta E_s}{\Delta E_t}\right)^2
+$$
+
+where $L = \dfrac{m_B V_M}{M_B S}$ is the effective diffusion length ($\text{cm}$). When `pulse.time_s` and `pulse.voltage_v` contain at least 2 points, also performs an OLS fit of $E$ vs. $\sqrt{t}$ to report `sqrt_t_slope_v_s_half` and `sqrt_t_r_squared` (linearity diagnostic for the semi-infinite Fickian diffusion regime $\tau \ll L^2 / D$).
+
+| Parameter | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `pulse` | `GittPulse` | — | Validated GITT current pulse. |
+| `molar_volume_cm3_mol` | `Double` | $\text{cm}^3\cdot\text{mol}^{-1}$ | Host active-material molar volume $V_M > 0$. |
+| `active_mass_g` | `Double` | $\text{g}$ | Active electrode mass $m_B > 0$. |
+| `molar_mass_g_mol` | `Double` | $\text{g}\cdot\text{mol}^{-1}$ | Host active-material molar mass $M_B > 0$. |
+| `electrode_area_cm2` | `Double` | $\text{cm}^2$ | Electrode/electrolyte contact area $S > 0$. |
+
+```moonbit
+let gitt = @electrochem.analyze_gitt_pulse(pulse, 20.5, 0.012, 96.5, 1.13)
+println("D = \{gitt.diffusion_cm2_s} cm^2/s, E vs sqrt(t) R^2 = \{gitt.sqrt_t_r_squared}")
+```
+
+---
+
+### Experimental Data Parsers (XY / CSV / TSV)
+
+#### `parse_half_cycle_xy`
+
+```moonbit
+pub fn parse_half_cycle_xy(text : String) -> HalfCycle raise ElectrochemError
+```
+
+Parses 2-column delimited (`voltage_v`, `capacity_mah_g`) CSV, TSV, semicolon-separated, or whitespace-delimited galvanostatic half-cycle text into a validated `HalfCycle`, automatically skipping blank lines, comment lines (`#`, `!`, `;`, `//`), and non-numeric header rows. Raises `InvalidData` if fewer than 2 valid numeric rows are found.
+
+```moonbit
+let raw =
+  #|# Galvanostatic charge half-cycle
+  #|Voltage_V,Capacity_mAh_g
+  #|3.20, 0.0
+  #|3.65, 85.4
+  #|4.20, 188.2
+let hc = @electrochem.parse_half_cycle_xy(raw)
+```
+
+#### `parse_cv_xy`
+
+```moonbit
+pub fn parse_cv_xy(
+  text : String,
+  scan_rate_v_s : Double,
+) -> CvScan raise ElectrochemError
+```
+
+Parses 2-column delimited (`potential_v`, `current_a`) CSV, TSV, semicolon-separated, or whitespace-delimited cyclic voltammetry text recorded at `scan_rate_v_s` ($\text{V}\cdot\text{s}^{-1}$) into a validated `CvScan`, automatically skipping comments (`#`, `!`, `;`, `//`) and text headers. Raises `InvalidData` if fewer than 3 valid numeric rows are parsed or `InvalidParameter` if `scan_rate_v_s <= 0.0`.
+
+```moonbit
+let raw_cv =
+  #|Potential_V	Current_A
+  #|0.00	-1.2e-5
+  #|0.25	4.8e-5
+  #|0.50	1.1e-5
+let cv = @electrochem.parse_cv_xy(raw_cv, 0.05)
+```
+
+<Aside type="tip">
+  Visualize cyclic voltammograms, $dQ/dV$ redox profiles, and Tafel fits as publication-ready SVG figures using `@plot.render_cv_svg`, `@plot.render_dqdv_svg`, and `@plot.render_tafel_svg` (or combine them in multi-panel layouts via `DqdvPanel` and `TafelPanel`).
+</Aside>

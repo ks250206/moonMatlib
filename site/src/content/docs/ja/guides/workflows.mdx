@@ -1,11 +1,11 @@
 ---
 title: 実践ワークフロー・レシピ集
-description: DFT 結晶解析、多相 XRD リートベルト、XPS VAMAS 分離、FEFF EXAFS、XRR＋2D RSM、AFM＋SEM 顕微鏡解析、電池 EIS＋ラマン分光、Nature/ACS マルチパネル図出力の 8 つの完全な MoonBit 実践レシピ。
+description: DFT 結晶解析、多相 XRD リートベルト、XPS VAMAS 分離、FEFF EXAFS、XRR＋2D RSM、AFM＋SEM 顕微鏡解析、電池 EIS＋ラマン分光、Nature/ACS マルチパネル図出力、組成・相図、電気化学・光学、熱/力学/吸着、ベイズ材料探索の全 12 実践レシピ。
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-このガイドは研究者の実務視点（「実験データや計算ファイルが手元にあるとき、どう解析して論文図を作るか」）でまとめた **8 つのコピー＆ペースト可能な実践レシピ** です。すべてのコードは実在する API のみで構成されており、**Native / Wasm-GC / JavaScript** で同一に動作します。
+このガイドは研究者の実務視点（「実験データや計算ファイルが手元にあるとき、どう解析して論文図を作るか」）でまとめた **12 のコピー＆ペースト可能な実践レシピ** です。すべてのコードは `moonMatlib` v0.2.0 の実在する API のみで構成されており、**Native / Wasm-GC / JavaScript** で同一に動作します。
 
 <Aside type="tip" title="ファイル読み込みについて">
   各レシピはメモリ上の `String` または `Bytes` を受け取る設計になっており、ブラウザ Wasm と CLI の両方で再利用できます。Native 環境でファイルを読み込む場合は `moonbitlang/x/fs` の `@fs.read_file_to_string(path)` や `@fs.read_file_to_bytes(path)` を使ってください。
@@ -682,4 +682,192 @@ fn export_publication_figure(
 }
 ```
 
-全 19 種の `FigurePanel` バリアント、科学記法マークアップ（`_{sub}`, `^{sup}`, `*{ital}`）、カスタム配色については [`plot` リファレンス](/moonMatlib/ja/reference/plot/) を参照してください。
+全 30 種の `FigurePanel` バリアント、科学記法マークアップ（`_{sub}`, `^{sup}`, `*{ital}`）、化学種整形ヘルパー（`v02_species_markup`）、カスタム配色については [`plot` リファレンス](/moonMatlib/ja/reference/plot/) を参照してください。
+
+---
+
+## 9. 組成設計・前駆体秤量・熱力学凸包相図（`composition` + `thermo`）
+
+**目的**: ペロブスカイト酸化物の化学式から Goldschmidt / Bartel 寛容因子を評価し、固相反応の前駆体秤量バランスを算出した上で、2 元系凸包相図から $E_{\text{hull}}$ を判定し論文品質 SVG を出力します。
+
+```moonbit
+fn design_oxide_and_hull() -> String raise {
+  // 1. 目標組成をパースし、ペロブスカイト安定性記述子を評価
+  let bto = @composition.Composition::parse("BaTiO3")
+  let r_ba = @composition.shannon_ionic_radius("Ba", 2, coordination=12).unwrap()
+  let r_ti = @composition.shannon_ionic_radius("Ti", 4, coordination=6).unwrap()
+  let r_o = @composition.shannon_ionic_radius("O", -2, coordination=6).unwrap()
+  let pf = @composition.perovskite_tolerance_factors(r_ba, r_ti, r_o, n_a=2.0)
+  println("BaTiO3: t=\{pf.goldschmidt_t}, tau=\{pf.bartel_tau}, stable=\{pf.is_stable_perovskite}")
+
+  // 2. 目標 10 g 合成バッチの前駆体秤量（揮発元素 C, O を許容）
+  let batch = @composition.balance_precursors(
+    bto,
+    [
+      @composition.PrecursorSpec::new("BaCO3", "BaCO3", purity=0.995),
+      @composition.PrecursorSpec::new("TiO2", "TiO2", purity=0.999),
+    ],
+    10.0,
+    volatile_elements=["C", "O"],
+  )
+  println("Total batch mass: \{batch.total_batch_mass_g} g")
+
+  // 3. Li-O 2 元系凸包相図を構築して E_above_hull を評価
+  let pd = @thermo.PhaseDiagram::build([
+    @thermo.PhaseEntry::new("Li", "Li", 0.0),
+    @thermo.PhaseEntry::new("O2", "O", 0.0),
+    @thermo.PhaseEntry::new("Li2O", "Li2O", -2.07),
+    @thermo.PhaseEntry::new("Li2O2", "Li2O2", -1.65),
+    @thermo.PhaseEntry::new("LiO2", "LiO2", -0.95),
+  ])
+  let stab = pd.evaluate(@thermo.PhaseEntry::new("LiO2_cand", "LiO2", -0.82))
+  println("LiO2 candidate: E_hull=\{stab.e_above_hull_ev_atom} eV/atom, stable=\{stab.is_stable}")
+
+  // 4. 2 元系凸包 SVG を描画（2 元系以外では PlotError を送出）
+  @plot.render_binary_hull_svg(pd, preset=@plot.NatureSingle, title="Li–O Convex Hull")
+}
+```
+
+132 次元 Magpie 特徴量・3 元系 Gibbs 相図・電池電圧曲線・水溶液 Pourbaix 図・Ellingham 図の詳細は [`composition`](/moonMatlib/ja/reference/composition/) および [`thermo`](/moonMatlib/ja/reference/thermo/) リファレンスを参照してください。
+
+---
+
+## 10. 電池 $dQ/dV$・電極触媒 Tafel・光学 Tauc バンドギャップ（`electrochem` + `optics`）
+
+**目的**: 電池の定電流半サイクルから Savitzky–Golay 微分容量 $dQ/dV$ を算出し、電極触媒の Tafel 勾配・交換電流密度と半導体の直接遷移 Tauc 光学バンドギャップをフィッティングして 3 種の SVG 図を生成します。
+
+```moonbit
+fn analyze_electrochem_and_optics(
+  voltage_v : Array[Double],
+  capacity_mah_g : Array[Double],
+  eta_v : Array[Double],
+  j_ma_cm2 : Array[Double],
+  photon_ev : Array[Double],
+  alpha_cm1 : Array[Double],
+) -> (String, String, String) raise {
+  // 1. 定電流充放電曲線から微分容量 dQ/dV を計算
+  let half = @electrochem.HalfCycle::new(voltage_v, capacity_mah_g)
+  let dqdv = @electrochem.compute_dqdv(half, voltage_step_v=0.005, smooth_window=9)
+  println("dQ/dV redox peaks (V): \{dqdv.peak_voltages_v}")
+
+  // 2. 電極触媒 Tafel 線形回帰
+  let tafel = @electrochem.fit_tafel(eta_v, j_ma_cm2, log_j_min=0.0, log_j_max=1.5)
+  println("Tafel slope = \{tafel.tafel_slope_mv_dec} mV/dec, j0 = \{tafel.exchange_current_density} mA/cm^2")
+
+  // 3. 直接許容遷移 Tauc 光学バンドギャップ解析
+  let tauc = @optics.fit_tauc_bandgap(
+    photon_ev,
+    alpha_cm1,
+    transition=@optics.DirectAllowed,
+  )
+  println("Optical Eg = \{tauc.bandgap_ev} +/- \{tauc.bandgap_esd_ev} eV (R^2=\{tauc.r_squared})")
+
+  let svg_dqdv = @plot.render_dqdv_svg(dqdv, title="NMC811 d*{Q}/d*{V}")
+  let svg_tafel = @plot.render_tafel_svg(eta_v, j_ma_cm2, tafel, title="OER Tafel Kinetics")
+  let svg_tauc = @plot.render_tauc_svg(tauc, title="ZnO Direct Tauc")
+  (svg_dqdv, svg_tafel, svg_tauc)
+}
+```
+
+GITT 拡散係数・Dunn 容量寄与分離・Kramers–Kronig 変換・多層膜 TMM フィットの詳細は [`electrochem`](/moonMatlib/ja/reference/electrochem/) および [`optics`](/moonMatlib/ja/reference/optics/) リファレンスを参照してください。
+
+---
+
+## 11. 熱分析（TGA/DSC）・弾性異方性・多孔体 BET/BJH（`thermal` + `mechanics` + `sorption`）
+
+**目的**: TGA 重量減少ステップの自動検出、立方晶単結晶の Born 安定性・VRH 弾性率・`(001)` 面ヤング率極座標プロファイル、および $\text{N}_2$ 77 K 物理吸着等温線からの Rouquerol BET 比表面積＋BJH メソ細孔径分布を一貫解析します。
+
+```moonbit
+fn analyze_thermal_mechanics_sorption(
+  tga_xy : String,
+  iso_xy : String,
+) -> (String, String, String) raise {
+  // 1. TGA / DTG 熱分解ステップ解析
+  let tga_curve = @thermal.parse_tga_xy(tga_xy, 10.0)
+  let tga_res = @thermal.analyze_tga(tga_curve, smooth_window=9, min_step_loss_pct=2.0)
+  println("TGA steps=\{tga_res.steps.length()}, total loss=\{tga_res.total_mass_loss_pct}%")
+
+  // 2. 単結晶弾性テンソル: Cu 立方晶 -> Born 安定性・VRH 弾性率・(001) 極座標
+  let c_cu = @mechanics.ElasticTensor::cubic(168.4, 121.4, 75.4)
+  let stable = c_cu.is_born_stable()
+  let moduli = c_cu.polycrystalline_moduli()
+  let (angles, e_gpa) = c_cu.young_polar_slice(
+    @crystal.Vec3::new(1.0, 0.0, 0.0),
+    @crystal.Vec3::new(0.0, 1.0, 0.0),
+    n_angles=180,
+  )
+  println("Cu Born stable=\{stable}, B_H=\{moduli.bulk_hill_gpa} GPa, E_H=\{moduli.young_hill_gpa} GPa")
+
+  // 3. N2 77 K 物理吸着等温線 -> Rouquerol BET ＋ BJH メソ細孔径分布
+  let iso = @sorption.parse_isotherm_xy(iso_xy, adsorbate=@sorption.Nitrogen77K)
+  let bet = @sorption.fit_bet(iso, auto_rouquerol=true)
+  let bjh = @sorption.bjh_pore_distribution(iso)
+  println("S_BET=\{bet.surface_area_m2_g} m^2/g (Rouquerol=\{bet.rouquerol_passed}), V_pore=\{bjh.total_pore_volume_cm3_g} cm^3/g")
+
+  let svg_tga = @plot.render_tga_svg(tga_curve, tga_res, title="TGA / DTG")
+  let svg_polar = @plot.render_elastic_polar_svg(angles, e_gpa, plane_label="(001)", title="Cu (001) Young's Modulus")
+  let svg_bjh = @plot.render_bjh_svg(bjh, title="BJH Pore Size Distribution")
+  (svg_tga, svg_polar, svg_bjh)
+}
+```
+
+DSC ガラス転移 $T_g$・Kissinger / FWO / KAS 活性化エネルギー・引張試験 / Hollomon フィット・$t$-プロット / Dubinin–Radushkevich 解析は [`thermal`](/moonMatlib/ja/reference/thermal/)・[`mechanics`](/moonMatlib/ja/reference/mechanics/)・[`sorption`](/moonMatlib/ja/reference/sorption/) を参照してください。
+
+---
+
+## 12. ベイズ最適化による閉ループ材料探索＆パレートフロント（`discovery`）
+
+**目的**: 既知の組成–物性データと未測定候補群から Magpie 特徴量＋ガウス過程ベイズ最適化（`ExpectedImprovement`）で次の実験候補を提案し、2 目的パレートフロントとハイパーボリュームを算出・描画します。
+
+```moonbit
+fn run_materials_discovery() -> String raise {
+  // 1. 既知の組成と実測物性値
+  let observed = [
+    (@composition.Composition::parse("LiCoO2"), 155.0),
+    (@composition.Composition::parse("LiNi0.8Mn0.1Co0.1O2"), 205.0),
+    (@composition.Composition::parse("LiNi0.5Mn0.3Co0.2O2"), 172.0),
+    (@composition.Composition::parse("LiFePO4"), 162.0),
+  ]
+  let candidates = [
+    @composition.Composition::parse("LiNi0.9Mn0.05Co0.05O2"),
+    @composition.Composition::parse("LiNi0.6Mn0.2Co0.2O2"),
+    @composition.Composition::parse("LiMn2O4"),
+  ]
+
+  // 2. Expected Improvement 獲得関数で次候補組成を推薦
+  let suggestion = @discovery.suggest_next_composition(
+    observed,
+    candidates,
+    maximize=true,
+    acquisition=@discovery.ExpectedImprovement(0.01),
+  )
+  println("Next recommended candidate: \{suggestion.best_label} (idx=\{suggestion.best_index})")
+
+  // 3. 多目的パレートフロント抽出と SVG 可視化
+  let objectives = [
+    [155.0, 0.96],
+    [205.0, 0.84],
+    [172.0, 0.92],
+    [162.0, 0.98],
+    [188.0, 0.89],
+  ]
+  let labels = ["LCO", "NMC811", "NMC532", "LFP", "NMC622"]
+  let pareto = @discovery.extract_pareto_front(
+    objectives,
+    labels,
+    maximize=[true, true],
+    ref_point=[140.0, 0.75],
+  )
+  println("Pareto optimal: \{pareto.front_labels}, HV=\{pareto.hypervolume}")
+
+  @plot.render_pareto_svg(
+    objectives,
+    pareto,
+    x_label="Specific Capacity (mAh g^{-1})",
+    y_label="Retention (100 cyc)",
+    title="Cathode Pareto Front",
+  )
+}
+```
+
+結晶構造特徴量化（`featurize_structure`）・PCA（`fit_pca`）・GP 交差検証（`cross_validate_gp`）・単体連続空間最適化（`optimize_composition_simplex`, `optimize_composition_pareto`）の詳細は [`discovery` リファレンス](/moonMatlib/ja/reference/discovery/) を参照してください。

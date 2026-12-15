@@ -2122,3 +2122,96 @@ test "coincident independent same-species asymmetric sites accumulate occupancy"
   assert_true(approx(exp[0].total_occupancy(), 1.0, 1.0e-12))
   assert_true(approx(exp[0].b_iso, 1.0, 1.0e-12))
 }
+
+///|
+test "CrystalStructure::composition bridge for rutile TiO2 and disordered mixed-site perovskite" {
+  // 1. Rutile TiO2 (P4_2/mnm No. 136, Z = 2: 2 Ti + 4 O in conventional unit cell)
+  let rutile = @crystal.CrystalStructure::new(
+    "Rutile",
+    @crystal.Lattice::tetragonal(4.5937, 2.9587),
+    @crystal.SpaceGroup::from_number(136),
+    [
+      @crystal.Site::single("Ti1", "Ti4+", @crystal.Vec3::zero()),
+      @crystal.Site::single(
+        "O1",
+        "O2-",
+        @crystal.Vec3::new(0.3048, 0.3048, 0.0),
+      ),
+    ],
+  )
+  let comp_ru = rutile.composition()
+  assert_eq(comp_ru.reduced_formula(), "TiO2")
+  assert_true(approx(comp_ru.amount("Ti"), 2.0, 1.0e-12))
+  assert_true(approx(comp_ru.amount("O"), 4.0, 1.0e-12))
+  assert_true(approx(comp_ru.total_atoms(), 6.0, 1.0e-12))
+  let (red_ru, z_ru) = comp_ru.reduced_composition()
+  assert_true(approx(z_ru, 2.0, 1.0e-12))
+  assert_true(
+    approx(
+      red_ru.molar_mass(),
+      @composition.Composition::parse("TiO2").molar_mass(),
+      1.0e-10,
+    ),
+  )
+  assert_true(
+    approx(comp_ru.molar_mass(), rutile.unit_cell_molar_mass(), 1.0e-6),
+  )
+  assert_true(approx(comp_ru.atomic_fraction("Ti"), 1.0 / 3.0, 1.0e-12))
+  assert_true(approx(comp_ru.atomic_fraction("O"), 2.0 / 3.0, 1.0e-12))
+
+  // 2. Disordered mixed-site + oxygen-deficient perovskite: La0.7Sr0.3MnO2.85 (Pm-3m, Z = 1)
+  let mixed_a = @crystal.Site::mixed(
+    "A1",
+    [
+      @crystal.SiteOccupancy::new(
+        @crystal.Species::parse("La3+"),
+        occupancy=0.7,
+      ),
+      @crystal.SiteOccupancy::new(
+        @crystal.Species::parse("Sr2+"),
+        occupancy=0.3,
+      ),
+    ],
+    @crystal.Vec3::zero(),
+  )
+  let lsmo = @crystal.CrystalStructure::new(
+    "LSMO_vac",
+    @crystal.Lattice::cubic(3.88),
+    @crystal.SpaceGroup::from_number(221),
+    [
+      mixed_a,
+      @crystal.Site::single("Mn1", "Mn3+", @crystal.Vec3::new(0.5, 0.5, 0.5)),
+      @crystal.Site::single(
+        "O1",
+        "O2-",
+        @crystal.Vec3::new(0.5, 0.5, 0.0),
+        occupancy=0.95,
+      ),
+    ],
+  )
+  let comp_lsmo = lsmo.composition()
+  let expected_lsmo = @composition.Composition::parse("La0.7Sr0.3MnO2.85")
+  assert_true(comp_lsmo.almost_equals(expected_lsmo, tol=1.0e-12))
+  assert_true(approx(comp_lsmo.amount("La"), 0.7, 1.0e-12))
+  assert_true(approx(comp_lsmo.amount("Sr"), 0.3, 1.0e-12))
+  assert_true(approx(comp_lsmo.amount("Mn"), 1.0, 1.0e-12))
+  assert_true(approx(comp_lsmo.amount("O"), 2.85, 1.0e-12))
+  assert_true(
+    approx(comp_lsmo.molar_mass(), expected_lsmo.molar_mass(), 1.0e-10),
+  )
+  assert_true(
+    approx(comp_lsmo.molar_mass(), lsmo.unit_cell_molar_mass(), 1.0e-5),
+  )
+
+  // 3. Empty structure raises InvalidStructure
+  let empty = @crystal.CrystalStructure::new(
+    "Empty",
+    @crystal.Lattice::cubic(4.0),
+    @crystal.SpaceGroup::from_number(1),
+    [],
+  )
+  assert_true(
+    (Ok(empty.composition()) catch { e => Err(e) })
+    is Err(@crystal.InvalidStructure(_)),
+  )
+}

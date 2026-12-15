@@ -35,6 +35,27 @@ pub(all) enum FigurePanel {
   EisNyquistPanel(@eis.EisSpectrum, @eis.EisSpectrum?, EisPlotConfig)
   EisDrtPanel(@eis.DrtResult, EisPlotConfig)
   RamanPanel(@raman.RamanSpectrum, @raman.RamanFitResult, RamanPlotConfig)
+  BinaryHullPanel(@thermo.PhaseDiagram, String)
+  TernaryPhasePanel(@thermo.PhaseDiagram, String)
+  PourbaixPanel(@thermo.PourbaixGrid, String)
+  DqdvPanel(@electrochem.DifferentialCapacity, String)
+  TafelPanel(Array[Double], Array[Double], @electrochem.TafelResult, String)
+  TaucPanel(@optics.TaucResult, String)
+  TgaPanel(@thermal.TgaCurve, @thermal.TgaAnalysis, String)
+  StressStrainPanel(
+    @mechanics.StressStrainCurve,
+    @mechanics.TensileProperties,
+    String,
+  )
+  ElasticPolarPanel(Array[Double], Array[Double], String, String)
+  BjhPanel(@sorption.BjhResult, String)
+  ParetoPanel(
+    Array[Array[Double]],
+    @discovery.ParetoResult,
+    String,
+    String,
+    String,
+  )
 }
 
 ///|
@@ -102,7 +123,7 @@ pub fn compose_figure_svg(
   preset~ : JournalPreset = NatureDouble,
   palette~ : Palette? = None,
   gap_mm~ : Double = 3.5,
-) -> String {
+) -> String raise PlotError {
   let style = PlotStyle::from_preset(preset, palette~)
   let buf = StringBuilder()
   svg_begin(buf, style)
@@ -282,6 +303,101 @@ pub fn compose_figure_svg(
         let sub_cfg : RamanPlotConfig = { ..cfg, style: sub_style, }
         buf.write_string(
           extract_svg_inner(render_raman_svg(spec, fit, config=sub_cfg)),
+        )
+      }
+      BinaryHullPanel(pd, ttl) => {
+        let sub_preset = Custom(sub_style.width_mm, sub_style.height_mm)
+        buf.write_string(
+          extract_svg_inner(
+            render_binary_hull_svg(pd, preset=sub_preset, title=ttl),
+          ),
+        )
+      }
+      TernaryPhasePanel(pd, ttl) => {
+        let sub_preset = Custom(sub_style.width_mm, sub_style.height_mm)
+        buf.write_string(
+          extract_svg_inner(
+            render_ternary_phase_svg(pd, preset=sub_preset, title=ttl),
+          ),
+        )
+      }
+      PourbaixPanel(grid, ttl) => {
+        let sub_preset = Custom(sub_style.width_mm, sub_style.height_mm)
+        buf.write_string(
+          extract_svg_inner(
+            render_pourbaix_svg(grid, preset=sub_preset, title=ttl),
+          ),
+        )
+      }
+      DqdvPanel(dqdv, ttl) => {
+        let sub_preset = Custom(sub_style.width_mm, sub_style.height_mm)
+        buf.write_string(
+          extract_svg_inner(render_dqdv_svg(dqdv, preset=sub_preset, title=ttl)),
+        )
+      }
+      TafelPanel(eta_v, j_ma, fit, ttl) => {
+        let sub_preset = Custom(sub_style.width_mm, sub_style.height_mm)
+        buf.write_string(
+          extract_svg_inner(
+            render_tafel_svg(eta_v, j_ma, fit, preset=sub_preset, title=ttl),
+          ),
+        )
+      }
+      TaucPanel(res, ttl) => {
+        let sub_preset = Custom(sub_style.width_mm, sub_style.height_mm)
+        buf.write_string(
+          extract_svg_inner(render_tauc_svg(res, preset=sub_preset, title=ttl)),
+        )
+      }
+      TgaPanel(curve, analysis, ttl) => {
+        let sub_preset = Custom(sub_style.width_mm, sub_style.height_mm)
+        buf.write_string(
+          extract_svg_inner(
+            render_tga_svg(curve, analysis, preset=sub_preset, title=ttl),
+          ),
+        )
+      }
+      StressStrainPanel(curve, props, ttl) => {
+        let sub_preset = Custom(sub_style.width_mm, sub_style.height_mm)
+        buf.write_string(
+          extract_svg_inner(
+            render_stress_strain_svg(curve, props, preset=sub_preset, title=ttl),
+          ),
+        )
+      }
+      ElasticPolarPanel(angles, young, plane_lbl, ttl) => {
+        let sub_preset = Custom(sub_style.width_mm, sub_style.height_mm)
+        buf.write_string(
+          extract_svg_inner(
+            render_elastic_polar_svg(
+              angles,
+              young,
+              plane_label=plane_lbl,
+              preset=sub_preset,
+              title=ttl,
+            ),
+          ),
+        )
+      }
+      BjhPanel(bjh, ttl) => {
+        let sub_preset = Custom(sub_style.width_mm, sub_style.height_mm)
+        buf.write_string(
+          extract_svg_inner(render_bjh_svg(bjh, preset=sub_preset, title=ttl)),
+        )
+      }
+      ParetoPanel(objs, pareto, xl, yl, ttl) => {
+        let sub_preset = Custom(sub_style.width_mm, sub_style.height_mm)
+        buf.write_string(
+          extract_svg_inner(
+            render_pareto_svg(
+              objs,
+              pareto,
+              x_label=xl,
+              y_label=yl,
+              preset=sub_preset,
+              title=ttl,
+            ),
+          ),
         )
       }
     }

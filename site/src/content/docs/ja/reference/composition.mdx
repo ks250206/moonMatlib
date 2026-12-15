@@ -1,0 +1,949 @@
+---
+title: composition — 化学組成式・酸化数推定・記述子・前駆体秤量
+description: ks250206/moonMatlib/composition パッケージの完全 API リファレンス。ASCII 水和物ドット曖昧性解消付き化学式パーサー、元素物性テーブル (Z=1..103)、拡張 Shannon イオン半径、混合原子価酸化数推定、Goldschmidt/Bartel ペロブスカイト指標、HEA 記述子、63 次元 Magpie 特徴量、NNLS 前駆体バッチ計算。
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**パッケージ:** `ks250206/moonMatlib/composition`
+
+`ks250206/moonMatlib/composition` は、化学量論・材料記述子・合成秤量計算を Pure MoonBit で提供するパッケージです。入れ子括弧・小数組成・ASCII/Unicode 水和物セパレータの曖昧性解消に対応した高速化学式パーサー、$Z = 1\text{–}103$ の元素物性データベース、拡張 Shannon 有効イオン半径、混合原子価対応の酸化数推定、**Goldschmidt $t$ / 八面体因子 $\mu$ / Bartel $\tau$** ペロブスカイト安定性指標、**高エントロピー合金（HEA）** 固溶体記述子、欠損物性を明示管理する **63 次元 Magpie** 機械学習特徴量ベクトル、および **Lawson–Hanson NNLS** に基づく前駆体バッチ化学量論バランス計算を備えています。
+
+## 対応ターゲット・対応 OS
+
+| ターゲット | 対応 | 動作環境・備考 |
+| :--- | :---: | :--- |
+| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
+| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム（Pure MoonBit） |
+| **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
+| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
+
+## クイックスタート
+
+```moonbit
+fn main {
+  // 1. 固溶体・水和物の化学式をパース
+  let lsm = @composition.Composition::parse("La0.7Sr0.3MnO3") catch { _ => return }
+  let cuso4 = @composition.Composition::parse("CuSO4.5H2O") catch { _ => return }
+  println("LSM 分子量 = \{lsm.molar_mass()} g/mol, CuSO4·5H2O = \{cuso4.molar_mass()} g/mol")
+
+  // 2. 混合原子価に対応した酸化数推定（La0.7Sr0.3MnO3 で Mn = +3.3）
+  let guesses = @composition.guess_oxidation_states(lsm, max_results=3)
+  if !guesses.is_empty() {
+    println("最有力酸化数 (mixed=\{guesses[0].is_mixed_valence}): \{guesses[0].states}")
+  }
+
+  // 3. Shannon イオン半径を用いたペロブスカイト許容因子（BaTiO3）
+  match (
+    @composition.shannon_ionic_radius("Ba", 2, coordination=12),
+    @composition.shannon_ionic_radius("Ti", 4, coordination=6),
+    @composition.shannon_ionic_radius("O", -2, coordination=6),
+  ) {
+    (Some(r_a), Some(r_b), Some(r_x)) => {
+      let pf = @composition.perovskite_tolerance_factors(r_a, r_b, r_x, n_a=2.0) catch {
+        _ => return
+      }
+      println("BaTiO3: t = \{pf.goldschmidt_t}, tau = \{pf.bartel_tau}, stable = \{pf.is_stable_perovskite}")
+    }
+    _ => ()
+  }
+
+  // 4. 高エントロピー合金（HEA）記述子と 63 次元 Magpie 特徴量
+  let cantor = @composition.Composition::parse("CrMnFeCoNi") catch { _ => return }
+  let hea = @composition.hea_descriptors(cantor) catch { _ => return }
+  let magpie = @composition.magpie_features(cantor) catch { _ => return }
+  println(
+    "Cantor VEC = \{hea.vec}, delta = \{hea.atomic_size_mismatch_pct}%, Magpie = \{magpie.values.length()} 特徴量",
+  )
+
+  // 5. 固相法前駆体の秤量計算（Li 5% 過剰で LiCoO2 を 10 g 合成）
+  let target = @composition.Composition::parse("LiCoO2") catch { _ => return }
+  let precursors = [
+    @composition.PrecursorSpec::new("Li2CO3", "Li2CO3", purity=0.995, excess_fraction=0.05) catch {
+      _ => return
+    },
+    @composition.PrecursorSpec::new("Co3O4", "Co3O4", purity=0.99) catch { _ => return },
+  ]
+  let batch = @composition.balance_precursors(target, precursors, 10.0) catch { _ => return }
+  println(
+    "総秤量 = \{batch.total_batch_mass_g} g (焼成減量 = \{batch.volatile_loss_pct}%)",
+  )
+}
+```
+
+---
+
+## エラー型
+
+### `CompositionError`
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) suberror CompositionError {
+  InvalidFormula(String)
+  UnknownElement(String)
+  InvalidAmount(String)
+  UnbalancedBatch(String)
+  InvalidParameter(String)
+}
+```
+
+| バリアント | 送出条件 |
+| :--- | :--- |
+| `InvalidFormula(String)` | 空文字、未閉じ・不一致の括弧、不正文字、不正数値トークン、連続ドット（`..`）、または曖昧な二重ドット付加体表記（例: `"TiO1.5.2H2O"`）。 |
+| `UnknownElement(String)` | 未知の元素記号、または `1..103` の範囲外の原子番号。 |
+| `InvalidAmount(String)` | 空の組成配列、0 以下または非有限の組成量・重量分率・スケール係数。 |
+| `UnbalancedBatch(String)` | 空の前駆体配列、非負解が存在しない化学量論系、または `balance_precursors` の残差が `1e-6 * (1 + ||b||_2)` を超過した場合。 |
+| `InvalidParameter(String)` | 範囲外パラメータ（`(0, 1]` 外の `purity`、負の `excess_fraction`、0 以下の `target_mass_g`、`[0, 1]` 外の混合比・置換率、`substitute` で対象元素不在、`perovskite_tolerance_factors` で非正半径/`n_a` または `|r_a / r_b - 1| < 1e-6`、`hea_descriptors` で電気陰性度・融点欠損など）。 |
+
+---
+
+## 型リファレンス
+
+### `Composition`
+
+正の元素量を原子番号 $Z$ の昇順で正規化保持するイミュータブルな化学組成型です。フィールドはすべて非公開であり、コンストラクタ・アクセサ・フォーマッタ・代数メソッドを通じて操作します。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct Composition {
+  // private fields
+}
+```
+
+### `ElementProperty`
+
+原子番号 $Z = 1\text{–}103$（`H`〜`Lr`）の元素物性メタデータ。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct ElementProperty {
+  z : Int32
+  symbol : String
+  atomic_weight : Double
+  covalent_radius_angstrom : Double
+  metallic_radius_angstrom : Double?
+  pauling_electronegativity : Double?
+  valence_electrons : Int32
+  group : Int32
+  period : Int32
+  mendeleev_number : Int32
+  melting_point_k : Double?
+  first_ionization_ev : Double?
+  common_oxidation_states : Array[Int32]
+  ionic_radius_6coord_angstrom : Double?
+}
+```
+
+| フィールド | 型 | 単位・出典 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `z` | `Int32` | 無次元 | 原子番号 $Z \in [1, 103]$。 |
+| `symbol` | `String` | — | 正規化された IUPAC 元素記号（例: `"Fe"`, `"O"`）。 |
+| `atomic_weight` | `Double` | $\text{g/mol}$ | IUPAC (2021) 標準原子量。 |
+| `covalent_radius_angstrom` | `Double` | $\text{\AA}$ | 単結合共有結合半径（Cordero et al. 2008 / Pyykkö & Atsumi 2009）。 |
+| `metallic_radius_angstrom` | `Double?` | $\text{\AA}$ | Goldschmidt CN12 / Miracle & Senkov (2017) 金属半径（`H`, `B`, `C`, `N`, `O`, ハロゲン、希ガス等の非金属は `None`）。 |
+| `pauling_electronegativity` | `Double?` | Pauling スケール | ポーリング電気陰性度（標準値のない希ガスは `None`）。 |
+| `valence_electrons` | `Int32` | 電子数 | 価電子数（合金・無機固体向け Guo et al. 2011 の $s+p+d$ VEC 規約）。 |
+| `group` | `Int32` | `1..18` | IUPAC 周期表の族番号。 |
+| `period` | `Int32` | `1..7` | 周期表の周期番号。 |
+| `mendeleev_number` | `Int32` | `1..103` | Pettifor (1984) 化学スケールによるメンデレーエフ数。 |
+| `melting_point_k` | `Double?` | $\text{K}$ | 標準融点（CRC Handbook。常圧で未定義の `He` 等は `None`）。 |
+| `first_ionization_ev` | `Double?` | $\text{eV}$ | 第一イオン化エネルギー（NIST Atomic Spectra Database）。 |
+| `common_oxidation_states` | `Array[Int32]` | 素電荷 | 出現頻度の高い順に並んだ代表的な酸化数配列（`guess_oxidation_states` で使用）。 |
+| `ionic_radius_6coord_angstrom` | `Double?` | $\text{\AA}$ | 代表的な 6 配位 Shannon (1976) 有効イオン半径。 |
+
+### `OxidationGuess`
+
+`guess_oxidation_states` がヒューリスティック `score` の降順で返す電気的中性な酸化数候補。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct OxidationGuess {
+  states : Array[(String, Double)]
+  score : Double
+  is_mixed_valence : Bool
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `states` | `Array[(String, Double)]` | $e$ | 原子番号昇順の `(symbol, oxidation_state)` 配列。均一解では全要素が整数、`is_mixed_valence == true` のときは 1 元素が電荷を厳密に中化する分数平均酸化数をとる（例: `Fe3O4` で `Fe = +8/3`、`LiMn2O4` で `Mn = +3.5`、`La0.7Sr0.3MnO3` で `Mn = +3.3`）。 |
+| `score` | `Double` | 無次元 | 酸化数出現優先度とポーリング電気陰性度整合性を掛け合わせた尤度スコア。 |
+| `is_mixed_valence` | `Bool` | — | 純整数解なら `false`、単一多価元素が同符号の代表酸化数間で混合原子価をとる場合 `true`。 |
+
+### `PerovskiteFactors`
+
+$\text{ABX}_3$ ペロブスカイト化合物の幾何学的および機械学習由来の形成能因子。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct PerovskiteFactors {
+  goldschmidt_t : Double
+  octahedral_mu : Double
+  bartel_tau : Double
+  is_stable_perovskite : Bool
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `goldschmidt_t` | `Double` | 無次元 | Goldschmidt 許容因子 $t = \dfrac{r_A + r_X}{\sqrt{2}\,(r_B + r_X)}$。 |
+| `octahedral_mu` | `Double` | 無次元 | 八面体因子 $\mu = r_B / r_X$。 |
+| `bartel_tau` | `Double` | 無次元 | Bartel et al. (2019, *Sci. Adv.*) 許容因子 $\tau$。 |
+| `is_stable_perovskite` | `Bool` | — | ペロブスカイト安定予測：$r_A > r_B$ かつ $\tau < 4.18$ のとき `true`。 |
+
+### `HeaDescriptors`
+
+`hea_descriptors` が算出する高エントロピー合金（HEA）の経験的固溶体記述子。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct HeaDescriptors {
+  delta_s_mix_j_mol_k : Double
+  delta_s_mix_over_r : Double
+  vec : Double
+  atomic_size_mismatch_pct : Double
+  electronegativity_mismatch : Double
+  mean_radius_angstrom : Double
+  mean_melting_point_k : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `delta_s_mix_j_mol_k` | `Double` | $\text{J/(mol}\cdot\text{K)}$ | 理想配置混合エントロピー $\Delta S_{\text{mix}} = -R \sum_i c_i \ln c_i$。 |
+| `delta_s_mix_over_r` | `Double` | 無次元 | 無次元理想混合エントロピー $\Delta S_{\text{mix}} / R = -\sum_i c_i \ln c_i$。 |
+| `vec` | `Double` | 電子/原子 | 組成重み付き価電子濃度 $\text{VEC} = \sum_i c_i\,\text{VEC}_i$。 |
+| `atomic_size_mismatch_pct` | `Double` | $\%$ | Goldschmidt CN12 / Miracle–Senkov 金属半径（非金属のみ共有結合半径へフォールバック）による原子サイズ不整合 $\delta = 100\sqrt{\sum_i c_i (1 - r_i / \bar{r})^2}$。 |
+| `electronegativity_mismatch` | `Double` | Pauling スケール | ポーリング電気陰性度標準偏差 $\Delta\chi = \sqrt{\sum_i c_i (\chi_i - \bar{\chi})^2}$。 |
+| `mean_radius_angstrom` | `Double` | $\text{\AA}$ | 組成重み付き平均原子半径 $\bar{r} = \sum_i c_i r_i$。 |
+| `mean_melting_point_k` | `Double` | $\text{K}$ | 混合則による平均融点 $\bar{T}_m = \sum_i c_i T_{m,i}$。 |
+
+### `MagpieFeatures`
+
+材料機械学習向けの決定論的・スケール不変な 63 次元 Magpie 組成特徴量ベクトル。
+
+```moonbit
+#derive(@debug.Debug)
+pub struct MagpieFeatures {
+  names : Array[String]
+  values : Array[Double]
+  missing_properties : Array[String]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `names` | `Array[String]` | — | 63 個の特徴量名（10 物性 $\times$ 6 統計量 + `num_elements`, `stoich_l2_norm`, `stoich_l3_norm`）。 |
+| `values` | `Array[Double]` | 混在 | `names` に対応する 63 個の特徴量値。構成元素のいずれかで未定義の物性は 6 統計量すべてが `NaN` となる。 |
+| `missing_properties` | `Array[String]` | — | 1 つ以上の構成元素で欠損していた物性名のリスト。 |
+
+### `PrecursorSpec`
+
+固相法・湿式合成における前駆体試薬の仕様。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct PrecursorSpec {
+  name : String
+  formula : Composition
+  purity : Double
+  excess_fraction : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `name` | `String` | — | 試薬名ラベル（例: `"Li2CO3"`）。 |
+| `formula` | `Composition` | — | パース済み試薬化学式。 |
+| `purity` | `Double` | 質量分率 | 有効成分の純度 $(0, 1]$（例: $99.5\%$ なら `0.995`）。 |
+| `excess_fraction` | `Double` | モル分率 | 追加のモル過剰率 $\ge 0$（例: Li $5\%$ 過剰なら `0.05`）。 |
+
+### `BatchResult`
+
+目的生成物質量に対する前駆体化学量論バランス計算の結果。
+
+```moonbit
+#derive(@debug.Debug)
+pub struct BatchResult {
+  target_mass_g : Double
+  target_moles : Double
+  precursor_masses_g : Array[(String, Double)]
+  precursor_moles : Array[(String, Double)]
+  total_batch_mass_g : Double
+  volatile_loss_pct : Double
+  residual_norm : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `target_mass_g` | `Double` | $\text{g}$ | 目的生成物の設定質量。 |
+| `target_moles` | `Double` | $\text{mol}$ | 目的生成物の式量モル数 $n_{\text{target}} = m_{\text{target}} / M_{\text{target}}$。 |
+| `precursor_masses_g` | `Array[(String, Double)]` | $\text{g}$ | 過剰量および純度を加味した各前駆体の天秤秤量値 `(name, mass_g)`。 |
+| `precursor_moles` | `Array[(String, Double)]` | $\text{mol}$ | 過剰量を加味した各前駆体の有効モル数 `(name, moles)`。 |
+| `total_batch_mass_g` | `Double` | $\text{g}$ | 焼成前の全前駆体合計秤量質量。 |
+| `volatile_loss_pct` | `Double` | $\%$ | 焼成時の理論減量率 $100 \times (m_{\text{batch}} - m_{\text{target}}) / m_{\text{batch}}$。 |
+| `residual_norm` | `Double` | $\text{mol}$ | 不揮発元素バランスのユークリッド残差ノルム $\|A \mathbf{n}_{\text{stoich}} - \mathbf{b}_{\text{stoich}}\|_2$。 |
+
+---
+
+## 関数・メソッドリファレンス
+
+### 化学式パースと `Composition` コンストラクタ
+
+#### `Composition::parse`
+
+```moonbit
+pub fn Composition::parse(formula : String) -> Composition raise CompositionError
+```
+
+化学式文字列を解析し、重複元素を集約・原子番号 $Z$ 昇順に正規化した `Composition` を返します。
+
+対応構文および v0.2.0 パーサー仕様：
+- **入れ子括弧**: `()`, `[]`, `{}` と後置乗数に対応（例: `Li(Ni0.8Mn0.1Co0.1)O2`, `Ca3(PO4)2`, `[Fe(CN)6]`, `((TiO2)0.8(SiO2)0.2)`）。
+- **厳密な十進小数パース**: 有効桁・小数桁とも 15 桁以下は 64-bit 整数仮数と厳密な $10^k$ テーブル除算により二進浮動小数点累積誤差を回避して解析し、長桁トークンでは `@string.parse_double` へ自動フォールバックします。
+- **付加体・水和物セパレータ**: `.`, `*`, `·` (U+00B7), `•` (U+2022), `∙` (U+2219), `⋅` (U+22C5), `・` (U+30FB) および任意空白に対応。
+- **ASCII ピリオド `.` の水和物・付加体曖昧性解消**:
+  - 既知の溶媒和単位（`H2O2`, `H2O`, `D2O`, `NH3`, `HCl`, `HNO3`, `H2SO4`, `CH3OH`, `C2H5OH`）の直前にある単一 `.` は、前後ともに正であれば化学量論係数と付加体係数として分離します（例: `CuSO4.5H2O`, `Ni(NO3)2.6H2O`, `CoCl2.6NH3`）。
+  - 元素記号・括弧直前の末尾 `.` は付加体区切りとして扱います（例: `CuSO4.H2O`, `BaTiO3.SrTiO3`, `BaTiO2.95.SrTiO3`）。
+  - 二重ドット列は `0.5.2H2O`（例: `Mg3Al(OH)8(CO3)0.5.2H2O`：先頭セグメントが `0` $\to$ 小数係数 `0.5` + 付加体 `2H2O`）と `4.0.5H2O`（例: `CaSO4.0.5H2O`：中間セグメントが `0` $\to$ 整数係数 `4` + 小数付加体 `0.5H2O`）を厳密に判別します。
+  - **曖昧な二重ドット列の拒否**: 先頭・中間セグメントがともに非ゼロの並び（例: `TiO1.5.2H2O`）は黙って推測せず `InvalidFormula` を送出します（`·` または `*` で明示区切りしてください）。
+  - 三重ドット列（例: `BaTiO2.95.0.5SrTiO3`）は小数組成 + `.` + 小数付加体係数として解析されます。
+
+```moonbit
+let c1 = @composition.Composition::parse("CuSO4.5H2O")
+let c2 = @composition.Composition::parse("Mg3Al(OH)8(CO3)0.5.2H2O")
+let c3 = @composition.Composition::parse("CaSO4.0.5H2O")
+let c4 = @composition.Composition::parse("Li(Ni0.8Mn0.1Co0.1)O2")
+```
+
+#### `Composition::from_amounts`
+
+```moonbit
+pub fn Composition::from_amounts(
+  entries : Array[(String, Double)],
+) -> Composition raise CompositionError
+```
+
+明示的な `(symbol, amount)` ペア配列から `Composition` を構築します（大文字・小文字区別なし）。重複元素は合算され、負値・非有限値・合計 0 以下で `InvalidAmount`、未知元素で `UnknownElement` を送出します。
+
+```moonbit
+let comp = @composition.Composition::from_amounts([("Fe", 2.0), ("O", 3.0)])
+```
+
+#### `Composition::from_atomic_fractions`
+
+```moonbit
+pub fn Composition::from_atomic_fractions(
+  entries : Array[(String, Double)],
+) -> Composition raise CompositionError
+```
+
+原子分率（または原子 %）から `total_atoms() == 1.0` に正規化された `Composition` を構築します。
+
+```moonbit
+let hea = @composition.Composition::from_atomic_fractions([
+  ("Cr", 20.0), ("Mn", 20.0), ("Fe", 20.0), ("Co", 20.0), ("Ni", 20.0),
+])
+```
+
+#### `Composition::from_weight_fractions`
+
+```moonbit
+pub fn Composition::from_weight_fractions(
+  entries : Array[(String, Double)],
+) -> Composition raise CompositionError
+```
+
+IUPAC 標準原子量を用いて重量分率（または wt%）を原子分率へ変換し、`total_atoms() == 1.0` の `Composition` を構築します。
+
+$$
+n_i = \frac{w_i}{M_i}, \qquad x_i = \frac{n_i}{\sum_j n_j}
+$$
+
+```moonbit
+let steel = @composition.Composition::from_weight_fractions([
+  ("Fe", 72.0), ("Cr", 19.0), ("Ni", 9.0),
+])
+```
+
+---
+
+### `Composition` アクセサ・分率・正規化
+
+#### `Composition::elements`
+
+```moonbit
+pub fn Composition::elements(self : Composition) -> Array[String]
+```
+
+原子番号 $Z$ 昇順の元素記号配列を返します。
+
+```moonbit
+let elems = comp.elements()
+```
+
+#### `Composition::entries`
+
+```moonbit
+pub fn Composition::entries(self : Composition) -> Array[(String, Double)]
+```
+
+原子番号 $Z$ 昇順の `(symbol, amount)` 配列を返します。
+
+```moonbit
+let pairs = comp.entries()
+```
+
+#### `Composition::amount`
+
+```moonbit
+pub fn Composition::amount(self : Composition, symbol : String) -> Double
+```
+
+式単位中の `symbol` の元素量を返します（含まれない場合は `0.0`、大文字・小文字非区別）。
+
+```moonbit
+let n_o = comp.amount("O")
+```
+
+#### `Composition::contains`
+
+```moonbit
+pub fn Composition::contains(self : Composition, symbol : String) -> Bool
+```
+
+`symbol` が正の量で含まれるとき `true` を返します。
+
+```moonbit
+let has_li = comp.contains("Li")
+```
+
+#### `Composition::num_elements`
+
+```moonbit
+pub fn Composition::num_elements(self : Composition) -> Int32
+```
+
+含まれる元素種数を返します。
+
+```moonbit
+let k = comp.num_elements()
+```
+
+#### `Composition::total_atoms`
+
+```moonbit
+pub fn Composition::total_atoms(self : Composition) -> Double
+```
+
+記述された式単位あたりの総原子数 $\sum_i n_i$ を返します。
+
+```moonbit
+let natoms = comp.total_atoms()
+```
+
+#### `Composition::molar_mass`
+
+```moonbit
+pub fn Composition::molar_mass(self : Composition) -> Double
+```
+
+IUPAC (2021) 標準原子量による式単位モル質量 $M = \sum_i n_i M_i$（$\text{g/mol}$）を返します。
+
+```moonbit
+let mm = comp.molar_mass()
+```
+
+#### `Composition::mean_atomic_weight`
+
+```moonbit
+pub fn Composition::mean_atomic_weight(self : Composition) -> Double
+```
+
+1 原子あたりの平均原子量 `self.molar_mass() / self.total_atoms()`（$\text{g/mol}$ per atom）を返します。
+
+```moonbit
+let maw = comp.mean_atomic_weight()
+```
+
+#### `Composition::atomic_fraction`
+
+```moonbit
+pub fn Composition::atomic_fraction(
+  self : Composition,
+  symbol : String,
+) -> Double
+```
+
+`symbol` の原子（モル）分率 $x_i = n_i / \sum_j n_j \in [0, 1]$ を返します（不在時は `0.0`）。
+
+```moonbit
+let x_o = comp.atomic_fraction("O")
+```
+
+#### `Composition::atomic_fractions`
+
+```moonbit
+pub fn Composition::atomic_fractions(
+  self : Composition,
+) -> Array[(String, Double)]
+```
+
+全元素の `(symbol, atomic_fraction)` を原子番号昇順で返します。
+
+```moonbit
+let fracs = comp.atomic_fractions()
+```
+
+#### `Composition::weight_fraction`
+
+```moonbit
+pub fn Composition::weight_fraction(
+  self : Composition,
+  symbol : String,
+) -> Double
+```
+
+`symbol` の重量（質量）分率 $w_i = n_i M_i / M \in [0, 1]$ を返します（不在時は `0.0`）。
+
+```moonbit
+let w_fe = comp.weight_fraction("Fe")
+```
+
+#### `Composition::weight_fractions`
+
+```moonbit
+pub fn Composition::weight_fractions(
+  self : Composition,
+) -> Array[(String, Double)]
+```
+
+全元素の `(symbol, weight_fraction)` を原子番号昇順で返します。
+
+```moonbit
+let wts = comp.weight_fractions()
+```
+
+#### `Composition::fractional_composition`
+
+```moonbit
+pub fn Composition::fractional_composition(self : Composition) -> Composition
+```
+
+`total_atoms() == 1.0` に正規化した `Composition` を返します。
+
+```moonbit
+let unit = comp.fractional_composition()
+```
+
+#### `Composition::reduced_composition`
+
+```moonbit
+pub fn Composition::reduced_composition(
+  self : Composition,
+) -> (Composition, Double)
+```
+
+`reduced.scale(factor)` が `self` を再現する `(reduced, factor)` を返します。整数組成では最大公約数（GCD）による約分（`Fe4O6` $\to$ `(Fe2O3, 2.0)`）、小さな有理数組成（分母 `2..12` かつ約分後最大係数 $\le 12$）では最小整数化（`Fe0.4O0.6` $\to$ `(Fe2O3, 0.2)`）を行い、一般の小数固溶体（`La0.7Sr0.3MnO3`, `YBa2Cu3O6.95` 等）では記述式をそのまま `factor = 1.0` で保持します。
+
+```moonbit
+let (red, factor) = comp.reduced_composition()
+```
+
+#### `Composition::almost_equals`
+
+```moonbit
+pub fn Composition::almost_equals(
+  self : Composition,
+  other : Composition,
+  tol~ : Double = 1.0e-6,
+) -> Bool
+```
+
+正規化原子分率の各元素差が絶対許容誤差 `tol`（デフォルト `1.0e-6`）以内かどうかを判定します（スケール不変）。
+
+```moonbit
+let same = a.almost_equals(b, tol=1.0e-6)
+```
+
+---
+
+### 化学式フォーマット
+
+#### `Composition::hill_formula`
+
+```moonbit
+pub fn Composition::hill_formula(self : Composition) -> String
+```
+
+標準 Hill 記法で整形します（`C` を含む場合は `C`、`H`、残りをアルファベット順。`C` を含まない場合は全元素をアルファベット順）。
+
+```moonbit
+let hill = comp.hill_formula()
+```
+
+#### `Composition::reduced_formula`
+
+```moonbit
+pub fn Composition::reduced_formula(self : Composition) -> String
+```
+
+約分後の組成をポーリング電気陰性度の昇順で整形します（pymatgen 準拠。例: `Fe4O6` $\to$ `"Fe2O3"`）。
+
+```moonbit
+let rf = comp.reduced_formula()
+```
+
+#### `Composition::anonymous_formula`
+
+```moonbit
+pub fn Composition::anonymous_formula(self : Composition) -> String
+```
+
+約分後の組成を原子数昇順の匿名プロトタイプ表記へ変換します（例: `MgAl2O4` $\to$ `"AB2C4"`, `BaTiO3` $\to$ `"ABC3"`, `LiFePO4` $\to$ `"ABCD4"`）。
+
+```moonbit
+let proto = comp.anonymous_formula()
+```
+
+#### `Composition::markup_formula`
+
+```moonbit
+pub fn Composition::markup_formula(self : Composition) -> String
+```
+
+ポーリング電気陰性度昇順で、`ks250206/moonMatlib/plot` の科学テキスト描画と互換性のある `_{...}` 下付きマークアップ文字列を生成します（例: `"TiO_{2}"`）。
+
+```moonbit
+let label = comp.markup_formula()
+```
+
+---
+
+### 組成演算・元素置換
+
+#### `Composition::add`
+
+```moonbit
+pub fn Composition::add(
+  self : Composition,
+  other : Composition,
+) -> Composition
+```
+
+2 つの組成の元素量を要素ごとに加算します。
+
+```moonbit
+let hydrate = anhydrous.add(water)
+```
+
+#### `Composition::scale`
+
+```moonbit
+pub fn Composition::scale(
+  self : Composition,
+  factor : Double,
+) -> Composition raise CompositionError
+```
+
+全元素量に正の有限係数 `factor` を乗算します。`factor <= 0.0` または非有限値で `InvalidAmount` を送出します。
+
+```moonbit
+let supercell_comp = unit_comp.scale(4.0)
+```
+
+#### `Composition::blend`
+
+```moonbit
+pub fn Composition::blend(
+  self : Composition,
+  other : Composition,
+  x : Double,
+) -> Composition raise CompositionError
+```
+
+1 原子正規化組成（`fractional_composition()`）同士を $x \in [0, 1]$ で線形混合します。
+
+$$
+c_{\text{blend}}(x) = (1 - x)\,\hat{c}_{\text{self}} + x\,\hat{c}_{\text{other}}
+$$
+
+`x` が `[0, 1]` 外または非有限のとき `InvalidParameter` を送出します。
+
+<Aside type="note" title="原子分率ブレンドと式量モルブレンドの違い">
+  両入力を `total_atoms() == 1.0` に正規化してから混合するため、式単位あたりの原子数が異なる端成分同士では `x` は原子分率重みになります。式量モル比での混合 $(1 - x)\,c_1 + x\,c_2$ が必要な場合は `c1.scale(1.0 - x).add(c2.scale(x))` を使用してください。
+</Aside>
+
+```moonbit
+let solid_soln = a.blend(b, 0.3)
+```
+
+#### `Composition::substitute`
+
+```moonbit
+pub fn Composition::substitute(
+  self : Composition,
+  from_symbol : String,
+  to_symbol : String,
+  fraction : Double,
+) -> Composition raise CompositionError
+```
+
+`from_symbol` のうち割合 `fraction` $\in [0, 1]$ を `to_symbol` に置換した新しい組成を返します。未知元素で `UnknownElement`、`fraction` 範囲外や `from_symbol` 不在で `InvalidParameter` を送出します。
+
+```moonbit
+let lsm = @composition.Composition::parse("LaMnO3")
+let doped = lsm.substitute("La", "Sr", 0.3) // La0.7Sr0.3MnO3
+```
+
+---
+
+### 元素物性検索・拡張 Shannon イオン半径
+
+#### `lookup_element_property`
+
+```moonbit
+pub fn lookup_element_property(
+  symbol : String,
+) -> ElementProperty raise CompositionError
+```
+
+元素記号（大文字・小文字非区別、前後空白無視）から $Z = 1\text{–}103$ の `ElementProperty` を検索します。未知記号は `UnknownElement` を送出します。
+
+```moonbit
+let fe = @composition.lookup_element_property("Fe")
+```
+
+#### `lookup_element_property_by_z`
+
+```moonbit
+pub fn lookup_element_property_by_z(
+  z : Int32,
+) -> ElementProperty raise CompositionError
+```
+
+原子番号 `z`（`1..103`）から `ElementProperty` を検索します。範囲外は `UnknownElement` を送出します。
+
+```moonbit
+let ti = @composition.lookup_element_property_by_z(22)
+```
+
+#### `shannon_ionic_radius`
+
+```moonbit
+pub fn shannon_ionic_radius(
+  symbol : String,
+  charge : Int32,
+  coordination~ : Int32 = 6,
+) -> Double?
+```
+
+Shannon (1976, *Acta Cryst.* A32, 751–767) の有効イオン半径（IR スケール、$\text{\AA}$）を `(symbol, charge, coordination)`（デフォルト `coordination = 6`）で検索します。未収録の組は `None` を返します。
+
+収録範囲とスピン状態規約：
+- アルカリ金属（`Li`〜`Cs`）、アルカリ土類金属（`Mg`〜`Ba`）、希土類・全ランタノイド（`Sc`, `Y`, `La`〜`Lu`、`Ce3+`/`Ce4+`, `Eu2+`/`Eu3+` 含む）、前期遷移金属（`Ti`, `Zr`, `Hf`, `V`, `Nb`, `Ta`, `Mo`, `W`）、$3d$ 遷移金属（`Cr`, `Mn`, `Fe`, `Co`, `Ni`, `Cu`, `Zn`）、$p$ ブロック陽イオン（`Al`, `Ga`, `In`, `Si`, `Ge`, `Sn`, `Sb`, `Pb`, `Bi`）、陰イオン（`O2-`, `F-`, `Cl-`, `Br-`, `I-`, `S2-`, `N3-`）を広く収録。
+- `Sn2+`（CN=6）はハロゲン化物ペロブスカイト向けの $1.15\;\text{\AA}$（Travis et al. 2016 / Bartel et al. 2019）を採用。
+- $3d$ 遷移金属のスピン規約：`Mn2+`, `Mn3+`, `Fe2+`, `Fe3+`, `Co2+` は**高スピン（HS）**、`Co3+`, `Ni3+` は層状正極材料（$\text{LiCoO}_2$ / NMC）で標準的な**低スピン（LS）**半径を採用。
+
+```moonbit
+let r_ba_12 = @composition.shannon_ionic_radius("Ba", 2, coordination=12) // Some(1.61)
+let r_o_6 = @composition.shannon_ionic_radius("O", -2)                    // Some(1.40)
+```
+
+---
+
+### 酸化数推定・電荷中性チェック
+
+#### `is_charge_balanced`
+
+```moonbit
+pub fn is_charge_balanced(
+  comp : Composition,
+  states : Array[(String, Double)],
+  tol~ : Double = 1.0e-4,
+) -> Bool
+```
+
+指定された `(symbol, oxidation_state)` 割り当てのもとで全元素が網羅され、総電荷が次式を満たすとき `true` を返します。
+
+$$
+\left|\sum_i n_i q_i\right| \le \text{tol}
+$$
+
+```moonbit
+let ok = @composition.is_charge_balanced(
+  @composition.Composition::parse("Fe3O4"),
+  [("Fe", 8.0 / 3.0), ("O", -2.0)],
+)
+```
+
+#### `guess_oxidation_states`
+
+```moonbit
+pub fn guess_oxidation_states(
+  comp : Composition,
+  max_results~ : Int32 = 5,
+  allow_mixed_valence~ : Bool = true,
+) -> Array[OxidationGuess]
+```
+
+分枝限定バックトラッキング探索により、電気的中性条件（$\lvert\sum_i n_i q_i\rvert \le 10^{-4}$）を満たす酸化数割り当て候補をスコア降順で最大 `max_results` 件（デフォルト `5`）返します。
+
+1. 単体物質（$k = 1$）は酸化数 `0.0`・`score = 1.0` を返します。
+2. まず全元素が均一な整数酸化数をとる解（`is_mixed_valence = false`）を探索します。
+3. `allow_mixed_valence = true`（デフォルト）かつ純整数解が存在しない場合、2 つ以上の代表酸化数をもつ多価元素 1 種について、同符号の代表酸化数 $q_{\text{lo}} < q_m < q_{\text{hi}}$ の間に厳密に挟まれる分数平均酸化数 $q_m$ を許容して探索します（例: $\text{Fe}_3\text{O}_4 \to \text{Fe}^{+8/3}$、$\text{LiMn}_2\text{O}_4 \to \text{Mn}^{+3.5}$、$\text{La}_{0.7}\text{Sr}_{0.3}\text{MnO}_3 \to \text{Mn}^{+3.3}$）。
+4. 代表酸化数順位の事前重みとポーリング電気陰性度逆転ペナルティ（陽イオンが陰イオンより電気陰性度 $+0.05$ 超高い対ごとに `0.05` 倍）の積でスコアリングします。
+
+```moonbit
+let guesses = @composition.guess_oxidation_states(
+  @composition.Composition::parse("LiMn2O4"),
+  max_results=3,
+  allow_mixed_valence=true,
+)
+```
+
+---
+
+### 材料記述子（ペロブスカイト・HEA・Magpie）
+
+#### `perovskite_tolerance_factors`
+
+```moonbit
+pub fn perovskite_tolerance_factors(
+  r_a : Double,
+  r_b : Double,
+  r_x : Double,
+  n_a~ : Double = 2.0,
+) -> PerovskiteFactors raise CompositionError
+```
+
+イオン半径 $r_A, r_B, r_X$（$\text{\AA}$）および A サイト形式酸化数 $n_A$（デフォルト `2.0`、ハロゲン化物ペロブスカイトでは `1.0`）から Goldschmidt 許容因子 $t$、八面体因子 $\mu$、および Bartel et al. (2019, *Sci. Adv.*) 許容因子 $\tau$ を算出します。
+
+$$
+t = \frac{r_A + r_X}{\sqrt{2}\,(r_B + r_X)}, \qquad \mu = \frac{r_B}{r_X}, \qquad \tau = \frac{r_X}{r_B} - n_A \left(n_A - \frac{r_A / r_B}{\ln(r_A / r_B)}\right)
+$$
+
+安定判定は `is_stable_perovskite = (r_a > r_b) && (bartel_tau < 4.18)` です。半径または `n_a` が非正・非有限の場合、または Bartel $\tau$ の対数特異点ガード $\lvert r_A / r_B - 1\rvert < 10^{-6}$ に該当する場合は `InvalidParameter` を送出します。
+
+```moonbit
+let pf = @composition.perovskite_tolerance_factors(1.61, 0.605, 1.40, n_a=2.0)
+```
+
+#### `hea_descriptors`
+
+```moonbit
+pub fn hea_descriptors(
+  comp : Composition,
+) -> HeaDescriptors raise CompositionError
+```
+
+原子分率 $c_i$ から高エントロピー合金（HEA）の標準固溶体記述子を算出します。
+
+$$
+\frac{\Delta S_{\text{mix}}}{R} = -\sum_i c_i \ln c_i, \qquad \text{VEC} = \sum_i c_i\,\text{VEC}_i, \qquad \delta\;(\%) = 100\sqrt{\sum_i c_i \left(1 - \frac{r_i}{\bar{r}}\right)^2}, \qquad \Delta\chi = \sqrt{\sum_i c_i (\chi_i - \bar{\chi})^2}
+$$
+
+気体定数には $R = 8.31446261815324\;\text{J/(mol}\cdot\text{K)}$ を用います。原子半径 $r_i$ には **Goldschmidt CN12 / Miracle & Senkov (2017)** の `metallic_radius_angstrom` を優先使用し、侵入型非金属（`C`, `N`, `B`, `Si` 等）のように金属半径が `None` の元素のみ `covalent_radius_angstrom` にフォールバックします。構成元素に電気陰性度または融点が未定義の元素が含まれる場合、`InvalidParameter` を送出します。
+
+```moonbit
+let hea = @composition.hea_descriptors(
+  @composition.Composition::parse("TiZrHfNbTa"),
+)
+```
+
+#### `magpie_features`
+
+```moonbit
+pub fn magpie_features(
+  comp : Composition,
+) -> MagpieFeatures raise CompositionError
+```
+
+決定論的かつスケール不変な **63 次元 Magpie** 組成特徴量ベクトル（Ward et al., *npj Comput. Mater.* **2**, 16028, 2016）を生成します。
+
+- **60 個の元素物性統計量**: 10 種類の元素物性（`z`, `atomic_weight`, `covalent_radius`, `electronegativity`, `valence_electrons`, `group`, `period`, `mendeleev_number`, `melting_point_k`, `first_ionization_ev`）それぞれについて、正規化原子分率 $f_i$ による 6 統計量を算出：
+  - `mean`: $\bar{p} = \sum_i f_i p_i$
+  - `avg_dev`: Magpie 重み付き平均絶対偏差 $\sum_i f_i \lvert p_i - \bar{p}\rvert$
+  - `std`: $\sqrt{\sum_i f_i (p_i - \bar{p})^2}$
+  - `min`: $\min_i p_i$
+  - `max`: $\max_i p_i$
+  - `range`: $\max_i p_i - \min_i p_i$
+- **3 個の化学量論特徴量**: `num_elements`（元素数 $k$）、`stoich_l2_norm` $= \left(\sum_i f_i^2\right)^{1/2}$、`stoich_l3_norm` $= \left(\sum_i f_i^3\right)^{1/3}$。
+
+<Aside type="caution" title="欠損物性の扱い">
+  希ガスの電気陰性度・融点など、構成元素のいずれかで物性値が欠損している場合でも、残りの元素だけで重みを暗黙再正規化することはしません。該当物性名を `missing_properties` に記録し、`values` 内の対応する 6 統計量をすべて `NaN` に設定します。
+</Aside>
+
+```moonbit
+let feat = @composition.magpie_features(
+  @composition.Composition::parse("LiFePO4"),
+)
+println("特徴量数: \{feat.names.length()}, 欠損物性: \{feat.missing_properties.length()}")
+```
+
+---
+
+### 前駆体バッチ秤量計算
+
+#### `PrecursorSpec::new`
+
+```moonbit
+pub fn PrecursorSpec::new(
+  name : String,
+  formula_str : String,
+  purity~ : Double = 1.0,
+  excess_fraction~ : Double = 0.0,
+) -> PrecursorSpec raise CompositionError
+```
+
+検証済みの `PrecursorSpec` を生成します。`name` が空、`purity` が $(0, 1]$ 外、または `excess_fraction < 0.0`／非有限のとき `InvalidParameter` を、化学式不正時は `Composition::parse` のエラーを送出します。
+
+```moonbit
+let li2co3 = @composition.PrecursorSpec::new(
+  "Li2CO3",
+  "Li2CO3",
+  purity=0.995,
+  excess_fraction=0.05,
+)
+```
+
+#### `balance_precursors`
+
+```moonbit
+pub fn balance_precursors(
+  target : Composition,
+  precursors : Array[PrecursorSpec],
+  target_mass_g : Double,
+  volatile_elements~ : Array[String] = ["C", "H", "N", "O"],
+) -> BatchResult raise CompositionError
+```
+
+目的組成 `target` を `target_mass_g`（$\text{g}$）合成するための各前駆体試薬の精密秤量値を算出します。
+
+アルゴリズムと計算規約：
+1. 焼成時に雰囲気と交換される揮発性元素 `volatile_elements`（デフォルト `["C", "H", "N", "O"]`）を除外します。系内の全元素が揮発性指定に含まれる場合（純有機 C/H/N/O 合成等）は自動的に全元素を明示的にバランスします。
+2. 単位モル化学量論系 $A\mathbf{x} = \mathbf{b}$（$\mathbf{x} \ge \mathbf{0}$）を構築し、正方非特異かつ非負直接解が得られる場合は `@linalg.solve` を、劣決定（前駆体数 $>$ 元素数）・過決定・特異・負解が生じる系ではスケール不変な **Lawson–Hanson 非負最小二乗法（`@optimize.nnls`、`tol = 1e-12`）** で求解します。
+3. 残差 $\|A\mathbf{x} - \mathbf{b}\|_2 \le 10^{-6}(1 + \|\mathbf{b}\|_2)$ および非負条件 $x_j \ge -10^{-7}$ を検証し、実現不可能なバッチは `UnbalancedBatch` を送出します。
+4. 目的モル数 $n_{\text{target}} = m_{\text{target}} / M_{\text{target}}$ を掛け、各前駆体の過剰率と純度を反映します。
+
+$$
+n_j^{\text{weigh}} = x_j\,n_{\text{target}}\,(1 + \text{excess\_fraction}_j), \qquad m_j^{\text{weigh}} = \frac{n_j^{\text{weigh}}\,M_j}{\text{purity}_j}
+$$
+
+```moonbit
+let target = @composition.Composition::parse("BaTiO3")
+let batch = @composition.balance_precursors(
+  target,
+  [
+    @composition.PrecursorSpec::new("BaCO3", "BaCO3", purity=0.99),
+    @composition.PrecursorSpec::new("TiO2", "TiO2", purity=0.999),
+  ],
+  25.0,
+)
+```
+
+<Aside type="tip" title="他パッケージとの連携">
+  `Composition::markup_formula()` の出力（例: `"LiFePO_{4}"`）は `ks250206/moonMatlib/plot` の論文品質 SVG タイトルや注釈にそのまま利用できます。また、パースした組成は `ks250206/moonMatlib/thermo` の凸包相図・電池電圧プロファイル計算へ直接連携できます。
+</Aside>

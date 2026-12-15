@@ -1,0 +1,1016 @@
+---
+title: thermo — 凸包相図・電池電圧曲線・CALPHAD・エリンガム・プールベ図
+description: ks250206/moonMatlib/thermo パッケージの完全 API リファレンス。N 成分 Quickhull 組成凸包相図、符号付きハル距離、化学ポテンシャル領域、開系グランドポテンシャル相図、多価イオン対応の電池電圧プロファイル、Redlich-Kister バイノーダル/スピノーダル相分離、エリンガム図、温度依存プールベ (E-pH) 図。
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+**パッケージ:** `ks250206/moonMatlib/thermo`
+
+`ks250206/moonMatlib/thermo` は、`ks250206/moonMatlib/composition` と `ks250206/moonScienceCore` 上に構築された Pure MoonBit の計算熱力学・相平衡エンジンです。**$N$ 成分組成凸包相図**（整数パック稜線キー・キャッシュ済みファセット AABB・事前計算 $N \times N$ 逆行列を備えた Quickhull）、**符号付きハル距離評価**（`distance_to_hull_ev_atom` および `allow_negative`）、**元素化学ポテンシャル安定領域**、**開系グランドポテンシャル解析**、**多価イオン対応 0 K Nernst インターカレーション電圧プロファイル**、**Redlich–Kister 二元系溶液のバイノーダル／スピノーダル相分離計算**、**エリンガム酸化平衡図**、および水の安定領域を含む**温度依存プールベ（$E\text{–pH}$）図**を提供します。
+
+## 対応ターゲット・対応 OS
+
+| ターゲット | 対応 | 動作環境・備考 |
+| :--- | :---: | :--- |
+| **`wasm-gc`** | ✅ | ブラウザ / Node.js / Wasmtime（外部 C FFI 不要） |
+| **`wasm`（linear）** | ✅ | すべての WebAssembly ランタイム（Pure MoonBit） |
+| **`js`** | ✅ | ブラウザ / Node.js / Deno / Bun |
+| **`native`** | ✅ | **Linux** (x86\_64 / arm64), **macOS** (Apple Silicon / Intel), **Windows** (x86\_64) |
+
+## クイックスタート
+
+```moonbit
+fn main {
+  // 1. Li-Fe-P-O 四元系凸包相図を構築し、相安定性を評価
+  let entries = [
+    @thermo.PhaseEntry::new("Li", "Li", -1.90) catch { _ => return },
+    @thermo.PhaseEntry::new("Fe", "Fe", -8.31) catch { _ => return },
+    @thermo.PhaseEntry::new("P", "P", -5.41) catch { _ => return },
+    @thermo.PhaseEntry::new("O2", "O", -4.95) catch { _ => return },
+    @thermo.PhaseEntry::new("FePO4", "FePO4", -6.50) catch { _ => return },
+    @thermo.PhaseEntry::new("LiFePO4", "LiFePO4", -6.34) catch { _ => return },
+  ]
+  let pd = @thermo.PhaseDiagram::build(entries) catch { _ => return }
+  let stab = pd.evaluate(entries[5]) catch { _ => return }
+  println(
+    "LiFePO4: dHf = \{stab.formation_energy_ev_atom} eV/atom, E_hull = \{stab.e_above_hull_ev_atom} eV/atom",
+  )
+
+  // 2. Li_x FePO4 の 0 K 電池電圧プロファイルを算出
+  let host = @composition.Composition::parse("FePO4") catch { _ => return }
+  let vp = @thermo.compute_voltage_profile(pd, "Li", host) catch { _ => return }
+  println(
+    "平均電圧 = \{vp.average_voltage_v} V, 容量 = \{vp.total_capacity_mah_g} mAh/g, エネルギー密度 = \{vp.total_energy_wh_kg} Wh/kg",
+  )
+
+  // 3. Redlich-Kister 正則溶液モデルの 800 K における相分離（バイノーダル／スピノーダル）
+  let rk = @thermo.RedlichKisterModel::regular(20000.0)
+  let gap = rk.find_miscibility_gap(800.0) catch { _ => return }
+  println(
+    "相分離 = \{gap.has_gap}, バイノーダル = [\{gap.binodal_x1}, \{gap.binodal_x2}]",
+  )
+
+  // 4. pH 7、353.15 K (80 °C) における水の熱力学的電位窓
+  let e_her = @thermo.water_her_potential_v(7.0, temp_k=353.15)
+  let e_oer = @thermo.water_oer_potential_v(7.0, temp_k=353.15)
+  println("pH 7, 80 °C 水の電位窓: [\{e_her} V, \{e_oer} V] vs SHE")
+}
+```
+
+---
+
+## 定数
+
+| 定数 | 型 | 値 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- | :--- |
+| `GAS_CONST_J_MOL_K` | `Double` | `8.314462618` | $\text{J/(mol}\cdot\text{K)}$ | SI (2019) モル気体定数 $R$。 |
+| `FARADAY_C_MOL` | `Double` | `96485.33212` | $\text{C/mol}$ | ファラデー定数 $F$。 |
+| `EV_TO_KJ_MOL` | `Double` | `96.48533212` | $\text{kJ/(mol}\cdot\text{eV)}$ | $\text{eV/atom}$（または $\text{eV/f.u.}$）から $\text{kJ/mol}$ への換算係数。 |
+
+---
+
+## エラー型
+
+### `ThermoError`
+
+`Show`, `Eq`, `@debug.Debug` を実装しています。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub(all) suberror ThermoError {
+  InvalidEntry(String)
+  IncompleteSystem(String)
+  InvalidParameter(String)
+  SolverFailed(String)
+}
+pub impl Show for ThermoError
+```
+
+| バリアント | 送出条件 |
+| :--- | :--- |
+| `InvalidEntry(String)` | 空の相名・反応式・化学種名・化学式、不正な化学式、非有限エネルギー、空のエントリ／種配列、または不安定相に対する `chemical_potentials` 呼び出し。 |
+| `IncompleteSystem(String)` | `PhaseDiagram::build` における純元素参照相の欠損、相図外の元素を含むエントリ、`grand_potential` における開元素不在・閉元素参照欠損、`compute_voltage_profile` で $A_x\text{Host}$ 軸上の組成点が 2 点未満の場合。 |
+| `InvalidParameter(String)` | 0 以下または非有限の温度、`[0, 1]` や `(0, 1)` 外のモル分率、負の許容誤差、0 以下の `omega_j_mol`、不正なエリンガム温度範囲・プールベ化学量論・グリッド範囲、0 以下の `ion_charge`、または `ion_charge` 省略時の未知キャリアイオン価数。 |
+| `SolverFailed(String)` | 凸包ホライゾン構築、包含単体探索、重心座標計算、または化学ポテンシャル連立一次方程式の数値解法が失敗した場合。 |
+
+---
+
+## 型リファレンス
+
+### 凸包・相図関連型
+
+#### `PhaseEntry`
+
+表示名・パース済み `Composition`・1 原子あたりエネルギー（$\text{eV/atom}$）をもつ熱力学相エントリ。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct PhaseEntry {
+  name : String
+  composition : @composition.Composition
+  energy_per_atom_ev : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `name` | `String` | — | 相ラベル／識別子（例: `"mp-19017"`, `"LiFePO4"`）。 |
+| `composition` | `@composition.Composition` | — | パース済み化学組成。 |
+| `energy_per_atom_ev` | `Double` | $\text{eV/atom}$ | 1 原子あたりに正規化された全エネルギー（または生成エネルギー）。 |
+
+#### `DecompositionProduct`
+
+凸包平衡分解における 1 つの安定生成相成分。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct DecompositionProduct {
+  entry_name : String
+  formula : String
+  atomic_fraction : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `entry_name` | `String` | — | 凸包頂点をなす安定相のエントリ名。 |
+| `formula` | `String` | — | 安定相の約分化学式。 |
+| `atomic_fraction` | `Double` | 無次元 | 分解反応における原子分率（重心重み $w_j \in (0, 1]$、総和 $1.0$）。 |
+
+#### `HullStability`
+
+`PhaseDiagram` 凸包に対する相安定性評価結果。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct HullStability {
+  entry_name : String
+  formula : String
+  formation_energy_ev_atom : Double
+  e_above_hull_ev_atom : Double
+  distance_to_hull_ev_atom : Double
+  is_stable : Bool
+  decomposition : Array[DecompositionProduct]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `entry_name` | `String` | — | 評価対象エントリ名。 |
+| `formula` | `String` | — | 評価対象エントリの約分化学式。 |
+| `formation_energy_ev_atom` | `Double` | $\text{eV/atom}$ | 生成エネルギー $\Delta H_f = E - \sum_k x_k E_k^{\text{ref}}$。 |
+| `e_above_hull_ev_atom` | `Double` | $\text{eV/atom}$ | ハル上エネルギー。デフォルトでは $\max(0, \Delta H_f - E_{\text{hull}})$ にクランプされ、`evaluate(..., allow_negative=true)` 指定時は符号付きの `distance_to_hull_ev_atom` と一致する。 |
+| `distance_to_hull_ev_atom` | `Double` | $\text{eV/atom}$ | 常に**符号付き**のハル距離 $\Delta H_f - E_{\text{hull}}$（既存凸包より下なら負、凸包上なら $0$、上なら正）。 |
+| `is_stable` | `Bool` | — | `distance_to_hull_ev_atom <= tol` のとき `true`。 |
+| `decomposition` | `Array[DecompositionProduct]` | — | `atomic_fraction` 降順の平衡分解相リスト（凸包上の安定相では自身 1 件）。 |
+
+#### `PhaseDiagram`
+
+$N$ 成分化学系（$N \ge 1$）の組成下側凸包相図。高速な $O(N^2)$ 評価のため、各ファセットの軸平行バウンディングボックス（AABB）および $N \times N$ 単体逆行列を非公開フィールドにキャッシュします。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct PhaseDiagram {
+  elements : Array[String]
+  entries : Array[PhaseEntry]
+  element_refs : Array[Double]
+  stable_indices : Array[Int32]
+  simplices : Array[Array[Int32]]
+  // private fields
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `elements` | `Array[String]` | — | 原子番号 $Z$ 昇順の系構成元素配列。 |
+| `entries` | `Array[PhaseEntry]` | — | 入力された全相エントリのスナップショット配列。 |
+| `element_refs` | `Array[Double]` | $\text{eV/atom}$ | `elements` 各元素の最安定純単体参照エネルギー $E_k^{\text{ref}}$。 |
+| `stable_indices` | `Array[Int32]` | インデックス | 凸包頂点を構成する安定基底状態相の `entries` インデックス配列（昇順）。 |
+| `simplices` | `Array[Array[Int32]]` | インデックス | 下側凸包ファセット配列。各単体は $N$ 相平衡領域をなす $N$ 個のエントリインデックスを保持。 |
+
+#### `GrandPotentialEntry`
+
+固定化学ポテンシャル $\mu_{\text{open}}$ の開系グランドポテンシャル空間へ射影された単一相。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct GrandPotentialEntry {
+  name : String
+  composition : @composition.Composition
+  grand_potential_ev_per_non_open : Double
+  open_fraction_per_non_open : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `name` | `String` | — | 相エントリ名。 |
+| `composition` | `@composition.Composition` | — | 元の化学組成。 |
+| `grand_potential_ev_per_non_open` | `Double` | $\text{eV / 閉元素原子}$ | 閉元素 1 原子あたりのグランドポテンシャル $\Phi = (e_{\text{atom}} - x_{\text{open}}\mu_{\text{open}}) / (1 - x_{\text{open}})$。 |
+| `open_fraction_per_non_open` | `Double` | $\text{開元素 / 閉元素}$ | 閉元素 1 原子あたりの開元素原子比 $N_{\text{open}} / N_{\text{closed}} = x_{\text{open}} / (1 - x_{\text{open}})$。 |
+
+#### `GrandPotentialResult`
+
+固定 `mu_open_ev` における開系グランドポテンシャル安定性解析の結果。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct GrandPotentialResult {
+  open_element : String
+  mu_open_ev : Double
+  stable_phases : Array[GrandPotentialEntry]
+  entries : Array[GrandPotentialEntry]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `open_element` | `String` | — | 化学リザーバと平衡する開元素の正規化記号（例: `"O"`, `"Li"`）。 |
+| `mu_open_ev` | `Double` | $\text{eV/atom}$ | 指定した開元素の化学ポテンシャル。 |
+| `stable_phases` | `Array[GrandPotentialEntry]` | — | $(N - 1)$ 成分閉元素グランドポテンシャル凸包から `tol` 以内にある安定相。 |
+| `entries` | `Array[GrandPotentialEntry]` | — | グランドポテンシャル空間へ射影された全非純開元素相。 |
+
+---
+
+### 電池インターカレーション電圧プロファイル型
+
+#### `VoltageStep`
+
+$A_x\text{Host}$ 軸上の 1 つの二相共存・定電圧プラトー区間。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct VoltageStep {
+  voltage_v : Double
+  x_low : Double
+  x_high : Double
+  capacity_mah_g : Double
+  phase_low : String
+  phase_high : String
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `voltage_v` | `Double` | $\text{V}$ | $A/A^{z+}$ 基準の平衡プラトー電圧。 |
+| `x_low` | `Double` | $\text{mol } A / \text{f.u. Host}$ | 低挿入側組成 $x_i$。 |
+| `x_high` | `Double` | $\text{mol } A / \text{f.u. Host}$ | 高挿入側組成 $x_{i+1}$。 |
+| `capacity_mah_g` | `Double` | $\text{mAh/g}$ | 完全放電相 $A_{x_{\max}}\text{Host}$ 質量基準のプラトー重量容量。 |
+| `phase_low` | `String` | — | 低 $x$（充電側）端相のエントリ名。 |
+| `phase_high` | `String` | — | 高 $x$（放電側）端相のエントリ名。 |
+
+#### `VoltageProfile`
+
+擬二元系 $A_x\text{Host}$（$x \ge 0$）に沿った 0 K Nernst インターカレーション電圧プロファイル。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct VoltageProfile {
+  working_ion : String
+  ion_charge : Int32
+  host_formula : String
+  steps : Array[VoltageStep]
+  average_voltage_v : Double
+  total_capacity_mah_g : Double
+  total_energy_wh_kg : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `working_ion` | `String` | — | 正規化されたキャリアイオン元素記号（例: `"Li"`, `"Na"`, `"Mg"`, `"Al"`）。 |
+| `ion_charge` | `Int32` | $e$ | 電圧および容量スケーリングに使用したイオン価数 $z$。 |
+| `host_formula` | `String` | — | ホスト構造の約分化学式。 |
+| `steps` | `Array[VoltageStep]` | — | $x$ 昇順（電圧単調減少）の二相プラトー配列。 |
+| `average_voltage_v` | `Double` | $\text{V}$ | $x_{\min}$ から $x_{\max}$ までの全体平均電圧。 |
+| `total_capacity_mah_g` | `Double` | $\text{mAh/g}$ | 完全放電相 $A_{x_{\max}}\text{Host}$ 1 g あたりの理論総重量容量。 |
+| `total_energy_wh_kg` | `Double` | $\text{Wh/kg}$ | 理論重量エネルギー密度 $\sum_i V_i\,\Delta Q_i$。 |
+
+---
+
+### 二元系溶液（CALPHAD / Redlich–Kister）型
+
+#### `RedlichKisterModel`
+
+二元系 $A\text{–}B$ 溶液相（$x$ は成分 $B$ のモル分率）に対する CALPHAD Redlich–Kister 過剰ギブズエネルギー多項式モデル：
+
+$$
+G_{\text{ex}}(x, T) = x(1 - x)\sum_{k} \left(L_k^{(0)} + T\,L_k^{(1)}\right)(2x - 1)^k
+$$
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct RedlichKisterModel {
+  l_params_j_mol : Array[Double]
+  l_temp_j_mol_k : Array[Double]
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `l_params_j_mol` | `Array[Double]` | $\text{J/mol}$ | 温度非依存の相互作用係数 $L_k^{(0)}$。 |
+| `l_temp_j_mol_k` | `Array[Double]` | $\text{J/(mol}\cdot\text{K)}$ | 線形温度係数 $L_k^{(1)}$（短い配列はゼロ埋め）。 |
+
+#### `MiscibilityGap`
+
+温度 $T$ における二元系溶液のバイノーダル（共通接線平衡）およびスピノーダル（変曲点）相分離境界。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct MiscibilityGap {
+  temp_k : Double
+  has_gap : Bool
+  binodal_x1 : Double
+  binodal_x2 : Double
+  spinodal_x1 : Double
+  spinodal_x2 : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `temp_k` | `Double` | $\text{K}$ | 評価温度。 |
+| `has_gap` | `Bool` | — | 負曲率スピノーダル領域と二相分離が存在するとき `true`。 |
+| `binodal_x1` | `Double` | モル分率 | 低濃度側バイノーダル組成 $x_1^{\text{bin}}$（相分離なし時は `0.0`）。 |
+| `binodal_x2` | `Double` | モル分率 | 高濃度側バイノーダル組成 $x_2^{\text{bin}}$（相分離なし時は `0.0`）。 |
+| `spinodal_x1` | `Double` | モル分率 | 低濃度側スピノーダル組成 $x_1^{\text{spin}}$（$\partial^2 G / \partial x^2 = 0$）。 |
+| `spinodal_x2` | `Double` | モル分率 | 高濃度側スピノーダル組成 $x_2^{\text{spin}}$（$\partial^2 G / \partial x^2 = 0$）。 |
+
+---
+
+### エリンガム図・プールベ図型
+
+#### `EllinghamLine`
+
+$\text{O}_2$ 1 モルあたりに正規化された線形エリンガム酸化反応直線：
+
+$$
+\Delta G^\circ(T) = \Delta H^\circ - T\,\frac{\Delta S^\circ}{1000} \quad (\text{kJ / mol O}_2)
+$$
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct EllinghamLine {
+  reaction : String
+  delta_h_kj_mol_o2 : Double
+  delta_s_j_mol_o2_k : Double
+  t_min_k : Double
+  t_max_k : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `reaction` | `String` | — | 反応式文字列（例: `"2 Fe + O2 -> 2 FeO"`）。 |
+| `delta_h_kj_mol_o2` | `Double` | $\text{kJ/mol O}_2$ | 標準反応エンタルピー $\Delta H^\circ$。 |
+| `delta_s_j_mol_o2_k` | `Double` | $\text{J/(mol O}_2\cdot\text{K)}$ | 標準反応エントロピー $\Delta S^\circ$。 |
+| `t_min_k` | `Double` | $\text{K}$ | 有効温度下限 $T_{\min} > 0$。 |
+| `t_max_k` | `Double` | $\text{K}$ | 有効温度上限 $T_{\max} > T_{\min}$。 |
+
+#### `PourbaixSpecies`
+
+単一金属プールベ（$E\text{–pH}$）図を構成する水溶性イオンまたは固体相 $\text{M}_{n_M}\text{O}_{n_O}\text{H}_{n_H}^{q}$。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct PourbaixSpecies {
+  name : String
+  formula : String
+  is_solid : Bool
+  charge : Int32
+  g0_ev : Double
+  n_metal : Double
+  n_o : Double
+  n_h : Double
+  log10_conc : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `name` | `String` | — | 表示名（例: `"Fe2+"`, `"Fe2O3(s)"`）。 |
+| `formula` | `String` | — | 化学式文字列。 |
+| `is_solid` | `Bool` | — | 凝縮固体相なら `true`（活量 $1$、`log10_conc` は無視）、水溶性種なら `false`。 |
+| `charge` | `Int32` | $e$ | イオン電荷 $q$（中性種・固体は `0`）。 |
+| `g0_ev` | `Double` | $\text{eV}$ | 式単位あたりの標準生成ギブズエネルギー $\Delta G_f^\circ$。 |
+| `n_metal` | `Double` | 原子/f.u. | 基準金属原子数 $n_M > 0$。 |
+| `n_o` | `Double` | 原子/f.u. | 酸素原子数 $n_O \ge 0$。 |
+| `n_h` | `Double` | 原子/f.u. | 水素原子数 $n_H \ge 0$。 |
+| `log10_conc` | `Double` | $\log_{10}(\text{mol/L})$ | 溶存イオン活量指数 $\log_{10} c$（デフォルト `-6.0`：腐食基準 $10^{-6}\;\text{M}$。`is_solid == false` のみ適用）。 |
+
+#### `PourbaixGrid`
+
+`compute_pourbaix_diagram` が生成する 2 次元 $E\text{–pH}$ 優勢相グリッド。`dominant_index` は `(iy_e, ix_ph)` の行優先順序 `dominant_index[iy * nx_ph + ix]` で格納されます。
+
+```moonbit
+#derive(Eq, @debug.Debug)
+pub struct PourbaixGrid {
+  ph_values : Array[Double]
+  e_values : Array[Double]
+  species_names : Array[String]
+  species_charges : Array[Int32]
+  dominant_index : Array[Int32]
+  nx_ph : Int32
+  ny_e : Int32
+  temperature_k : Double
+}
+```
+
+| フィールド | 型 | 単位 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `ph_values` | `Array[Double]` | pH | 長さ `nx_ph` の等間隔 pH 軸。 |
+| `e_values` | `Array[Double]` | $\text{V vs. SHE}$ | 長さ `ny_e` の等間隔電位軸。 |
+| `species_names` | `Array[String]` | — | `dominant_index` に対応する化学種名配列。 |
+| `species_charges` | `Array[Int32]` | $e$ | 各化学種の形式電荷配列。 |
+| `dominant_index` | `Array[Int32]` | インデックス | 最安定（最小グランドポテンシャル）化学種インデックスの平坦化配列（長さ `ny_e * nx_ph`）。 |
+| `nx_ph` | `Int32` | 点数 | pH 方向の格子点数。 |
+| `ny_e` | `Int32` | 点数 | 電位方向の格子点数。 |
+| `temperature_k` | `Double` | $\text{K}$ | Nernst 勾配 $k_N = R T \ln(10) / F$ の算出温度。 |
+
+---
+
+## 関数・メソッドリファレンス
+
+### 相エントリと $N$ 成分凸包相図
+
+#### `PhaseEntry::new`
+
+```moonbit
+pub fn PhaseEntry::new(
+  name : String,
+  formula_str : String,
+  energy_per_atom_ev : Double,
+) -> PhaseEntry raise ThermoError
+```
+
+表示名・化学式文字列・1 原子あたりエネルギー（$\text{eV/atom}$）から検証済み `PhaseEntry` を構築します。
+
+```moonbit
+let fe2o3 = @thermo.PhaseEntry::new("hematite", "Fe2O3", -6.72)
+```
+
+#### `PhaseEntry::from_total_energy`
+
+```moonbit
+pub fn PhaseEntry::from_total_energy(
+  name : String,
+  formula_str : String,
+  total_energy_ev : Double,
+) -> PhaseEntry raise ThermoError
+```
+
+式単位あたりの全エネルギー（$\text{eV}$）を `composition.total_atoms()` で自動除算し、`PhaseEntry` を構築します。
+
+```moonbit
+let batio3 = @thermo.PhaseEntry::from_total_energy("BaTiO3", "BaTiO3", -40.25)
+```
+
+#### `PhaseDiagram::build`
+
+```moonbit
+pub fn PhaseDiagram::build(
+  entries : Array[PhaseEntry],
+) -> PhaseDiagram raise ThermoError
+```
+
+任意の $N$ 成分化学系（$N = 1, 2, 3, 4, 5, \dots$）に対して厳密な下側組成凸包を構築します。
+
+- 構成元素を原子番号 $Z$ 昇順に正規化し、各元素の最安定純単体参照を特定します（純元素参照が欠ける場合は `IncompleteSystem` を送出）。
+- 量子化ハッシュバケットによる $O(M)$ 重複組成統合により、同一組成中の最低エネルギー多形のみを選出します。
+- 次元に応じた最適凸包アルゴリズムを実行：
+  - **$N = 1$**: 単一最安定参照相。
+  - **$N = 2$**: Andrew の単調鎖法（$O(M \log M)$）。
+  - **$N \ge 3$**: ファセット衝突リスト付き Quickhull 型 Beneath-Beyond 三角形分割。$N \le 5$ で 16-bit、$N \le 9$（256 相未満）で 8-bit のゼロ文字列割り当て `UInt64` パック稜線キー（高次元時は `RidgeKey`）および単一パス・ホライゾン抽出、2 パス準共面検証スイープを実行。
+- 各ファセットの AABB と $N \times N$ 単体逆行列を事前計算してキャッシュし、後続の `evaluate` / `all_stabilities` を $O(1)$ AABB 枝刈り + $O(N^2)$ 行列ベクトル積で高速化します。
+
+```moonbit
+let pd = @thermo.PhaseDiagram::build(entries)
+```
+
+#### `PhaseDiagram::formation_energy`
+
+```moonbit
+pub fn PhaseDiagram::formation_energy(
+  self : PhaseDiagram,
+  entry : PhaseEntry,
+) -> Double raise ThermoError
+```
+
+`self` の元素参照エネルギーを基準とした生成エネルギー（$\text{eV/atom}$）を算出します。
+
+$$
+\Delta H_f = E_{\text{atom}} - \sum_{k=1}^{N} x_k\,E_k^{\text{ref}}
+$$
+
+```moonbit
+let dhf = pd.formation_energy(candidate)
+```
+
+#### `PhaseDiagram::evaluate`
+
+```moonbit
+pub fn PhaseDiagram::evaluate(
+  self : PhaseDiagram,
+  entry : PhaseEntry,
+  tol~ : Double = 1.0e-7,
+  allow_negative~ : Bool = false,
+) -> HullStability raise ThermoError
+```
+
+任意の `entry`（相図内エントリまたは新規予測候補相）の凸包に対する相安定性を評価します。
+
+$$
+d_{\text{hull}} = \Delta H_f(\text{entry}) - \sum_{j=1}^{N} w_j\,\Delta H_f(\text{vertex}_j)
+$$
+
+- `distance_to_hull_ev_atom` は常に**符号付き**のハル距離 $d_{\text{hull}}$ を保持します（新規候補が既存凸包を下回る場合は負値）。
+- `e_above_hull_ev_atom` はデフォルト（`allow_negative = false`）では $\max(0, d_{\text{hull}})$ にクランプされ、`allow_negative = true` を指定すると符号付き `distance_to_hull_ev_atom` をそのまま返します。
+- `is_stable` は `distance_to_hull_ev_atom <= tol`（デフォルト `1.0e-7` $\text{eV/atom}$）で判定されます。
+
+```moonbit
+// 既存凸包に対する新規候補相の符号付きハル距離を評価
+let stab = pd.evaluate(new_candidate, allow_negative=true)
+println("符号付きハル距離 = \{stab.distance_to_hull_ev_atom} eV/atom")
+```
+
+#### `PhaseDiagram::stable_entries`
+
+```moonbit
+pub fn PhaseDiagram::stable_entries(self : PhaseDiagram) -> Array[PhaseEntry]
+```
+
+下側凸包上の安定基底状態 `PhaseEntry` 配列を返します。
+
+```moonbit
+let ground_states = pd.stable_entries()
+```
+
+#### `PhaseDiagram::all_stabilities`
+
+```moonbit
+pub fn PhaseDiagram::all_stabilities(
+  self : PhaseDiagram,
+  tol~ : Double = 1.0e-7,
+) -> Array[HullStability] raise ThermoError
+```
+
+`self.entries` の全エントリについてキャッシュ済み AABB・逆行列を用いて凸包安定性を一括評価します。
+
+```moonbit
+let all = pd.all_stabilities(tol=1.0e-6)
+```
+
+#### `PhaseDiagram::chemical_potentials`
+
+```moonbit
+pub fn PhaseDiagram::chemical_potentials(
+  self : PhaseDiagram,
+  stable_entry_name : String,
+) -> Array[Array[(String, Double)]] raise ThermoError
+```
+
+安定相 `stable_entry_name` に隣接するすべての凸包単体ファセットについて、次式を満たす元素化学ポテンシャル頂点 `[(element, mu_ev_per_atom), ...]` を返します。
+
+$$
+\sum_{k=1}^{N} x_k(\text{phase})\,\mu_k = E_{\text{atom}}(\text{phase})
+$$
+
+点欠陥生成エネルギー計算や合成雰囲気条件の解析に必要な安定化学ポテンシャル領域の頂点集合を与えます。不安定相名を指定すると `InvalidEntry` を送出します。
+
+```moonbit
+let mu_domains = pd.chemical_potentials("LiFePO4")
+```
+
+#### `PhaseDiagram::grand_potential`
+
+```moonbit
+pub fn PhaseDiagram::grand_potential(
+  self : PhaseDiagram,
+  open_element : String,
+  mu_open_ev : Double,
+  tol~ : Double = 1.0e-7,
+) -> GrandPotentialResult raise ThermoError
+```
+
+固定化学ポテンシャル $\mu_{\text{open}}$（$\text{eV/atom}$）の開元素リザーバ（$\text{O}_2$ 雰囲気や $\text{Li}$ 電極等）と平衡する開系グランドポテンシャル安定性を計算します。
+
+非開元素を含む全相について、閉元素 1 原子あたりのグランドポテンシャル：
+
+$$
+\Phi = \frac{E_{\text{tot}} - N_{\text{open}}\,\mu_{\text{open}}}{N_{\text{closed}}} = \frac{e_{\text{atom}} - x_{\text{open}}\,\mu_{\text{open}}}{1 - x_{\text{open}}}
+$$
+
+を算出し、$(N - 1)$ 成分の閉元素組成空間上で厳密な下側凸包を構築して `tol` 以内の安定相を特定します。
+
+```moonbit
+let gp = pd.grand_potential("O", -5.5)
+for phase in gp.stable_phases {
+  println("\{phase.name}: Phi = \{phase.grand_potential_ev_per_non_open} eV/non-O")
+}
+```
+
+---
+
+### 電池インターカレーション電圧プロファイル
+
+#### `compute_voltage_profile`
+
+```moonbit
+pub fn compute_voltage_profile(
+  pd : PhaseDiagram,
+  working_ion : String,
+  host_composition : @composition.Composition,
+  ion_ref_energy_ev? : Double,
+  ion_charge? : Int32,
+) -> VoltageProfile raise ThermoError
+```
+
+`pd` から擬二元系ライン $A_x\text{Host}$（$x \ge 0$）に沿った厳密な 0 K Nernst インターカレーション電圧プロファイルを算出します。
+
+1. 非イオン元素比が `host_composition` と一致する全相を抽出し、ホスト式単位あたりのエネルギー $E(x)$ の 1 次元下側凸包を構築します。
+2. イオン価数 $z = \text{ion\_charge}$ に対し、単調減少する各二相プラトー電圧、完全放電相 $A_{x_{\max}}\text{Host}$ 質量基準の重量容量（電池電極標準規約：例 $\text{LiFePO}_4$ で $169.9\;\text{mAh/g}$）、およびエネルギー密度を算出します。
+
+$$
+V_i = -\frac{E(x_{i+1}) - E(x_i) - (x_{i+1} - x_i)\,\mu_A^\circ}{z\,(x_{i+1} - x_i)}, \qquad \Delta Q_i\;(\text{mAh/g}) = \frac{z\,(x_{i+1} - x_i)\,F}{3.6\,M(A_{x_{\max}}\text{Host})}, \qquad E_{\text{spec}}\;(\text{Wh/kg}) = \sum_i V_i\,\Delta Q_i
+$$
+
+**キャリアイオン価数（`ion_charge?`）と参照エネルギー（`ion_ref_energy_ev?`）の規約：**
+- `ion_charge` を省略すると主要キャリアイオンを自動解決します：
+  - 1 価（$z = 1$）：`Li`, `Na`, `K`, `Rb`, `Cs`, `H`, `Ag`, `Cu`
+  - 2 価（$z = 2$）：`Mg`, `Ca`, `Zn`, `Sr`, `Ba`
+  - 3 価（$z = 3$）：`Al`, `Y`
+  - 上記以外のイオンは `ion_charge` の明示指定が必要（省略時は `InvalidParameter`）。
+- **多価銅系の注意点**：`Cu` の自動既定値は $z = 1$（$\text{Cu}^+$）です。$\text{Cu}^{2+}$ 電池系では必ず `ion_charge=2` を明示指定してください。
+- `ion_ref_energy_ev` 省略時は `pd` 内の純 `working_ion` 参照エネルギー $\mu_A^\circ$ を使用します。
+
+```moonbit
+// 多価 Mg2+ 正極（z = 2 を自動解決）
+let mg_host = @composition.Composition::parse("V2O5")
+let mg_vp = @thermo.compute_voltage_profile(pd_mg, "Mg", mg_host)
+
+// 2 価 Cu2+ 系（ion_charge=2 を明示指定）
+let cu_vp = @thermo.compute_voltage_profile(pd_cu, "Cu", host_comp, ion_charge=2)
+```
+
+---
+
+### 二元系溶液モデル（Redlich–Kister・相分離）
+
+#### `ideal_mixing_gibbs_j_mol`
+
+```moonbit
+pub fn ideal_mixing_gibbs_j_mol(
+  x : Double,
+  temp_k : Double,
+) -> Double raise ThermoError
+```
+
+モル分率 $x \in [0, 1]$・温度 $T > 0$（$\text{K}$）における理想混合ギブズエネルギー（$\text{J/mol}$）を計算します（$x = 0, 1$ で `0.0`）。
+
+$$
+G_{\text{id}}(x, T) = R T \left(x \ln x + (1 - x)\ln(1 - x)\right)
+$$
+
+```moonbit
+let g_id = @thermo.ideal_mixing_gibbs_j_mol(0.5, 1000.0)
+```
+
+#### `regular_solution_critical_temp_k`
+
+```moonbit
+pub fn regular_solution_critical_temp_k(
+  omega_j_mol : Double,
+) -> Double raise ThermoError
+```
+
+正の相互作用パラメータ $\Omega > 0$（$\text{J/mol}$）をもつ二元系正則溶液の上部臨界共溶温度 $T_c$（$\text{K}$）を算出します。
+
+$$
+T_c = \frac{\Omega}{2 R}
+$$
+
+```moonbit
+let tc = @thermo.regular_solution_critical_temp_k(20000.0)
+```
+
+#### `RedlichKisterModel::regular`
+
+```moonbit
+pub fn RedlichKisterModel::regular(omega_j_mol : Double) -> RedlichKisterModel
+```
+
+温度非依存の正則溶液モデル（$L_0^{(0)} = \Omega$, $L_0^{(1)} = 0$）を作成します。
+
+```moonbit
+let reg = @thermo.RedlichKisterModel::regular(18000.0)
+```
+
+#### `RedlichKisterModel::new`
+
+```moonbit
+pub fn RedlichKisterModel::new(
+  l_params_j_mol : Array[Double],
+  l_temp_j_mol_k~ : Array[Double] = [],
+) -> RedlichKisterModel
+```
+
+相互作用係数 $L_k^{(0)}$（$\text{J/mol}$）と任意の線形温度係数 $L_k^{(1)}$（$\text{J/(mol}\cdot\text{K)}$）から一般 Redlich–Kister モデルを作成します。短い方の配列はゼロ埋めされます。
+
+```moonbit
+let rk = @thermo.RedlichKisterModel::new(
+  [22000.0, 4500.0],
+  l_temp_j_mol_k=[-5.0, -1.2],
+)
+```
+
+#### `RedlichKisterModel::excess_gibbs_j_mol`
+
+```moonbit
+pub fn RedlichKisterModel::excess_gibbs_j_mol(
+  self : RedlichKisterModel,
+  x : Double,
+  temp_k : Double,
+) -> Double
+```
+
+Redlich–Kister 過剰ギブズエネルギー $G_{\text{ex}}(x, T)$（$\text{J/mol}$）を評価します。
+
+```moonbit
+let g_ex = rk.excess_gibbs_j_mol(0.4, 900.0)
+```
+
+#### `RedlichKisterModel::mixing_gibbs_j_mol`
+
+```moonbit
+pub fn RedlichKisterModel::mixing_gibbs_j_mol(
+  self : RedlichKisterModel,
+  x : Double,
+  temp_k : Double,
+) -> Double raise ThermoError
+```
+
+全混合ギブズエネルギー $G_{\text{mix}}(x, T) = G_{\text{id}}(x, T) + G_{\text{ex}}(x, T)$（$\text{J/mol}$）を算出します。
+
+```moonbit
+let g_mix = rk.mixing_gibbs_j_mol(0.4, 900.0)
+```
+
+#### `RedlichKisterModel::d2g_dx2_j_mol`
+
+```moonbit
+pub fn RedlichKisterModel::d2g_dx2_j_mol(
+  self : RedlichKisterModel,
+  x : Double,
+  temp_k : Double,
+) -> Double raise ThermoError
+```
+
+内部組成 $x \in (0, 1)$ における厳密な解析二階微分 $\partial^2 G_{\text{mix}} / \partial x^2$（$\text{J/mol}$）を返します。
+
+$$
+\frac{\partial^2 G_{\text{mix}}}{\partial x^2} = \frac{R T}{x(1 - x)} - 2 P(x) + 2(1 - 2x)P'(x) + x(1 - x)P''(x)
+$$
+
+```moonbit
+let curv = rk.d2g_dx2_j_mol(0.5, 900.0)
+```
+
+#### `RedlichKisterModel::find_miscibility_gap`
+
+```moonbit
+pub fn RedlichKisterModel::find_miscibility_gap(
+  self : RedlichKisterModel,
+  temp_k : Double,
+) -> MiscibilityGap raise ThermoError
+```
+
+温度 `temp_k`（$\text{K}$）における厳密なスピノーダル点（$\partial^2 G / \partial x^2 = 0$）およびバイノーダル共通接線点（$\mu_A(x_1) = \mu_A(x_2)$, $\mu_B(x_1) = \mu_B(x_2)$）を求解します。
+
+1. 端点対数クラスタ付きグリッド（$10^{-14}$〜$1 - 10^{-14}$）で全負曲率区間を走査（$T_c$ 極近傍の黄金分割チェック含む）し、解析三階微分を用いた安全付き Newton–二分法でスピノーダル根を精密化。
+2. サンプル曲線上の大域 1 次元下側凸包から最広の共通接線タイライン初期値を取得（高次 Redlich–Kister 多項式で複数の負曲率区間が生じる場合も大域最広二相領域を選択）。
+3. 減衰付き解析 2 次元 Newton 法でバイノーダル解を収束させ、必要時は単調 1 次元勾配二分法 + Newton 仕上げへフォールバックします。
+
+```moonbit
+let gap = rk.find_miscibility_gap(850.0)
+if gap.has_gap {
+  println("バイノーダル: [\{gap.binodal_x1}, \{gap.binodal_x2}], スピノーダル: [\{gap.spinodal_x1}, \{gap.spinodal_x2}]")
+}
+```
+
+---
+
+### エリンガム酸化平衡図
+
+#### `EllinghamLine::new`
+
+```moonbit
+pub fn EllinghamLine::new(
+  reaction : String,
+  delta_h_kj_mol_o2 : Double,
+  delta_s_j_mol_o2_k : Double,
+  t_min_k~ : Double = 298.15,
+  t_max_k~ : Double = 3000.0,
+) -> EllinghamLine raise ThermoError
+```
+
+$\text{O}_2$ 1 モルあたりの検証済み `EllinghamLine` を作成します。空の `reaction` は `InvalidEntry`、非有限値や $0 < T_{\min} < T_{\max}$ 違反は `InvalidParameter` を送出します。
+
+```moonbit
+let fe_feo = @thermo.EllinghamLine::new("2 Fe + O2 -> 2 FeO", -529.0, -130.0)
+let c_co = @thermo.EllinghamLine::new("2 C + O2 -> 2 CO", -221.0, 179.0)
+```
+
+#### `EllinghamLine::delta_g_kj`
+
+```moonbit
+pub fn EllinghamLine::delta_g_kj(
+  self : EllinghamLine,
+  temp_k : Double,
+) -> Double
+```
+
+標準酸化ギブズエネルギー $\Delta G^\circ(T) = \Delta H^\circ - T\,\Delta S^\circ / 1000$（$\text{kJ / mol O}_2$）を評価します。
+
+```moonbit
+let dg_1000 = fe_feo.delta_g_kj(1000.0)
+```
+
+#### `EllinghamLine::eq_log10_po2`
+
+```moonbit
+pub fn EllinghamLine::eq_log10_po2(
+  self : EllinghamLine,
+  temp_k : Double,
+) -> Double raise ThermoError
+```
+
+温度 `temp_k`（$\text{K}$）における平衡酸素分圧 $\log_{10}(p_{\text{O}_2} / \text{atm})$ を算出します。
+
+$$
+\Delta G^\circ(T) = R T \ln p_{\text{O}_2} \implies \log_{10} p_{\text{O}_2} = \frac{1000\,\Delta G^\circ(T)}{R T \ln 10}
+$$
+
+```moonbit
+let log_po2 = fe_feo.eq_log10_po2(1273.15)
+```
+
+#### `ellingham_crossover_temp_k`
+
+```moonbit
+pub fn ellingham_crossover_temp_k(
+  a : EllinghamLine,
+  b : EllinghamLine,
+) -> Double?
+```
+
+2 本のエリンガム直線が交差する温度（還元開始温度）$T_{\text{cross}}$（$\text{K}$）を算出します。
+
+$$
+T_{\text{cross}} = \frac{1000\,(\Delta H_a^\circ - \Delta H_b^\circ)}{\Delta S_a^\circ - \Delta S_b^\circ}
+$$
+
+平行（$\lvert \Delta S_a^\circ - \Delta S_b^\circ \rvert \le 10^{-12}$）、非正温度、または共通有効温度範囲 $[\max(T_{\min,a}, T_{\min,b}), \min(T_{\max,a}, T_{\max,b})]$ 外の場合は `None` を返します。
+
+```moonbit
+let t_red = @thermo.ellingham_crossover_temp_k(fe_feo, c_co)
+```
+
+---
+
+### 温度依存プールベ（$E\text{–pH}$）図
+
+#### `water_her_potential_v`
+
+```moonbit
+pub fn water_her_potential_v(
+  ph : Double,
+  temp_k~ : Double = 298.15,
+) -> Double
+```
+
+水の還元側安定限界線（水素発生反応 HER：$2\text{H}^+ + 2e^- \rightleftharpoons \text{H}_2$）の SHE 基準電位（$\text{V}$）を算出します。
+
+$$
+E_{\text{HER}}(\text{pH}, T) = -\frac{R T \ln 10}{F}\,\text{pH}
+$$
+
+```moonbit
+let e_her = @thermo.water_her_potential_v(7.0, temp_k=298.15)
+```
+
+#### `water_oer_potential_v`
+
+```moonbit
+pub fn water_oer_potential_v(
+  ph : Double,
+  temp_k~ : Double = 298.15,
+) -> Double
+```
+
+水の酸化側安定限界線（酸素発生反応 OER：$\text{O}_2 + 4\text{H}^+ + 4e^- \rightleftharpoons 2\text{H}_2\text{O}$）の SHE 基準電位（$\text{V}$）を標準電位温度係数（$dE^\circ/dT = -0.846\;\text{mV/K}$）を含めて算出します。
+
+$$
+E_{\text{OER}}(\text{pH}, T) = 1.229 - 0.000846\,(T - 298.15) - \frac{R T \ln 10}{F}\,\text{pH}
+$$
+
+```moonbit
+let e_oer = @thermo.water_oer_potential_v(7.0, temp_k=353.15)
+```
+
+#### `PourbaixSpecies::new`
+
+```moonbit
+pub fn PourbaixSpecies::new(
+  name : String,
+  formula : String,
+  is_solid : Bool,
+  charge : Int32,
+  g0_ev : Double,
+  n_metal : Double,
+  n_o : Double,
+  n_h : Double,
+  log10_conc~ : Double = -6.0,
+) -> PourbaixSpecies raise ThermoError
+```
+
+検証済みの `PourbaixSpecies` を生成します。`name` や `formula` が空のとき `InvalidEntry`、非有限値・`n_metal <= 0.0`・負の `n_o`/`n_h` で `InvalidParameter` を送出します。
+
+```moonbit
+let fe_s = @thermo.PourbaixSpecies::new("Fe(s)", "Fe", true, 0, 0.0, 1.0, 0.0, 0.0)
+let fe2 = @thermo.PourbaixSpecies::new("Fe2+", "Fe2+", false, 2, -0.818, 1.0, 0.0, 0.0, log10_conc=-6.0)
+```
+
+#### `PourbaixSpecies::grand_potential_ev`
+
+```moonbit
+pub fn PourbaixSpecies::grand_potential_ev(
+  self : PourbaixSpecies,
+  ph : Double,
+  e_she_v : Double,
+  temp_k~ : Double = 298.15,
+) -> Double
+```
+
+液体 $\text{H}_2\text{O}$（$G^\circ_{\text{H}_2\text{O}} = -2.4583\;\text{eV}$）および水溶液 $\text{H}^+$ を基準とした、金属 1 原子あたりの標準化プールベ・グランドポテンシャル（$\text{eV / 金属原子}$）を評価します。
+
+$$
+\tilde{G}(\text{pH}, E, T) = \frac{1}{n_M}\left[G^\circ - n_O G^\circ_{\text{H}_2\text{O}} - (2 n_O - n_H)\,k_N\,\text{pH} - (2 n_O - n_H + q)\,E + \mathbb{I}_{\text{aq}}\,k_N\log_{10} c\right]
+$$
+
+ここで $k_N = R T \ln(10) / F$ であり、固体相では $\mathbb{I}_{\text{aq}} = 0$、水溶性種では $\mathbb{I}_{\text{aq}} = 1$ です。
+
+```moonbit
+let g_fe2 = fe2.grand_potential_ev(4.0, 0.2, temp_k=298.15)
+```
+
+#### `dominant_pourbaix_species`
+
+```moonbit
+pub fn dominant_pourbaix_species(
+  species : Array[PourbaixSpecies],
+  ph : Double,
+  e_she_v : Double,
+  temp_k~ : Double = 298.15,
+) -> (Int32, Double) raise ThermoError
+```
+
+指定の `(ph, e_she_v, temp_k)` で最も熱力学的に優勢（$\tilde{G}$ 最小）な種の `(species_index, min_grand_potential_ev)` を返します。
+
+```moonbit
+let (dom_idx, min_g) = @thermo.dominant_pourbaix_species(species, 7.0, 0.4)
+```
+
+#### `compute_pourbaix_diagram`
+
+```moonbit
+pub fn compute_pourbaix_diagram(
+  species : Array[PourbaixSpecies],
+  ph_min~ : Double = 0.0,
+  ph_max~ : Double = 14.0,
+  n_ph~ : Int32 = 71,
+  e_min_v~ : Double = -2.0,
+  e_max_v~ : Double = 2.0,
+  n_e~ : Int32 = 81,
+  temp_k~ : Double = 298.15,
+) -> PourbaixGrid raise ThermoError
+```
+
+領域 $[\text{ph\_min}, \text{ph\_max}] \times [\text{e\_min\_v}, \text{e\_max\_v}]$（温度 `temp_k`）上の 2 次元 $E\text{–pH}$ 優勢相グリッドを計算します。各化学種のアフィン係数 $(c_0, c_{\text{pH}}, c_E)$ を事前計算してからグリッド全体を高速走査します。
+
+```moonbit
+let grid = @thermo.compute_pourbaix_diagram(
+  species,
+  ph_min=0.0,
+  ph_max=14.0,
+  n_ph=141,
+  e_min_v=-1.5,
+  e_max_v=2.0,
+  n_e=141,
+  temp_k=298.15,
+)
+```
+
+<Aside type="tip" title="相図・プールベ図の論文品質 SVG 描画">
+  `ks250206/moonMatlib/plot` の `@plot.render_binary_hull_svg(pd)`（二元系凸包）、`@plot.render_ternary_phase_svg(pd)`（三元系タイライン相図）、および `@plot.render_pourbaix_svg(grid, show_water_lines=true)`（水の安定領域付き $E\text{–pH}$ 図）で直接 SVG を出力できます。
+</Aside>

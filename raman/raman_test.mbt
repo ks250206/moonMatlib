@@ -288,3 +288,133 @@ test "PseudoVoigt and Gaussian deconvolution with built-in subtract_baseline" {
   assert_true(approx(fit_pure.peaks[1].fwhm, 26.0, 1.0e-4))
   assert_true(approx(fit_pure.peaks[1].eta, 0.65, 1.0e-4))
 }
+
+///|
+test "Regression: fit_raman exact D/G parameter recovery (Lorentzian & PseudoVoigt, clean and polynomial+AsLS)" {
+  let shifts = @raman.shift_grid(1000.0, 2000.0, 2.0)
+
+  // --- Case 1: 2-peak Lorentzian D (1350 cm^-1) + G (1580 cm^-1) ---
+  let d_lor = @raman.RamanPeakSpec::lorentzian("D", 1350.0, 500.0, 26.0)
+  let g_lor = @raman.RamanPeakSpec::lorentzian("G", 1580.0, 1100.0, 18.0)
+  let clean_lor = @raman.simulate_raman(shifts, [d_lor, g_lor], laser_nm=532.0)
+
+  let init_lor = [
+    @raman.RamanPeakSpec::lorentzian("D", 1344.0, 410.0, 32.0),
+    @raman.RamanPeakSpec::lorentzian("G", 1586.0, 920.0, 24.0),
+  ]
+
+  // 1a. Clean Lorentzian spectrum: center < 0.1 cm^-1, amp & FWHM < 1%, R^2 > 0.999
+  let fit_lor_clean = @raman.fit_raman(
+    clean_lor,
+    init_lor,
+    subtract_baseline=false,
+  )
+  assert_true(fit_lor_clean.converged)
+  assert_true(fit_lor_clean.r_squared > 0.999)
+  assert_true(approx(fit_lor_clean.peaks[0].center, 1350.0, 0.1))
+  assert_true(approx(fit_lor_clean.peaks[1].center, 1580.0, 0.1))
+  assert_true(rel_approx(fit_lor_clean.peaks[0].amplitude, 500.0, 0.01))
+  assert_true(rel_approx(fit_lor_clean.peaks[1].amplitude, 1100.0, 0.01))
+  assert_true(rel_approx(fit_lor_clean.peaks[0].fwhm, 26.0, 0.01))
+  assert_true(rel_approx(fit_lor_clean.peaks[1].fwhm, 18.0, 0.01))
+
+  // 1b. Smooth polynomial fluorescence baseline + AsLS subtraction:
+  // center < 0.5 cm^-1, amp & FWHM < 5%, converged == true
+  let lor_bg_y = Array::makei(shifts.length(), fn(i) {
+    let u = (shifts[i] - 1000.0) / 1000.0
+    let bg = 160.0 + 180.0 * u + 45.0 * u * u
+    clean_lor.intensity[i] + bg
+  })
+  let spec_lor_bg = @raman.RamanSpectrum::new(shifts, lor_bg_y, laser_nm=532.0)
+  let corr_lor_bg = @raman.subtract_baseline_asls(
+    spec_lor_bg,
+    lam=1.0e7,
+    p=0.001,
+  )
+  let fit_lor_bg = @raman.fit_raman(
+    corr_lor_bg,
+    init_lor,
+    subtract_baseline=false,
+  )
+  assert_true(fit_lor_bg.converged)
+  assert_true(fit_lor_bg.r_squared > 0.995)
+  assert_true(approx(fit_lor_bg.peaks[0].center, 1350.0, 0.5))
+  assert_true(approx(fit_lor_bg.peaks[1].center, 1580.0, 0.5))
+  assert_true(rel_approx(fit_lor_bg.peaks[0].amplitude, 500.0, 0.05))
+  assert_true(rel_approx(fit_lor_bg.peaks[1].amplitude, 1100.0, 0.05))
+  assert_true(rel_approx(fit_lor_bg.peaks[0].fwhm, 26.0, 0.05))
+  assert_true(rel_approx(fit_lor_bg.peaks[1].fwhm, 18.0, 0.05))
+
+  // --- Case 2: 2-peak PseudoVoigt D (1350 cm^-1) + G (1580 cm^-1) ---
+  let d_pv = @raman.RamanPeakSpec::pseudo_voigt(
+    "D",
+    1350.0,
+    520.0,
+    28.0,
+    eta=0.55,
+    refine_eta=true,
+  )
+  let g_pv = @raman.RamanPeakSpec::pseudo_voigt(
+    "G",
+    1580.0,
+    980.0,
+    20.0,
+    eta=0.40,
+    refine_eta=true,
+  )
+  let clean_pv = @raman.simulate_raman(shifts, [d_pv, g_pv], laser_nm=532.0)
+
+  let init_pv = [
+    @raman.RamanPeakSpec::pseudo_voigt(
+      "D",
+      1345.0,
+      430.0,
+      34.0,
+      eta=0.5,
+      refine_eta=true,
+    ),
+    @raman.RamanPeakSpec::pseudo_voigt(
+      "G",
+      1585.0,
+      850.0,
+      25.0,
+      eta=0.5,
+      refine_eta=true,
+    ),
+  ]
+
+  // 2a. Clean PseudoVoigt spectrum: center < 0.1 cm^-1, amp & FWHM < 1%, R^2 > 0.999
+  let fit_pv_clean = @raman.fit_raman(
+    clean_pv,
+    init_pv,
+    subtract_baseline=false,
+  )
+  assert_true(fit_pv_clean.converged)
+  assert_true(fit_pv_clean.r_squared > 0.999)
+  assert_true(approx(fit_pv_clean.peaks[0].center, 1350.0, 0.1))
+  assert_true(approx(fit_pv_clean.peaks[1].center, 1580.0, 0.1))
+  assert_true(rel_approx(fit_pv_clean.peaks[0].amplitude, 520.0, 0.01))
+  assert_true(rel_approx(fit_pv_clean.peaks[1].amplitude, 980.0, 0.01))
+  assert_true(rel_approx(fit_pv_clean.peaks[0].fwhm, 28.0, 0.01))
+  assert_true(rel_approx(fit_pv_clean.peaks[1].fwhm, 20.0, 0.01))
+  assert_true(approx(fit_pv_clean.peaks[0].eta, 0.55, 0.01))
+  assert_true(approx(fit_pv_clean.peaks[1].eta, 0.40, 0.01))
+
+  // 2b. Smooth polynomial baseline + built-in AsLS subtraction (`subtract_baseline=true`):
+  // center < 0.5 cm^-1, amp & FWHM < 5%
+  let pv_bg_y = Array::makei(shifts.length(), fn(i) {
+    let u = (shifts[i] - 1000.0) / 1000.0
+    let bg = 150.0 + 190.0 * u - 50.0 * u * u
+    clean_pv.intensity[i] + bg
+  })
+  let spec_pv_bg = @raman.RamanSpectrum::new(shifts, pv_bg_y, laser_nm=532.0)
+  let fit_pv_bg = @raman.fit_raman(spec_pv_bg, init_pv, subtract_baseline=true)
+  assert_true(fit_pv_bg.converged)
+  assert_true(fit_pv_bg.r_squared > 0.995)
+  assert_true(approx(fit_pv_bg.peaks[0].center, 1350.0, 0.5))
+  assert_true(approx(fit_pv_bg.peaks[1].center, 1580.0, 0.5))
+  assert_true(rel_approx(fit_pv_bg.peaks[0].amplitude, 520.0, 0.05))
+  assert_true(rel_approx(fit_pv_bg.peaks[1].amplitude, 980.0, 0.05))
+  assert_true(rel_approx(fit_pv_bg.peaks[0].fwhm, 28.0, 0.05))
+  assert_true(rel_approx(fit_pv_bg.peaks[1].fwhm, 20.0, 0.05))
+}
