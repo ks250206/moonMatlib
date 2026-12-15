@@ -178,7 +178,7 @@ fn build_tmm_stack_cache(
   }
 
   let is_normal = angle_inc_deg == 0.0
-  let theta0 = angle_inc_deg * DEG_TO_RAD
+  let theta0 = @units.deg_to_rad(angle_inc_deg)
   let sin0 = if is_normal { 0.0 } else { @math.sin(theta0) }
   let cos0 = if is_normal { 1.0 } else { @math.cos(theta0) }
   let alpha = ambient_n * sin0
@@ -361,13 +361,13 @@ fn tmm_point_from_rt(
       let denom = rs_i + rs_r * r
       ((rp_r * r + rp_i) / denom, (rp_i * r - rp_r) / denom)
     }
-    let psi = @math.atan(@math.hypot(rho_r, rho_i)) * RAD_TO_DEG
+    let psi = @units.rad_to_deg(@math.atan(@math.hypot(rho_r, rho_i)))
     // Convert from N = n + i*k (exp(-i*omega*t)) to standard Nebraska /
     // Azzam-Bashara ellipsometry convention (N = n - i*k, exp(+i*omega*t)) by
     // conjugating rho, so bare absorbing substrates yield Delta in (0 deg, 180 deg).
     let im_neg = -rho_i
     let im_clean = if im_neg.abs() <= 1.0e-15 { 0.0 } else { im_neg }
-    let delta = @math.atan2(im_clean, rho_r) * RAD_TO_DEG
+    let delta = @units.rad_to_deg(@math.atan2(im_clean, rho_r))
     (psi, delta)
   }
 
@@ -635,7 +635,7 @@ pub fn simulate_tmm_single(
   }
 
   let is_normal = angle_inc_deg == 0.0
-  let theta0 = angle_inc_deg * DEG_TO_RAD
+  let theta0 = @units.deg_to_rad(angle_inc_deg)
   let sin0 = if is_normal { 0.0 } else { @math.sin(theta0) }
   let cos0 = if is_normal { 1.0 } else { @math.cos(theta0) }
   let alpha = ambient_n * sin0

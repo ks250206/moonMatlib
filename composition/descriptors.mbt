@@ -1,8 +1,4 @@
 ///|
-/// Exact SI (2019) molar gas constant R in J / (mol * K).
-const GAS_CONSTANT_R : Double = 8.31446261815324
-
-///|
 /// Candidate oxidation-state assignment for a `Composition`, ranked by descending
 /// heuristic `score`.
 ///
@@ -514,7 +510,7 @@ pub fn hea_descriptors(
     delta_s_over_r
   }
   {
-    delta_s_mix_j_mol_k: GAS_CONSTANT_R * delta_s_over_r_clamped,
+    delta_s_mix_j_mol_k: @units.GAS_CONSTANT_R * delta_s_over_r_clamped,
     delta_s_mix_over_r: delta_s_over_r_clamped,
     vec,
     atomic_size_mismatch_pct: 100.0 * size_var_clamped.sqrt(),

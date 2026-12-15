@@ -1,36 +1,69 @@
 ///|
-test "Kramers-Kronig O(n log n) FFT matches direct O(n^2) to < 1e-11 on n=128, 512, 513" {
-  let cases : Array[(Int32, Double, Double)] = [
-    (128, 0.0, 20.0),
-    (128, 0.5, 20.5),
-    (512, 0.0, 30.0),
-    (513, 0.0, 30.0),
-    (513, 0.25, 25.0),
+test "Kramers-Kronig uniform-grid FFT path matches analytic two-Lorentz eps1 and descending order" {
+  let cases : Array[(Int32, Double, Double, Double)] = [
+    (512, 0.0, 30.0, 1.0e-2),
+    (513, 0.0, 30.0, 1.0e-2),
+    (513, 0.25, 30.25, 1.0e-2),
+    (1025, 0.0, 30.0, 2.5e-3),
   ]
   for c = 0; c < cases.length(); c = c + 1 {
-    let (n, e_min, e_max) = cases[c]
+    let (n, e_min, e_max, tol) = cases[c]
     let xs = Array::make(n, 0.0)
     let gs = Array::make(n, 0.0)
+    let exact = Array::make(n, 0.0)
     let step = (e_max - e_min) / (n - 1).to_double()
     for i = 0; i < n; i = i + 1 {
       let e = e_min + step * i.to_double()
       xs[i] = e
-      let (_, e2a) = lorentz_oscillator_epsilon(e, 2.0, 5.0, 3.0, 0.4)
-      let (_, e2b) = lorentz_oscillator_epsilon(e, 0.0, 3.5, 6.2, 0.7)
+      let (e1a, e2a) = lorentz_oscillator_epsilon(e, 2.0, 5.0, 3.0, 0.4)
+      let (e1b, e2b) = lorentz_oscillator_epsilon(e, 0.0, 3.5, 6.2, 0.7)
+      exact[i] = e1a + e1b
       gs[i] = e2a + e2b
     }
-    assert_true(is_uniform_grid(xs))
-    let direct = kramers_kronig_direct_asc(xs, gs, 2.0)
-    let fast = kramers_kronig_fft_asc(xs, gs, 2.0)
-    let mut max_diff = 0.0
+    let eps1 = kramers_kronig_eps2_to_eps1(xs, gs, eps_inf=2.0)
+    let mut max_interior_err = 0.0
     for i = 0; i < n; i = i + 1 {
-      let d = (fast[i] - direct[i]).abs()
-      if d > max_diff {
-        max_diff = d
+      if xs[i] >= 1.0 && xs[i] <= 12.0 {
+        let d = (eps1[i] - exact[i]).abs()
+        if d > max_interior_err {
+          max_interior_err = d
+        }
       }
     }
-    assert_true(max_diff < 1.0e-11)
+    assert_true(max_interior_err < tol)
+
+    // Descending input order produces reversed identical output
+    let xs_desc = Array::makei(n, fn(i) { xs[n - 1 - i] })
+    let gs_desc = Array::makei(n, fn(i) { gs[n - 1 - i] })
+    let eps1_desc = kramers_kronig_eps2_to_eps1(xs_desc, gs_desc, eps_inf=2.0)
+    for i = 0; i < n; i = i + 1 {
+      assert_true((eps1_desc[i] - eps1[n - 1 - i]).abs() < 1.0e-12)
+    }
   }
+
+  // Non-finite eps_inf maps cleanly to InvalidParameter
+  let mut caught_param = false
+  try {
+    let _ = kramers_kronig_eps2_to_eps1(
+      [0.0, 1.0, 2.0],
+      [0.0, 0.5, 0.0],
+      eps_inf=0.0 / 0.0,
+    )
+  } catch {
+    InvalidParameter(_) => caught_param = true
+    _ => ()
+  }
+  assert_true(caught_param)
+
+  // Negative energy grid maps NumericError cleanly to InvalidSpectrum
+  let mut caught_spec = false
+  try {
+    let _ = kramers_kronig_eps2_to_eps1([-1.0, 0.0, 1.0], [0.0, 0.5, 0.0])
+  } catch {
+    InvalidSpectrum(_) => caught_spec = true
+    _ => ()
+  }
+  assert_true(caught_spec)
 }
 
 ///|

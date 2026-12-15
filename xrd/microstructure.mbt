@@ -136,12 +136,12 @@ pub fn scherrer_size_nm(
   if beta_deg <= 1.0e-9 {
     raise InvalidProfile("corrected sample FWHM must be strictly positive")
   }
-  let theta_rad = 0.5 * two_theta_deg * DEG_TO_RAD
+  let theta_rad = @units.deg_to_rad(0.5 * two_theta_deg)
   let cos_t = @math.cos(theta_rad)
   if cos_t <= 1.0e-6 {
     raise InvalidRange("two_theta too close to 180 degrees")
   }
-  let beta_rad = beta_deg * DEG_TO_RAD
+  let beta_rad = @units.deg_to_rad(beta_deg)
   let d_ang = k_shape * wavelength_angstrom / (beta_rad * cos_t)
   d_ang * 0.1
 }
@@ -168,9 +168,9 @@ pub fn williamson_hall_analysis(
       pk.fwhm_inst_deg,
       mode=subtraction,
     )
-    let theta_rad = 0.5 * pk.two_theta_deg * DEG_TO_RAD
+    let theta_rad = @units.deg_to_rad(0.5 * pk.two_theta_deg)
     let x = 4.0 * @math.sin(theta_rad)
-    let y = beta_deg * DEG_TO_RAD * @math.cos(theta_rad)
+    let y = @units.deg_to_rad(beta_deg) * @math.cos(theta_rad)
     pts.push({
       x_4sin_theta: x,
       y_beta_cos_theta: y,
@@ -255,12 +255,13 @@ pub fn microstructure_from_profile(
 ) -> ProfileMicrostructure raise XrdError {
   let du = if profile.u > u_inst { profile.u - u_inst } else { 0.0 }
   // H_G,strain(rad) = sqrt(U - U_inst) * (pi/180) * tan(theta) = 4 * sqrt(2 ln 2) * eps_G * tan(theta)
-  let eps_g = du.sqrt() * DEG_TO_RAD / (4.0 * (2.0 * LN2).sqrt())
+  let eps_g = @units.deg_to_rad(du.sqrt()) /
+    (4.0 * (2.0 * @numeric.LN_2).sqrt())
   let dw = if profile.w > w_inst { profile.w - w_inst } else { 0.0 }
   let hg_size = dw.sqrt()
   let beta_size_deg = match profile.model {
     ThompsonCoxHastings => {
-      let cos_t = @math.cos(0.5 * ref_two_theta_deg * DEG_TO_RAD)
+      let cos_t = @math.cos(@units.deg_to_rad(0.5 * ref_two_theta_deg))
       let hl_size = if profile.eta1 > 0.0 && cos_t > 1.0e-6 {
         profile.eta1 / cos_t
       } else {

@@ -534,7 +534,7 @@ pub fn parse_isotherm_xy(
 ) -> Isotherm raise SorptionError
 ```
 
-Parses a 2-column `(p/p0, quantity)` CSV, TSV, semicolon-delimited, or whitespace-delimited single-branch isotherm text table. Automatically skips blank lines, comment lines starting with `#`, `!`, `;`, or `//`, and non-numeric header rows.
+Parses a 2-column `(p/p0, quantity)` CSV, TSV, semicolon-delimited, or whitespace-delimited single-branch isotherm text table via `@io.parse_xy_columns` (`ks250206/moonScienceCore/io`). Automatically skips blank lines, comment lines starting with `#`, `!`, `;`, or `//`, and non-numeric header rows.
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -621,7 +621,7 @@ $$
 | `auto_rouquerol` | `Bool` | `true` | Enables automated 4-criterion ISO 9277 / Rouquerol (2007) window search. |
 
 <Aside type="note" title="ISO 9277 / Rouquerol (2007) 4-Criterion Auto-Selection">
-  When `auto_rouquerol = true`, `fit_bet` searches all contiguous windows in $O(n^2)$ time with zero inner-loop heap allocations via online Welford/Chan OLS updates and $O(1)$ prefix-count checks, selecting the highest-scoring window (`R^2 - 0.02 * eps4 + 1e-5 * count`) that passes all four consistency criteria:
+  When `auto_rouquerol = true`, `fit_bet` searches all contiguous windows in $O(n^2)$ time with zero inner-loop heap allocations via `@stats.OnlineLinRegress` (`ks250206/moonScienceCore/stats`, online Welford/Chan OLS updates) and $O(1)$ prefix-count checks, selecting the highest-scoring window (`R^2 - 0.02 * eps4 + 1e-5 * count`) that passes all four consistency criteria:
   1. **Positive energetics:** $C > 0$ and $n_m > 0$.
   2. **Monotonic Rouquerol transform:** $n(1 - x)$ strictly increases across the entire selected window.
   3. **Monolayer pressure inside window:** $p(n_m)$ (interpolated on the isotherm at $n = n_m$) lies within $[x_{\text{start}}, x_{\text{end}}]$.

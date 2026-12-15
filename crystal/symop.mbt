@@ -240,7 +240,7 @@ pub fn SymOp::apply_frac(self : SymOp, f : Vec3) -> Vec3 {
 ///|
 /// Applies this symmetry operation to fractional coordinates and wraps into `[0, 1)`.
 pub fn SymOp::apply_frac_wrapped(self : SymOp, f : Vec3) -> Vec3 {
-  self.apply_frac(f).wrap_unit()
+  wrap_unit(self.apply_frac(f))
 }
 
 ///|

@@ -256,7 +256,7 @@ pub fn refine_multiphase_rietveld(
   }
   let d_min_padded = 0.85 *
     min_lambda /
-    (2.0 * @math.sin(0.5 * gen_max * DEG_TO_RAD))
+    (2.0 * @math.sin(@units.deg_to_rad(0.5 * gen_max)))
 
   // Precompute reflection indices and site Wyckoff constraints per phase
   let phase_indices : Array[Array[ReflectionIndex]] = []

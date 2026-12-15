@@ -300,6 +300,12 @@ test "FEFF feffNNNN.dat parser and McKale/Teo-Lee element-dependent scattering t
   let (f_pt_6, _, _) = @xafs.mckale_scattering_amp_phase("Pt", "Pt", 6.0)
   let (f_pt_12, _, _) = @xafs.mckale_scattering_amp_phase("Pt", "Pt", 12.0)
   assert_true(f_pt_6 < 0.4 * f_pt_3 && f_pt_6 < 0.3 * f_pt_12)
+  // Unknown absorber symbol defaults to Fe (Z = 26) central-atom phase shift
+  let (f_unk, p_unk, l_unk) = @xafs.mckale_scattering_amp_phase("p1", "O", 5.0)
+  let (f_fe, p_fe, l_fe) = @xafs.mckale_scattering_amp_phase("Fe", "O", 5.0)
+  assert_true(xafs_approx(f_unk, f_fe, 1.0e-12))
+  assert_true(xafs_approx(p_unk, p_fe, 1.0e-12))
+  assert_true(xafs_approx(l_unk, l_fe, 1.0e-12))
 }
 
 ///|
@@ -420,4 +426,53 @@ test "EXAFS FT Parseval normalization, Kaiser-Bessel/Tukey/Sine windows, SavGol 
       1.0e-12,
     ),
   )
+}
+
+///|
+test "EXAFS forward_ft_exafs CZT matches exact composite trapezoidal FT (< 1e-11)" {
+  // Non-zero starting k0 = 1.5 and non-power-of-two r_step = 0.037 exercise full CZT + phase shift
+  let nk = 120
+  let dk = 0.1
+  let k0 = 1.5
+  let kg = Array::makei(nk, fn(i) { k0 + i.to_double() * dk })
+  let sh = [@xafs.ExafsShell::new("Fe-O", "O", 6.0, 1.98, sigma2=0.005)]
+  let chi = @xafs.simulate_exafs_k(kg, sh)
+  let r_max = 5.0
+  let r_step = 0.037
+  let ft = @xafs.forward_ft_exafs(
+    kg,
+    chi,
+    k_min=2.5,
+    k_max=11.0,
+    dk=1.0,
+    k_weight=2.0,
+    window=@xafs.Hanning,
+    r_max~,
+    r_step~,
+  )
+  let norm = 1.0 / @math.PI.sqrt()
+  let mut max_err = 0.0
+  for j = 0; j < ft.r.length(); j = j + 1 {
+    let r = ft.r[j]
+    let mut s_re = 0.0
+    let mut s_im = 0.0
+    for i = 0; i < nk - 1; i = i + 1 {
+      let step_k = kg[i + 1] - kg[i]
+      let f0 = ft.k_window[i] * kg[i] * kg[i] * chi[i]
+      let f1 = ft.k_window[i + 1] * kg[i + 1] * kg[i + 1] * chi[i + 1]
+      let p0 = 2.0 * kg[i] * r
+      let p1 = 2.0 * kg[i + 1] * r
+      s_re += 0.5 * (f0 * @math.cos(p0) + f1 * @math.cos(p1)) * step_k
+      s_im += -0.5 * (f0 * @math.sin(p0) + f1 * @math.sin(p1)) * step_k
+    }
+    let err_re = (ft.chir_re[j] - s_re * norm).abs()
+    let err_im = (ft.chir_im[j] - s_im * norm).abs()
+    if err_re > max_err {
+      max_err = err_re
+    }
+    if err_im > max_err {
+      max_err = err_im
+    }
+  }
+  assert_true(max_err < 1.0e-11)
 }

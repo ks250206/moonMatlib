@@ -122,12 +122,13 @@ pub struct FeatureVector {
 
 ### `StandardScaler`
 
-平均 0・分散 1 の特徴量標準化器（$z_j = (x_j - \mu_j) / \sigma_j$）。定数列・ゼロ分散列（$\sigma_j \le 10^{-12}$）には安全に `stds[j] = 1.0` を割り当てます。
+`ks250206/moonScienceCore/stats` の `@stats.StandardScaler` に委譲する、平均 0・分散 1 の特徴量標準化器（$z_j = (x_j - \mu_j) / \sigma_j$）。定数列・ゼロ分散列（$\sigma_j \le 10^{-12}$）には安全に `stds[j] = 1.0` を割り当てます。
 
 ```moonbit
 pub struct StandardScaler {
   means : Array[Double]
   stds : Array[Double]
+  // private fields
 }
 ```
 
@@ -138,7 +139,7 @@ pub struct StandardScaler {
 
 ### `PcaResult`
 
-標準化特徴行列に対する主成分分析（PCA）のフィット結果。
+`ks250206/moonScienceCore/stats` の `@stats.pca` に委譲する、標準化特徴行列に対する主成分分析（PCA）のフィット結果。
 
 ```moonbit
 pub struct PcaResult {
@@ -147,6 +148,7 @@ pub struct PcaResult {
   explained_variance : Array[Double]
   explained_variance_ratio : Array[Double]
   transformed : Array[Array[Double]]
+  // private fields
 }
 ```
 
@@ -429,9 +431,9 @@ pub fn fit_pca(
 ) -> PcaResult raise DiscoveryError
 ```
 
-$n \times d$ 行列 `x`（$n \ge 2$, $1 \le \texttt{n\_components} \le d$）に対して厳密な主成分分析を実行します。
-1. `StandardScaler` で特徴行列を標準化行列 $Z$ へ変換します。
-2. サンプル数と特徴次元に応じて最適な対称固有値分解（`@linalg.eigh`）経路を自動選択します。
+$n \times d$ 行列 `x`（$n \ge 2$, $1 \le \texttt{n\_components} \le d$）に対して、`ks250206/moonScienceCore/stats` の `@stats.pca` へ委譲して厳密な主成分分析を実行します。
+1. `StandardScaler`（`@stats.StandardScaler`）で特徴行列を標準化行列 $Z$ へ変換します。
+2. サンプル数と特徴次元に応じて、`@stats.pca` 内で最適な対称固有値分解経路を自動選択します。
    - **双対グラム行列経路（$n < d$、63〜82 次元記述子＋少数実験データで高速）:** $n \times n$ グラム行列 $G = \dfrac{1}{n-1} Z Z^T$ を固有値分解し、再直交化付きで主成分軸 $v_k = Z^T u_k / \lVert Z^T u_k \rVert_2$ を復元します。$\operatorname{rank}(Z)$ を超える零固有値成分が要求された場合は、修正 Gram–Schmidt 法による正規直交**零空間補完**を行います。
    - **主共分散行列経路（$n \ge d$）:** $d \times d$ 共分散行列 $C = \dfrac{1}{n-1} Z^T Z$ の上三角を累積構成し、上位 `n_components` 本の固有ベクトルを抽出します。
 3. 各主成分軸は最大絶対値要素が正となるよう決定論的に符号正規化されます。

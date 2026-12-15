@@ -772,7 +772,7 @@ pub fn analyze_tensile(
 一軸公称応力–ひずみ曲線から全引張機械特性を抽出します。
 - **線形弾性域とヤング率 $E$**:
   - `elastic_max_strain` 指定時は $\varepsilon \le \text{elastic\_max\_strain}$ の全点に OLS 直線フィットを行います。
-  - 省略時（`None`）は内部の **$O(n)$ ゼロアロケーション Welford/Chan オンライン回帰**（`auto_fit_elastic_region`）により、UTS の $70\%$ 以下の範囲で $R^2 \ge 0.9995$・局所傾き $\pm 5\%$・累積傾き $\pm 0.5\%$ を満たす最大線形区間を自動検出します（ノイズの多い実験データでは UTS の $40\%$ 以下へフォールバック）。
+  - 省略時（`None`）は `@stats.OnlineLinRegress`（`ks250206/moonScienceCore/stats`）に基づく **$O(n)$ ゼロアロケーション Welford/Chan オンライン回帰** により、UTS の $70\%$ 以下の範囲で $R^2 \ge 0.9995$・局所傾き $\pm 5\%$・累積傾き $\pm 0.5\%$ を満たす最大線形区間を自動検出します（ノイズの多い実験データでは UTS の $40\%$ 以下へフォールバック）。
 - **オフセット耐力（$\sigma_{0.2}$）**: オフセット直線 $\sigma_{\text{off}}(\varepsilon) = E_{\text{MPa}}(\varepsilon - \varepsilon_{\text{offset}}) + \sigma_0$ と曲線の正確な線形補間交点を求めます。
 - **引張強さ・伸び**: 最大公称応力（`uts_mpa`）、一様伸び（`uniform_elongation`）、破断伸び（`fracture_elongation`）を抽出します。
 - **エネルギー密度**: `yield_strain` までの台形積分（`resilience_mj_m3`）および破断までの全積分（`toughness_mj_m3`）を $\text{MJ}\cdot\text{m}^{-3}$ 単位で計算します。

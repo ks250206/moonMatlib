@@ -274,15 +274,6 @@ fn to_fit_param(
 }
 
 ///|
-fn trapz_area(x : Array[Double], y : Array[Double]) -> Double {
-  let mut acc = 0.0
-  for i = 1; i < x.length(); i = i + 1 {
-    acc += 0.5 * (y[i - 1] + y[i]) * (x[i] - x[i - 1])
-  }
-  acc
-}
-
-///|
 /// Evaluates a synthetic XPS spectrum from peak specifications plus an optional baseline.
 pub fn simulate_xps(
   binding_energy : Array[Double],
@@ -514,12 +505,18 @@ pub fn fit_xps(
     }
   }
   if n < free_check {
-    raise FitFailed("underdetermined fit: fewer data points than free parameters")
+    raise FitFailed(
+      "underdetermined fit: fewer data points than free parameters",
+    )
   }
   let eval_per_iter = 2 * free_check + 1
   let budget_iters = if options.max_evaluations > 0 {
     let q = options.max_evaluations / eval_per_iter
-    if q < 1 { 1 } else { q }
+    if q < 1 {
+      1
+    } else {
+      q
+    }
   } else {
     0
   }
@@ -568,7 +565,9 @@ pub fn fit_xps(
       fwhm: fwhms[k],
       mixing: mixings[k],
       asymmetry: asyms[k],
-      integrated_area: trapz_area(be, curve),
+      integrated_area: @numeric.trapz(curve, be) catch {
+        _ => 0.0
+      },
       curve,
     })
   }

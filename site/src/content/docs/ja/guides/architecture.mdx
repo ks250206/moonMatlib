@@ -1,11 +1,11 @@
 ---
 title: 単位・規約・エラー処理・アーキテクチャ
-description: moonMatlib v0.2.0 全 19 パッケージの物理単位と符号規約、全 20 種の suberror 型とエラーハンドリング指針、5 層非巡回依存関係グラフ、ターゲット・OS 対応、および Pure MoonBit 設計思想。
+description: moonMatlib v0.3.0 全 19 パッケージの物理単位と符号規約、全 20 種の suberror 型とエラーハンドリング指針、5 層非巡回依存関係グラフ、ターゲット・OS 対応、および Pure MoonBit 設計思想。
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-`moonMatlib` v0.2.0 は `ks250206/moonScienceCore@0.3.1` を共通数値計算基盤とする **全 19 パッケージ構成の Pure MoonBit 材料科学ライブラリ** であり、「**物理単位・数学規約の一貫性**」「**型安全なエラー処理**」「**外部 C FFI ゼロのクロスプラットフォーム可搬性（Native: Linux x86\_64/arm64・macOS Apple Silicon/Intel・Windows x86\_64 / Wasm-GC / linear Wasm / JS）**」を重視して設計されています。
+`moonMatlib` v0.3.0 は `ks250206/moonScienceCore@0.4.0` を共通数値計算基盤とする **全 19 パッケージ構成の Pure MoonBit 材料科学ライブラリ** であり、「**物理単位・数学規約の一貫性**」「**型安全なエラー処理**」「**外部 C FFI ゼロのクロスプラットフォーム可搬性（Native: Linux x86\_64/arm64・macOS Apple Silicon/Intel・Windows x86\_64 / Wasm-GC / linear Wasm / JS）**」を重視して設計されています。
 
 ## 全 19 パッケージの物理単位・符号規約一覧
 
@@ -147,40 +147,41 @@ fn handle_request(cif_text : String, xrd_xy : String) -> Unit {
                   │                      │ composition │  Layer 0
                   │                      └─────────────┘
     その他の独立 Layer 0 パッケージ:
-      xps · xafs · raman · optics · eis · electrochem · thermal · sorption · afm · sem
+      xps · raman · optics · eis · electrochem · thermal · sorption · afm · sem
+    （加えて Layer 1: xafs → composition）
 ```
 
 ### パッケージ別の内部・外部依存一覧
 
 | 階層 | パッケージ | 内部依存 | 外部依存 | 対応ターゲット |
 | :--- | :--- | :--- | :--- | :--- |
-| Layer 0 | `composition` | なし | `ks250206/moonScienceCore`（`matrix`, `linalg`, `optimize`） | 全対応（`wasm-gc`, `wasm`, `js`, `native`） |
-| Layer 0 | `xps` | なし | `ks250206/moonScienceCore`（`complex`, `special`, `signal`, `fit`） | 全対応 |
-| Layer 0 | `xafs` | なし | `ks250206/moonScienceCore`（`matrix`, `linalg`, `interpolate`, `fit`） | 全対応 |
-| Layer 0 | `raman` | なし | `ks250206/moonScienceCore`（`signal`, `fit`） | 全対応 |
-| Layer 0 | `optics` | なし | `ks250206/moonScienceCore`（`complex`, `fft`, `fit`） | 全対応 |
-| Layer 0 | `eis` | なし | `ks250206/moonScienceCore`（`matrix`, `linalg`, `optimize`, `fit`） | 全対応 |
-| Layer 0 | `electrochem` | なし | `ks250206/moonScienceCore`（`fit`, `signal`） | 全対応 |
-| Layer 0 | `thermal` | なし | `ks250206/moonScienceCore`（`signal`, `integrate`, `stats`） | 全対応 |
-| Layer 0 | `sorption` | なし | `ks250206/moonScienceCore`（`fit`） | 全対応 |
-| Layer 0 | `afm` | なし | `ks250206/moonScienceCore`（`matrix`, `linalg`） | 全対応 |
-| Layer 0 | `sem` | なし | `ks250206/moonScienceCore`（`matrix`, `signal`）, `riantr/moonbit_image` | `+native+js+wasm-gc` |
-| Layer 1 | `crystal` | `composition` | `ks250206/moonScienceCore`（`matrix`, `linalg`, `spatial`）, `moonbitlang/x/rational` | 全対応 |
-| Layer 1 | `thermo` | `composition` | `ks250206/moonScienceCore`（`matrix`, `linalg`） | 全対応 |
-| Layer 2 | `xrd` | `crystal` | `ks250206/moonScienceCore`（`matrix`, `linalg`, `signal`, `fit`） | 全対応 |
-| Layer 2 | `xrr` | `crystal` | `ks250206/moonScienceCore`（`special`, `fit`） | 全対応 |
-| Layer 2 | `mechanics` | `crystal` | `ks250206/moonScienceCore`（`matrix`, `linalg`） | 全対応 |
-| Layer 2 | `discovery` | `composition`, `crystal` | `ks250206/moonScienceCore`（`bayes`, `linalg`, `matrix`, `stats`） | 全対応 |
-| Layer 3 | `tem` | `crystal`, `xrd` | なし | 全対応 |
-| Layer 4 | `plot` | 全 18 解析パッケージ | `riantr/moonbit_image` | `+native+js+wasm-gc` |
+| Layer 0 | `composition` | なし | `ks250206/moonScienceCore`（`matrix`, `linalg`, `optimize`, `units`） | 全対応（`wasm-gc`, `wasm`, `js`, `native`） |
+| Layer 0 | `xps` | なし | `ks250206/moonScienceCore`（`complex`, `io`, `numeric`, `special`, `signal`, `fit`） | 全対応 |
+| Layer 0 | `raman` | なし | `ks250206/moonScienceCore`（`numeric`, `signal`, `stats`, `fit`） | 全対応 |
+| Layer 0 | `optics` | なし | `ks250206/moonScienceCore`（`complex`, `fft`, `fit`, `io`, `numeric`, `stats`, `units`） | 全対応 |
+| Layer 0 | `eis` | なし | `ks250206/moonScienceCore`（`complex`, `numeric`, `units`, `matrix`, `linalg`, `optimize`, `fit`） | 全対応 |
+| Layer 0 | `electrochem` | なし | `ks250206/moonScienceCore`（`fit`, `io`, `numeric`, `signal`, `stats`, `units`） | 全対応 |
+| Layer 0 | `thermal` | なし | `ks250206/moonScienceCore`（`integrate`, `interpolate`, `io`, `numeric`, `signal`, `stats`, `units`） | 全対応 |
+| Layer 0 | `sorption` | なし | `ks250206/moonScienceCore`（`fit`, `interpolate`, `io`, `numeric`, `stats`, `units`） | 全対応 |
+| Layer 0 | `afm` | なし | `ks250206/moonScienceCore`（`matrix`, `linalg`, `numeric`, `stats`） | 全対応 |
+| Layer 0 | `sem` | なし | `ks250206/moonScienceCore`（`matrix`, `numeric`, `signal`）, `riantr/moonbit_image` | `+native+js+wasm-gc` |
+| Layer 1 | `crystal` | `composition` | `ks250206/moonScienceCore`（`numeric`, `units`, `matrix`, `linalg`, `spatial`, `vector`）, `moonbitlang/x/rational` | 全対応 |
+| Layer 1 | `thermo` | `composition` | `ks250206/moonScienceCore`（`matrix`, `linalg`, `numeric`, `roots`, `spatial`, `units`） | 全対応 |
+| Layer 1 | `xafs` | `composition` | `ks250206/moonScienceCore`（`complex`, `fft`, `matrix`, `linalg`, `interpolate`, `roots`, `signal`, `special`, `fit`） | 全対応 |
+| Layer 2 | `xrd` | `crystal` | `ks250206/moonScienceCore`（`io`, `numeric`, `units`, `roots`, `matrix`, `linalg`, `signal`, `fit`） | 全対応 |
+| Layer 2 | `xrr` | `crystal` | `ks250206/moonScienceCore`（`complex`, `numeric`, `units`, `special`, `fit`） | 全対応 |
+| Layer 2 | `mechanics` | `crystal` | `ks250206/moonScienceCore`（`linalg`, `matrix`, `numeric`, `optimize`, `stats`, `units`） | 全対応 |
+| Layer 2 | `discovery` | `composition`, `crystal` | `ks250206/moonScienceCore`（`bayes`, `matrix`, `stats`） | 全対応 |
+| Layer 3 | `tem` | `crystal`, `xrd` | `ks250206/moonScienceCore`（`units`） | 全対応 |
+| Layer 4 | `plot` | 全 18 解析パッケージ | `ks250206/moonScienceCore`（`interpolate`, `numeric`, `spatial`）, `riantr/moonbit_image` | `+native+js+wasm-gc` |
 
 ### MIT / Apache-2.0 依存スタック
 
-`moonMatlib` 本体は **MIT ライセンス** であり、数値計算基盤を `ks250206/moonScienceCore@0.3.1` へ統一し、すべての外部依存を寛容なライセンスの Pure MoonBit パッケージのみで構成しています。
+`moonMatlib` 本体は **MIT ライセンス** であり、数値計算基盤を `ks250206/moonScienceCore@0.4.0` へ統一し、すべての外部依存を寛容なライセンスの Pure MoonBit パッケージのみで構成しています（v0.3.0 では基盤数値カーネルを `moonScienceCore` へ直接委譲し、2,500 行以上の重複コードを削減しました）。
 
 | パッケージ | バージョン | ライセンス | 主な役割 |
 | :--- | :--- | :--- | :--- |
-| `ks250206/moonScienceCore` | `0.3.1` | MIT | 統合科学計算基盤：密行列線形代数（`matrix`, `linalg`）、非線形最適化・Lawson–Hanson NNLS（`optimize`）、境界・共分散・ESD 対応フィッティング（`fit`）、分光・2D 信号処理（`signal`）、Faddeeva $w(z)$・誤差関数（`special`）、B-スプライン基底（`interpolate`）、フラット座標周期 k-d 木（`spatial`）、複素数・FFT（`complex`, `fft`）、数値積分（`integrate`）、統計（`stats`）、ガウス過程ベイズ最適化（`bayes`） |
+| `ks250206/moonScienceCore` | `0.4.0` | MIT | 統合科学計算基盤：3 次元ベクトル・密行列線形代数（`vector` `Vec3`, `matrix` `Mat3`/`Matrix`, `linalg`）、非線形最適化・Lawson–Hanson NNLS（`optimize`）、境界・共分散・ESD 対応フィッティング（`fit`）、分光・2D 信号処理（`signal`）、Faddeeva $w(z)$・誤差関数（`special`）、B-スプライン・1D 補間（`interpolate`）、フラット座標周期 k-d 木・N 次元下凸包（`spatial`: `LowerConvexHullND`）、複素数・FFT・Chirp-Z・Kramers–Kronig（`complex`, `fft`: `czt`, `kramers_kronig`）、数値積分（`integrate`）、求根（`roots`）、統計・オンライン OLS・双対 Gram PCA/標準化（`stats`: `OnlineLinRegress`, `StandardScaler`, `pca`）、ガウス過程ベイズ最適化（`bayes`）、CODATA 物理定数（`units`）、浮動小数点ユーティリティ（`numeric`）、XY パーサ（`io`: `parse_xy_columns`） |
 | `riantr/moonbit_image` | `0.3.15` | MIT | Pure MoonBit による TIFF / PNG / JPEG / BMP デコード・エンコード（`sem`, `plot`） |
 | `moonbitlang/x` | `0.5.10` | Apache-2.0 | `rational`（`crystal` の厳密有理数並進ベクトル）、`fs`（`examples/pub_figure` のファイル書き出し） |
 

@@ -5,7 +5,7 @@ description: Twelve end-to-end, copy-pasteable MoonBit workflows covering DFT cr
 
 import { Aside } from '@astrojs/starlight/components';
 
-This guide is organized around real experimental and computational tasks ("I have a data file — how do I analyze and plot it?"). Every snippet below uses exact `moonMatlib` v0.2.0 APIs and runs identically on **Native**, **Wasm-GC**, and **JavaScript**.
+This guide is organized around real experimental and computational tasks ("I have a data file — how do I analyze and plot it?"). Every snippet below uses exact `moonMatlib` v0.3.0 APIs and runs identically on **Native**, **Wasm-GC**, and **JavaScript**.
 
 <Aside type="tip" title="Reading files into String / Bytes">
   Each recipe accepts in-memory `String` or `Bytes` data so the same function works in browser Wasm apps and Native CLIs. On Native, read inputs with `@fs.read_file_to_string(path)` or `@fs.read_file_to_bytes(path)` from `moonbitlang/x/fs`.

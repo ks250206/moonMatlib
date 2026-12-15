@@ -593,12 +593,10 @@ fn channel_opacity(
 
 ///|
 fn clamp_unit(v : Double) -> Double {
-  if v.is_nan() || v < 0.0 {
+  if v.is_nan() {
     0.0
-  } else if v > 1.0 {
-    1.0
   } else {
-    v
+    @numeric.clamp(v, 0.0, 1.0)
   }
 }
 

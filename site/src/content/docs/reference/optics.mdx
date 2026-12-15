@@ -602,7 +602,7 @@ pub fn kramers_kronig_eps2_to_eps1(
 ) -> Array[Double] raise OpticsError
 ```
 
-Computes the real dielectric function $\varepsilon_1(E)$ from $\varepsilon_2(E)$ via the Cauchy principal-value **Kramers–Kronig** dispersion relation using singularity-subtracted trapezoidal quadrature:
+Computes the real dielectric function $\varepsilon_1(E)$ from $\varepsilon_2(E)$ via the Cauchy principal-value **Kramers–Kronig** dispersion relation, delegating to `@fft.kramers_kronig` (`ks250206/moonScienceCore/fft`) with singularity-subtracted trapezoidal quadrature:
 
 $$
 \varepsilon_1(E) = \varepsilon_\infty + \frac{2}{\pi}\,\mathcal{P}\!\int_a^b \frac{E'\,\varepsilon_2(E')}{E'^2 - E^2}\,dE' = \varepsilon_\infty + \frac{2}{\pi}\int_a^b \frac{E'\,\left[\varepsilon_2(E') - \varepsilon_2(E)\right]}{E'^2 - E^2}\,dE' + \frac{\varepsilon_2(E)}{\pi}\ln\left\lvert\frac{b^2 - E^2}{E^2 - a^2}\right\rvert
@@ -803,7 +803,7 @@ pub fn parse_uvvis_xy(
 ) -> (Array[Double], Array[Double]) raise OpticsError
 ```
 
-Parses 2-column delimited (`wavelength_nm_or_eV`, `value`) UV-Vis, transmittance, reflectance, or absorbance text from CSV, TSV, semicolon-separated, or whitespace-delimited formats. Automatically skips blank lines, comment lines (`#`, `!`, `;`, `//`), and text header rows, and sorts the returned `(x, y)` arrays in ascending order of the first column. Raises `InvalidSpectrum` if fewer than 2 valid numeric rows are found.
+Parses 2-column delimited (`wavelength_nm_or_eV`, `value`) UV-Vis, transmittance, reflectance, or absorbance text from CSV, TSV, semicolon-separated, or whitespace-delimited formats via `@io.parse_xy_columns` (`ks250206/moonScienceCore/io`). Automatically skips blank lines, comment lines (`#`, `!`, `;`, `//`), and text header rows, and sorts the returned `(x, y)` arrays in ascending order of the first column. Raises `InvalidSpectrum` if fewer than 2 valid numeric rows are found.
 
 ```moonbit
 let raw =

@@ -62,9 +62,3 @@ pub fn Radiation::components(
     }
   }
 }
-
-///|
-const DEG_TO_RAD : Double = 0.017453292519943295
-
-///|
-const RAD_TO_DEG : Double = 57.29577951308232

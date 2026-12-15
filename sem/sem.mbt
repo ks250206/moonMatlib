@@ -28,17 +28,6 @@ fn is_finite(x : Double) -> Bool {
 }
 
 ///|
-fn clamp_double(x : Double, lo : Double, hi : Double) -> Double {
-  if x < lo {
-    lo
-  } else if x > hi {
-    hi
-  } else {
-    x
-  }
-}
-
-///|
 fn clamp_int(x : Int32, lo : Int32, hi : Int32) -> Int32 {
   if x < lo {
     lo
@@ -695,11 +684,11 @@ fn decode_sem_tiff(
         let r = sbuf[base].to_double() * inv_denom
         let g = sbuf[base + 1].to_double() * inv_denom
         let b = sbuf[base + 2].to_double() * inv_denom
-        data[i] = clamp_double(0.299 * r + 0.587 * g + 0.114 * b, 0.0, 1.0)
+        data[i] = @numeric.clamp(0.299 * r + 0.587 * g + 0.114 * b, 0.0, 1.0)
       }
     } else {
       for i = 0; i < total; i = i + 1 {
-        let norm = clamp_double(
+        let norm = @numeric.clamp(
           sbuf[i * samples_per_pixel].to_double() * inv_denom,
           0.0,
           1.0,
@@ -740,7 +729,7 @@ fn decode_sem_tiff(
         let r = color_map[idx].to_double() * inv_cm
         let g = color_map[n_col + idx].to_double() * inv_cm
         let b = color_map[2 * n_col + idx].to_double() * inv_cm
-        data[i] = clamp_double(0.299 * r + 0.587 * g + 0.114 * b, 0.0, 1.0)
+        data[i] = @numeric.clamp(0.299 * r + 0.587 * g + 0.114 * b, 0.0, 1.0)
       }
     }
   } else {
@@ -774,7 +763,7 @@ fn decode_sem_tiff(
           let r = color_map[v].to_double() * inv_cm
           let g = color_map[n_col + v].to_double() * inv_cm
           let b = color_map[2 * n_col + v].to_double() * inv_cm
-          data[y * width + x] = clamp_double(
+          data[y * width + x] = @numeric.clamp(
             0.299 * r + 0.587 * g + 0.114 * b,
             0.0,
             1.0,
@@ -862,7 +851,7 @@ pub fn SemImage::to_png_bytes(self : SemImage) -> Bytes raise SemError {
   let total = self.nx * self.ny
   let raw : Array[Byte] = Array::make(total, b'\x00')
   for i = 0; i < total; i = i + 1 {
-    let clamped = clamp_double(self.data[i], 0.0, 1.0)
+    let clamped = @numeric.clamp(self.data[i], 0.0, 1.0)
     let v = clamp_int((clamped * 255.0 + 0.5).floor().to_int(), 0, 255)
     raw[i] = v.to_byte()
   }
@@ -900,7 +889,8 @@ pub fn gaussian_blur(
     }
   }
   let mat = @matrix.Matrix::new(img.ny, img.nx, img.data) catch {
-    _ => raise InvalidParameter("failed to build image matrix for gaussian_blur")
+    _ =>
+      raise InvalidParameter("failed to build image matrix for gaussian_blur")
   }
   let blurred = @signal.gaussian_filter2d(mat, sigma_px, truncate=3.0) catch {
     _ => raise InvalidParameter("gaussian_filter2d failed")
@@ -929,7 +919,8 @@ pub fn median_filter(
     }
   }
   let mat = @matrix.Matrix::new(img.ny, img.nx, img.data) catch {
-    _ => raise InvalidParameter("failed to build image matrix for median_filter")
+    _ =>
+      raise InvalidParameter("failed to build image matrix for median_filter")
   }
   let filtered = @signal.median_filter2d(mat, 2 * radius + 1) catch {
     _ => raise InvalidParameter("median_filter2d failed")
@@ -948,7 +939,7 @@ fn percentile_sorted(sorted : Array[Double], pct : Double) -> Double {
   if n == 1 {
     return sorted[0]
   }
-  let pos = clamp_double(pct, 0.0, 100.0) / 100.0 * (n - 1).to_double()
+  let pos = @numeric.clamp(pct, 0.0, 100.0) / 100.0 * (n - 1).to_double()
   let lo = pos.floor().to_int()
   let hi = if lo + 1 < n { lo + 1 } else { lo }
   let frac = pos - lo.to_double()
@@ -981,7 +972,7 @@ pub fn percentile_contrast(
   if span > 1.0e-15 {
     let inv = 1.0 / span
     for i = 0; i < img.data.length(); i = i + 1 {
-      out[i] = clamp_double((img.data[i] - lo_val) * inv, 0.0, 1.0)
+      out[i] = @numeric.clamp((img.data[i] - lo_val) * inv, 0.0, 1.0)
     }
   }
   { nx: img.nx, ny: img.ny, pixel_size_nm: img.pixel_size_nm, data: out, }
@@ -1010,7 +1001,7 @@ pub fn sobel_edges(img : SemImage) -> SemImage {
       let p22 = sample(x + 1, y + 1)
       let gx = -p00 + p20 - 2.0 * p01 + 2.0 * p21 - p02 + p22
       let gy = -p00 - 2.0 * p10 - p20 + p02 + 2.0 * p12 + p22
-      out[off + x] = clamp_double((gx * gx + gy * gy).sqrt() * 0.25, 0.0, 1.0)
+      out[off + x] = @numeric.clamp((gx * gx + gy * gy).sqrt() * 0.25, 0.0, 1.0)
     }
   }
   { nx: img.nx, ny: img.ny, pixel_size_nm: img.pixel_size_nm, data: out, }
@@ -1555,7 +1546,7 @@ pub fn analyze_particles(
       } else {
         0.0
       }
-      let circularity = clamp_double(raw_circ, 0.0, 1.0)
+      let circularity = @numeric.clamp(raw_circ, 0.0, 1.0)
 
       // Equivalent ellipse axes from second central moments (+ 1/12 unit-pixel variance)
       let mu_xx = sxx / pd + 1.0 / 12.0

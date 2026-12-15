@@ -5,7 +5,7 @@ description: DFT 結晶解析、多相 XRD リートベルト、XPS VAMAS 分離
 
 import { Aside } from '@astrojs/starlight/components';
 
-このガイドは研究者の実務視点（「実験データや計算ファイルが手元にあるとき、どう解析して論文図を作るか」）でまとめた **12 のコピー＆ペースト可能な実践レシピ** です。すべてのコードは `moonMatlib` v0.2.0 の実在する API のみで構成されており、**Native / Wasm-GC / JavaScript** で同一に動作します。
+このガイドは研究者の実務視点（「実験データや計算ファイルが手元にあるとき、どう解析して論文図を作るか」）でまとめた **12 のコピー＆ペースト可能な実践レシピ** です。すべてのコードは `moonMatlib` v0.3.0 の実在する API のみで構成されており、**Native / Wasm-GC / JavaScript** で同一に動作します。
 
 <Aside type="tip" title="ファイル読み込みについて">
   各レシピはメモリ上の `String` または `Bytes` を受け取る設計になっており、ブラウザ Wasm と CLI の両方で再利用できます。Native 環境でファイルを読み込む場合は `moonbitlang/x/fs` の `@fs.read_file_to_string(path)` や `@fs.read_file_to_bytes(path)` を使ってください。

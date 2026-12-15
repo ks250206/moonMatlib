@@ -64,9 +64,9 @@ fn main {
 
 | 定数 | 型 | 値 | 単位 | 説明 |
 | :--- | :--- | :--- | :--- | :--- |
-| `GAS_CONST_J_MOL_K` | `Double` | `8.314462618` | $\text{J/(mol}\cdot\text{K)}$ | SI (2019) モル気体定数 $R$。 |
-| `FARADAY_C_MOL` | `Double` | `96485.33212` | $\text{C/mol}$ | ファラデー定数 $F$。 |
-| `EV_TO_KJ_MOL` | `Double` | `96.48533212` | $\text{kJ/(mol}\cdot\text{eV)}$ | $\text{eV/atom}$（または $\text{eV/f.u.}$）から $\text{kJ/mol}$ への換算係数。 |
+| `GAS_CONST_J_MOL_K` | `Double` | `8.31446261815324` | $\text{J/(mol}\cdot\text{K)}$ | SI (2019) CODATA 厳密モル気体定数 $R$（`@units` 由来）。 |
+| `FARADAY_C_MOL` | `Double` | `96485.33212331001` | $\text{C/mol}$ | SI (2019) CODATA 厳密ファラデー定数 $F$（`@units` 由来）。 |
+| `EV_TO_KJ_MOL` | `Double` | `96.4853321233` | $\text{kJ/(mol}\cdot\text{eV)}$ | CODATA 厳密 $\text{eV/atom}$（または $\text{eV/f.u.}$）→ $\text{kJ/mol}$ 換算係数（`@units` 由来）。 |
 
 ---
 
@@ -478,11 +478,11 @@ pub fn PhaseDiagram::build(
 
 - 構成元素を原子番号 $Z$ 昇順に正規化し、各元素の最安定純単体参照を特定します（純元素参照が欠ける場合は `IncompleteSystem` を送出）。
 - 量子化ハッシュバケットによる $O(M)$ 重複組成統合により、同一組成中の最低エネルギー多形のみを選出します。
-- 次元に応じた最適凸包アルゴリズムを実行：
+- `ks250206/moonScienceCore/spatial` の `@spatial.LowerConvexHullND` に委譲し、次元に応じた最適下側凸包アルゴリズムを実行：
   - **$N = 1$**: 単一最安定参照相。
   - **$N = 2$**: Andrew の単調鎖法（$O(M \log M)$）。
-  - **$N \ge 3$**: ファセット衝突リスト付き Quickhull 型 Beneath-Beyond 三角形分割。$N \le 5$ で 16-bit、$N \le 9$（256 相未満）で 8-bit のゼロ文字列割り当て `UInt64` パック稜線キー（高次元時は `RidgeKey`）および単一パス・ホライゾン抽出、2 パス準共面検証スイープを実行。
-- 各ファセットの AABB と $N \times N$ 単体逆行列を事前計算してキャッシュし、後続の `evaluate` / `all_stabilities` を $O(1)$ AABB 枝刈り + $O(N^2)$ 行列ベクトル積で高速化します。
+  - **$N \ge 3$**: ファセット衝突リスト付き Quickhull 型 Beneath-Beyond 三角形分割（整数パック `UInt64` 稜線キー・単一パスホライゾン抽出・準共面検証）。
+- 各ファセットの AABB と $N \times N$ 単体逆行列を `LowerConvexHullND` 内でキャッシュし、後続の `evaluate` / `all_stabilities` を $O(1)$ AABB 枝刈り + $O(N^2)$ 行列ベクトル積で高速化します。
 
 ```moonbit
 let pd = @thermo.PhaseDiagram::build(entries)

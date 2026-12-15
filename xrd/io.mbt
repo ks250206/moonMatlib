@@ -15,24 +15,6 @@ pub struct ObservedPattern {
 }
 
 ///|
-fn split_lines(text : String) -> Array[String] {
-  let out : Array[String] = []
-  let cur = StringBuilder()
-  for ch in text {
-    if ch == '\n' {
-      out.push(cur.to_string())
-      cur.reset()
-    } else if ch != '\r' {
-      cur.write_char(ch)
-    }
-  }
-  if !cur.is_empty() {
-    out.push(cur.to_string())
-  }
-  out
-}
-
-///|
 fn split_delimited_fields(line : String) -> Array[String] {
   let out : Array[String] = []
   let cur = StringBuilder()
@@ -66,43 +48,35 @@ fn try_parse_double(s : String) -> Double? {
 /// Parses 2-column (`2theta, intensity`) or 3-column (`2theta, intensity, sigma`)
 /// XY / XYE / CSV / TSV powder XRD data, skipping comments and text header lines.
 pub fn parse_xrd_xy(text : String) -> ObservedPattern raise XrdError {
-  let lines = split_lines(text)
-  let tt : Array[Double] = []
-  let iy : Array[Double] = []
-  let sig : Array[Double] = []
-  let mut has_sigma = true
-  for line in lines {
-    let fields = split_delimited_fields(line)
-    if fields.length() < 2 {
-      continue
-    }
-    let f0 = fields[0]
-    if f0.has_prefix("#") ||
-      f0.has_prefix("!") ||
-      f0.has_prefix(";") ||
-      f0.has_prefix("//") {
-      continue
-    }
-    match (try_parse_double(fields[0]), try_parse_double(fields[1])) {
-      (Some(x), Some(y)) => {
-        tt.push(x)
-        iy.push(y)
-        if fields.length() >= 3 {
-          match try_parse_double(fields[2]) {
-            Some(s) => sig.push(s)
-            None => has_sigma = false
-          }
-        } else {
-          has_sigma = false
-        }
-      }
-      _ => continue
-    }
-  }
-  if tt.length() < 2 {
-    raise InvalidRange("XY/CSV XRD input contains fewer than 2 numeric rows")
+  let (tt, iy) = @io.parse_xy_columns(text) catch {
+    _ =>
+      raise InvalidRange("XY/CSV XRD input contains fewer than 2 numeric rows")
   }
   let n = tt.length()
+  if n < 2 {
+    raise InvalidRange("XY/CSV XRD input contains fewer than 2 numeric rows")
+  }
+  let sigma_opt : Array[Double]? = try {
+    let cols = @io.parse_numeric_columns(text, min_cols=3)
+    if cols.length() >= 3 && cols[0].length() == n {
+      let mut same = true
+      for i = 0; i < n; i = i + 1 {
+        if cols[0][i] != tt[i] || cols[1][i] != iy[i] {
+          same = false
+          break
+        }
+      }
+      if same {
+        Some(cols[2])
+      } else {
+        None
+      }
+    } else {
+      None
+    }
+  } catch {
+    _ => None
+  }
   let mut is_asc = true
   for i = 1; i < n; i = i + 1 {
     if tt[i] < tt[i - 1] {
@@ -110,10 +84,8 @@ pub fn parse_xrd_xy(text : String) -> ObservedPattern raise XrdError {
       break
     }
   }
-  let use_sigma = has_sigma && sig.length() == n
   if is_asc {
-    let sigma = if use_sigma { Some(sig) } else { None }
-    { two_theta: tt, intensity: iy, sigma, radiation: None, }
+    { two_theta: tt, intensity: iy, sigma: sigma_opt, radiation: None, }
   } else {
     let order = Array::makei(n, fn(i) { i })
     order.sort_by(fn(a, b) {
@@ -127,10 +99,9 @@ pub fn parse_xrd_xy(text : String) -> ObservedPattern raise XrdError {
     })
     let tt_s = Array::makei(n, fn(i) { tt[order[i]] })
     let iy_s = Array::makei(n, fn(i) { iy[order[i]] })
-    let sigma = if use_sigma {
-      Some(Array::makei(n, fn(i) { sig[order[i]] }))
-    } else {
-      None
+    let sigma = match sigma_opt {
+      Some(sig) => Some(Array::makei(n, fn(i) { sig[order[i]] }))
+      None => None
     }
     { two_theta: tt_s, intensity: iy_s, sigma, radiation: None, }
   }

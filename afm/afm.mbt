@@ -636,21 +636,6 @@ pub fn AfmImage::from_ascii_grid(text : String) -> AfmImage raise AfmError {
 // ============================================================================
 
 ///|
-fn median_of_copy(values : Array[Double]) -> Double {
-  let n = values.length()
-  if n == 0 {
-    return 0.0
-  }
-  let sorted = values.copy()
-  sorted.sort()
-  if n % 2 == 1 {
-    sorted[n / 2]
-  } else {
-    0.5 * (sorted[n / 2 - 1] + sorted[n / 2])
-  }
-}
-
-///|
 fn norm_coord(idx : Int32, count : Int32) -> Double {
   if count <= 1 {
     0.0
@@ -792,7 +777,7 @@ pub fn align_rows_median(img : AfmImage) -> AfmImage {
     for x = 0; x < img.nx; x = x + 1 {
       row_buf[x] = img.z_nm[off + x]
     }
-    let med = median_of_copy(row_buf)
+    let med = @stats.median(row_buf) catch { _ => 0.0 }
     for x = 0; x < img.nx; x = x + 1 {
       out[off + x] = img.z_nm[off + x] - med
     }
@@ -905,11 +890,11 @@ pub fn remove_scars(
       idx += 1
     }
   }
-  let med = median_of_copy(residuals)
+  let med = @stats.median(residuals) catch { _ => 0.0 }
   let abs_dev : Array[Double] = Array::makei(interior, fn(i) {
     (residuals[i] - med).abs()
   })
-  let mad = median_of_copy(abs_dev)
+  let mad = @stats.median(abs_dev) catch { _ => 0.0 }
   let mut sigma = 1.4826 * mad
   if sigma < 1.0e-12 {
     // Fallback to RMS residual when surface is nearly noiseless except for scars
@@ -1046,20 +1031,9 @@ pub struct StepHeightResult {
 }
 
 ///|
-fn clamp_double(x : Double, lo : Double, hi : Double) -> Double {
-  if x < lo {
-    lo
-  } else if x > hi {
-    hi
-  } else {
-    x
-  }
-}
-
-///|
 fn sample_bilinear(img : AfmImage, px : Double, py : Double) -> Double {
-  let cx = clamp_double(px, 0.0, (img.nx - 1).to_double())
-  let cy = clamp_double(py, 0.0, (img.ny - 1).to_double())
+  let cx = @numeric.clamp(px, 0.0, (img.nx - 1).to_double())
+  let cy = @numeric.clamp(py, 0.0, (img.ny - 1).to_double())
   let x0 = cx.floor().to_int()
   let y0 = cy.floor().to_int()
   let x1 = if x0 + 1 < img.nx { x0 + 1 } else { x0 }
@@ -1155,8 +1129,8 @@ pub fn measure_step_height(
   let right : Array[Double] = Array::makei(n - split, fn(i) {
     profile.height_nm[split + i]
   })
-  let l_med = median_of_copy(left)
-  let r_med = median_of_copy(right)
+  let l_med = @stats.median(left) catch { _ => 0.0 }
+  let r_med = @stats.median(right) catch { _ => 0.0 }
   let lower_terrace_nm = if l_med <= r_med { l_med } else { r_med }
   let upper_terrace_nm = if l_med >= r_med { l_med } else { r_med }
   {
@@ -1561,7 +1535,7 @@ pub fn height_height_correlation(
       sxy += dx_l * (log_h[i] - my)
     }
     if sxx > 1.0e-18 {
-      alpha = clamp_double(0.5 * (sxy / sxx), 0.0, 1.0)
+      alpha = @numeric.clamp(0.5 * (sxy / sxx), 0.0, 1.0)
     }
   }
   // If H(r) never reached target within max_lag, extrapolate xi from last valid lag

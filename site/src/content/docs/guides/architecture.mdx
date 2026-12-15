@@ -1,11 +1,11 @@
 ---
 title: Conventions, Units & Architecture
-description: Master physical units and sign conventions across all 19 packages in moonMatlib v0.2.0, complete error-handling catalog for all 20 MoonBit suberrors, 5-layer acyclic dependency graph, Target & OS matrix, and pure-MoonBit design principles.
+description: Master physical units and sign conventions across all 19 packages in moonMatlib v0.3.0, complete error-handling catalog for all 20 MoonBit suberrors, 5-layer acyclic dependency graph, Target & OS matrix, and pure-MoonBit design principles.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-`moonMatlib` v0.2.0 is engineered as a **pure MoonBit** materials science suite of **19 composable packages** built on `ks250206/moonScienceCore@0.3.1` with consistent physical units, explicit sign conventions, typed `suberror` propagation, and an acyclic layered package architecture — running deterministically across **Native (Linux x86\_64/arm64, macOS Apple Silicon/Intel, Windows x86\_64)**, **Wasm-GC**, **Wasm (linear)** (17 of 19 packages), and **JavaScript** with zero mandatory C FFI.
+`moonMatlib` v0.3.0 is engineered as a **pure MoonBit** materials science suite of **19 composable packages** built on `ks250206/moonScienceCore@0.4.0` with consistent physical units, explicit sign conventions, typed `suberror` propagation, and an acyclic layered package architecture — running deterministically across **Native (Linux x86\_64/arm64, macOS Apple Silicon/Intel, Windows x86\_64)**, **Wasm-GC**, **Wasm (linear)** (17 of 19 packages), and **JavaScript** with zero mandatory C FFI.
 
 ## Master Physical Units & Sign Conventions
 
@@ -147,40 +147,41 @@ The internal dependency graph across all **19 packages** is strictly acyclic and
                   │                      │ composition │  Layer 0
                   │                      └─────────────┘
     Other independent Layer 0 packages:
-      xps · xafs · raman · optics · eis · electrochem · thermal · sorption · afm · sem
+      xps · raman · optics · eis · electrochem · thermal · sorption · afm · sem
+    (Plus Layer 1: xafs → composition)
 ```
 
 ### Per-Package Internal & External Dependencies
 
 | Layer | Package | Internal `moonMatlib` Dependencies | External Dependencies | Targets |
 | :--- | :--- | :--- | :--- | :--- |
-| Layer 0 | `composition` | None | `ks250206/moonScienceCore` (`matrix`, `linalg`, `optimize`) | All (`wasm-gc`, `wasm`, `js`, `native`) |
-| Layer 0 | `xps` | None | `ks250206/moonScienceCore` (`complex`, `special`, `signal`, `fit`) | All |
-| Layer 0 | `xafs` | None | `ks250206/moonScienceCore` (`matrix`, `linalg`, `interpolate`, `fit`) | All |
-| Layer 0 | `raman` | None | `ks250206/moonScienceCore` (`signal`, `fit`) | All |
-| Layer 0 | `optics` | None | `ks250206/moonScienceCore` (`complex`, `fft`, `fit`) | All |
-| Layer 0 | `eis` | None | `ks250206/moonScienceCore` (`matrix`, `linalg`, `optimize`, `fit`) | All |
-| Layer 0 | `electrochem` | None | `ks250206/moonScienceCore` (`fit`, `signal`) | All |
-| Layer 0 | `thermal` | None | `ks250206/moonScienceCore` (`signal`, `integrate`, `stats`) | All |
-| Layer 0 | `sorption` | None | `ks250206/moonScienceCore` (`fit`) | All |
-| Layer 0 | `afm` | None | `ks250206/moonScienceCore` (`matrix`, `linalg`) | All |
-| Layer 0 | `sem` | None | `ks250206/moonScienceCore` (`matrix`, `signal`), `riantr/moonbit_image` | `+native+js+wasm-gc` |
-| Layer 1 | `crystal` | `composition` | `ks250206/moonScienceCore` (`matrix`, `linalg`, `spatial`), `moonbitlang/x/rational` | All |
-| Layer 1 | `thermo` | `composition` | `ks250206/moonScienceCore` (`matrix`, `linalg`) | All |
-| Layer 2 | `xrd` | `crystal` | `ks250206/moonScienceCore` (`matrix`, `linalg`, `signal`, `fit`) | All |
-| Layer 2 | `xrr` | `crystal` | `ks250206/moonScienceCore` (`special`, `fit`) | All |
-| Layer 2 | `mechanics` | `crystal` | `ks250206/moonScienceCore` (`matrix`, `linalg`) | All |
-| Layer 2 | `discovery` | `composition`, `crystal` | `ks250206/moonScienceCore` (`bayes`, `linalg`, `matrix`, `stats`) | All |
-| Layer 3 | `tem` | `crystal`, `xrd` | None | All |
-| Layer 4 | `plot` | All 18 domain packages | `riantr/moonbit_image` | `+native+js+wasm-gc` |
+| Layer 0 | `composition` | None | `ks250206/moonScienceCore` (`matrix`, `linalg`, `optimize`, `units`) | All (`wasm-gc`, `wasm`, `js`, `native`) |
+| Layer 0 | `xps` | None | `ks250206/moonScienceCore` (`complex`, `io`, `numeric`, `special`, `signal`, `fit`) | All |
+| Layer 0 | `raman` | None | `ks250206/moonScienceCore` (`numeric`, `signal`, `stats`, `fit`) | All |
+| Layer 0 | `optics` | None | `ks250206/moonScienceCore` (`complex`, `fft`, `fit`, `io`, `numeric`, `stats`, `units`) | All |
+| Layer 0 | `eis` | None | `ks250206/moonScienceCore` (`complex`, `numeric`, `units`, `matrix`, `linalg`, `optimize`, `fit`) | All |
+| Layer 0 | `electrochem` | None | `ks250206/moonScienceCore` (`fit`, `io`, `numeric`, `signal`, `stats`, `units`) | All |
+| Layer 0 | `thermal` | None | `ks250206/moonScienceCore` (`integrate`, `interpolate`, `io`, `numeric`, `signal`, `stats`, `units`) | All |
+| Layer 0 | `sorption` | None | `ks250206/moonScienceCore` (`fit`, `interpolate`, `io`, `numeric`, `stats`, `units`) | All |
+| Layer 0 | `afm` | None | `ks250206/moonScienceCore` (`matrix`, `linalg`, `numeric`, `stats`) | All |
+| Layer 0 | `sem` | None | `ks250206/moonScienceCore` (`matrix`, `numeric`, `signal`), `riantr/moonbit_image` | `+native+js+wasm-gc` |
+| Layer 1 | `crystal` | `composition` | `ks250206/moonScienceCore` (`numeric`, `units`, `matrix`, `linalg`, `spatial`, `vector`), `moonbitlang/x/rational` | All |
+| Layer 1 | `thermo` | `composition` | `ks250206/moonScienceCore` (`matrix`, `linalg`, `numeric`, `roots`, `spatial`, `units`) | All |
+| Layer 1 | `xafs` | `composition` | `ks250206/moonScienceCore` (`complex`, `fft`, `matrix`, `linalg`, `interpolate`, `roots`, `signal`, `special`, `fit`) | All |
+| Layer 2 | `xrd` | `crystal` | `ks250206/moonScienceCore` (`io`, `numeric`, `units`, `roots`, `matrix`, `linalg`, `signal`, `fit`) | All |
+| Layer 2 | `xrr` | `crystal` | `ks250206/moonScienceCore` (`complex`, `numeric`, `units`, `special`, `fit`) | All |
+| Layer 2 | `mechanics` | `crystal` | `ks250206/moonScienceCore` (`linalg`, `matrix`, `numeric`, `optimize`, `stats`, `units`) | All |
+| Layer 2 | `discovery` | `composition`, `crystal` | `ks250206/moonScienceCore` (`bayes`, `matrix`, `stats`) | All |
+| Layer 3 | `tem` | `crystal`, `xrd` | `ks250206/moonScienceCore` (`units`) | All |
+| Layer 4 | `plot` | All 18 domain packages | `ks250206/moonScienceCore` (`interpolate`, `numeric`, `spatial`), `riantr/moonbit_image` | `+native+js+wasm-gc` |
 
 ### MIT / Apache-2.0 Dependency Stack
 
-`moonMatlib` is licensed under **MIT** and builds exclusively on permissive pure-MoonBit packages, unified on `ks250206/moonScienceCore@0.3.1` for all numerical computing:
+`moonMatlib` is licensed under **MIT** and builds exclusively on permissive pure-MoonBit packages, unified on `ks250206/moonScienceCore@0.4.0` for all numerical computing (in v0.3.0, delegating foundational numerical kernels directly to `moonScienceCore` eliminated 2,500+ duplicate lines of code):
 
 | Dependency | Version | License | Role in `moonMatlib` |
 | :--- | :--- | :--- | :--- |
-| `ks250206/moonScienceCore` | `0.3.1` | MIT | Unified scientific computing core: dense linear algebra (`matrix`, `linalg`), nonlinear optimization & Lawson–Hanson NNLS (`optimize`), bounded curve fitting with covariance/ESDs (`fit`), spectral & 2D signal processing (`signal`), Faddeeva/$w(z)$/error functions (`special`), B-spline bases (`interpolate`), flat-buffer periodic k-d tree (`spatial`), complex arithmetic & FFT (`complex`, `fft`), numerical integration (`integrate`), descriptive statistics (`stats`), and Gaussian Process Bayesian optimization (`bayes`) |
+| `ks250206/moonScienceCore` | `0.4.0` | MIT | Unified scientific computing core: 3D vectors & dense linear algebra (`vector` `Vec3`, `matrix` `Mat3`/`Matrix`, `linalg`), nonlinear optimization & Lawson–Hanson NNLS (`optimize`), bounded curve fitting with covariance/ESDs (`fit`), spectral & 2D signal processing (`signal`), Faddeeva/$w(z)$/error functions (`special`), B-spline & 1D interpolation (`interpolate`), flat-buffer periodic k-d tree & N-D lower convex hull (`spatial`: `LowerConvexHullND`), complex arithmetic, FFT, Chirp-Z & Kramers–Kronig (`complex`, `fft`: `czt`, `kramers_kronig`), numerical integration (`integrate`), root finding (`roots`), statistics, online OLS & dual-Gram PCA/scaling (`stats`: `OnlineLinRegress`, `StandardScaler`, `pca`), Gaussian Process Bayesian optimization (`bayes`), CODATA physical constants (`units`), floating-point utilities (`numeric`), and delimited XY parsing (`io`: `parse_xy_columns`) |
 | `riantr/moonbit_image` | `0.3.15` | MIT | Pure-MoonBit TIFF / PNG / JPEG / BMP decoding and encoding (`sem`, `plot`) |
 | `moonbitlang/x` | `0.5.10` | Apache-2.0 | `rational` (`Rational[Int64]` for exact crystallographic translations in `crystal`); `fs` (CLI file I/O in `examples/pub_figure`) |
 

@@ -172,62 +172,18 @@ fn fit_predict_standardized_gp(
   ctx : String,
 ) -> (Array[Double], Array[Double]) raise DiscoveryError {
   let n_obs = train_x.length()
-  let n_test = test_x.length()
   let d = train_x.unsafe_get(0).length()
   let nf = n_obs.to_double()
 
-  // Row-major mean/std computation without redundant validation passes.
-  let means = FixedArray::make(d, 0.0)
-  for i = 0; i < n_obs; i = i + 1 {
-    let row = train_x.unsafe_get(i)
-    for j = 0; j < d; j = j + 1 {
-      means.unsafe_set(j, means.unsafe_get(j) + row.unsafe_get(j))
-    }
-  }
-  for j = 0; j < d; j = j + 1 {
-    means.unsafe_set(j, means.unsafe_get(j) / nf)
-  }
-  let vars = FixedArray::make(d, 0.0)
-  for i = 0; i < n_obs; i = i + 1 {
-    let row = train_x.unsafe_get(i)
-    for j = 0; j < d; j = j + 1 {
-      let diff = row.unsafe_get(j) - means.unsafe_get(j)
-      vars.unsafe_set(j, vars.unsafe_get(j) + diff * diff)
-    }
-  }
-  let inv_stds = FixedArray::make(d, 1.0)
-  let mut active_dims = 0
-  for j = 0; j < d; j = j + 1 {
-    let sd = (vars.unsafe_get(j) / nf).sqrt()
-    if sd > 1.0e-12 {
-      inv_stds.unsafe_set(j, 1.0 / sd)
-      active_dims = active_dims + 1
-    }
-  }
-  let x_obs_s : Array[Array[Double]] = Array::make(n_obs, [])
-  for i = 0; i < n_obs; i = i + 1 {
-    let row = train_x.unsafe_get(i)
-    let out_row = Array::make(d, 0.0)
-    for j = 0; j < d; j = j + 1 {
-      out_row.unsafe_set(
-        j,
-        (row.unsafe_get(j) - means.unsafe_get(j)) * inv_stds.unsafe_get(j),
-      )
-    }
-    x_obs_s.unsafe_set(i, out_row)
-  }
-  let x_test_s : Array[Array[Double]] = Array::make(n_test, [])
-  for i = 0; i < n_test; i = i + 1 {
-    let row = test_x.unsafe_get(i)
-    let out_row = Array::make(d, 0.0)
-    for j = 0; j < d; j = j + 1 {
-      out_row.unsafe_set(
-        j,
-        (row.unsafe_get(j) - means.unsafe_get(j)) * inv_stds.unsafe_get(j),
-      )
-    }
-    x_test_s.unsafe_set(i, out_row)
-  }
+  let train_mat = pack_validated_matrix(train_x, ctx)
+  let test_mat = pack_validated_matrix(test_x, ctx)
+  let (core_scaler, active_dims) = fit_core_scaler_with_active(train_mat, ctx)
+  let x_obs_s = (core_scaler.transform(train_mat) catch {
+    err => raise ModelFailed("\{ctx}: feature standardization failed: \{err}")
+  }).to_rows()
+  let x_test_s = (core_scaler.transform(test_mat) catch {
+    err => raise ModelFailed("\{ctx}: feature standardization failed: \{err}")
+  }).to_rows()
 
   let mut y_sum = 0.0
   for i = 0; i < n_obs; i = i + 1 {
@@ -472,109 +428,88 @@ pub fn cross_validate_gp(
     }
   }
 
-  // Reusable per-fold workspaces.
-  let col_means = FixedArray::make(d_eff, 0.0)
-  let col_vars = FixedArray::make(d_eff, 0.0)
-  let col_inv_stds = FixedArray::make(d_eff, 1.0)
-  let train_idx = FixedArray::make(n, 0)
   let y_pred = Array::make(n, 0.0)
   let y_std = Array::make(n, 0.0)
 
   for f = 0; f < k_folds; f = f + 1 {
     let test_idx = fold_buckets.unsafe_get(f)
     let n_test = test_idx.length()
-    let mut n_train = 0
+    if n_test == 0 {
+      continue
+    }
+    let train_idx : Array[Int32] = []
     for i = 0; i < n; i = i + 1 {
       if fold_of.unsafe_get(i) != f {
-        train_idx.unsafe_set(n_train, i)
-        n_train = n_train + 1
+        train_idx.push(i)
       }
     }
+    let n_train = train_idx.length()
     let nf_train = n_train.to_double()
 
-    // Fit column means and standard deviations strictly on training fold `train_idx`.
-    for c = 0; c < d_eff; c = c + 1 {
-      col_means.unsafe_set(c, 0.0)
-      col_vars.unsafe_set(c, 0.0)
-    }
+    // Pack training and test folds from contiguous `x_compact` and fit `@stats.StandardScaler`
+    // strictly on the training fold (zero data leakage).
+    let train_data = FixedArray::make(n_train * d_eff, 0.0)
     let mut y_sum = 0.0
     for ti = 0; ti < n_train; ti = ti + 1 {
       let orig = train_idx.unsafe_get(ti)
       y_sum = y_sum + y.unsafe_get(orig)
-      let ri = orig * d_eff
+      let src_off = orig * d_eff
+      let dst_off = ti * d_eff
       for c = 0; c < d_eff; c = c + 1 {
-        col_means.unsafe_set(
-          c,
-          col_means.unsafe_get(c) + x_compact.unsafe_get(ri + c),
-        )
+        train_data.unsafe_set(dst_off + c, x_compact.unsafe_get(src_off + c))
       }
     }
-    for c = 0; c < d_eff; c = c + 1 {
-      col_means.unsafe_set(c, col_means.unsafe_get(c) / nf_train)
+    let test_data = FixedArray::make(n_test * d_eff, 0.0)
+    for te = 0; te < n_test; te = te + 1 {
+      let orig = test_idx.unsafe_get(te)
+      let src_off = orig * d_eff
+      let dst_off = te * d_eff
+      for c = 0; c < d_eff; c = c + 1 {
+        test_data.unsafe_set(dst_off + c, x_compact.unsafe_get(src_off + c))
+      }
     }
+    let train_mat = @matrix.Matrix::from_fixed(n_train, d_eff, train_data) catch {
+      _ =>
+        raise ModelFailed(
+          "cross_validate_gp: failed to construct training fold matrix",
+        )
+    }
+    let test_mat = @matrix.Matrix::from_fixed(n_test, d_eff, test_data) catch {
+      _ =>
+        raise ModelFailed(
+          "cross_validate_gp: failed to construct test fold matrix",
+        )
+    }
+    let (core_scaler, active_dims) = fit_core_scaler_with_active(
+      train_mat, "cross_validate_gp",
+    )
+    let x_train_s = (core_scaler.transform(train_mat) catch {
+      err =>
+        raise ModelFailed("cross_validate_gp: standardization failed: \{err}")
+    }).to_rows()
+    let x_test_s = (core_scaler.transform(test_mat) catch {
+      err =>
+        raise ModelFailed("cross_validate_gp: standardization failed: \{err}")
+    }).to_rows()
+
     let y_mean = y_sum / nf_train
     let mut y_var_sum = 0.0
     for ti = 0; ti < n_train; ti = ti + 1 {
-      let orig = train_idx.unsafe_get(ti)
-      let dy = y.unsafe_get(orig) - y_mean
+      let dy = y.unsafe_get(train_idx.unsafe_get(ti)) - y_mean
       y_var_sum = y_var_sum + dy * dy
-      let ri = orig * d_eff
-      for c = 0; c < d_eff; c = c + 1 {
-        let diff = x_compact.unsafe_get(ri + c) - col_means.unsafe_get(c)
-        col_vars.unsafe_set(c, col_vars.unsafe_get(c) + diff * diff)
-      }
     }
-    let mut active_dims = 0
-    for c = 0; c < d_eff; c = c + 1 {
-      let sd = (col_vars.unsafe_get(c) / nf_train).sqrt()
-      if sd > 1.0e-12 {
-        col_inv_stds.unsafe_set(c, 1.0 / sd)
-        active_dims = active_dims + 1
-      } else {
-        col_inv_stds.unsafe_set(c, 1.0)
-      }
-    }
-
     let raw_y_std = (y_var_sum / nf_train).sqrt()
     let y_std_fold = if raw_y_std > 1.0e-6 { raw_y_std } else { 1.0 }
     let inv_y_std = 1.0 / y_std_fold
+    let y_norm = Array::makei(n_train, fn(ti) {
+      (y.unsafe_get(train_idx.unsafe_get(ti)) - y_mean) * inv_y_std
+    })
     let scaled_noise = noise_var / (y_std_fold * y_std_fold)
     let eff_noise = if scaled_noise > 1.0e-8 { scaled_noise } else { 1.0e-8 }
     let fallback_l = if active_dims > 0 {
       active_dims.to_double().sqrt()
     } else {
       d.to_double().sqrt()
-    }
-
-    let x_train_s : Array[Array[Double]] = Array::make(n_train, [])
-    let y_norm = Array::make(n_train, 0.0)
-    for ti = 0; ti < n_train; ti = ti + 1 {
-      let orig = train_idx.unsafe_get(ti)
-      y_norm.unsafe_set(ti, (y.unsafe_get(orig) - y_mean) * inv_y_std)
-      let ri = orig * d_eff
-      let row = Array::make(d_eff, 0.0)
-      for c = 0; c < d_eff; c = c + 1 {
-        row.unsafe_set(
-          c,
-          (x_compact.unsafe_get(ri + c) - col_means.unsafe_get(c)) *
-          col_inv_stds.unsafe_get(c),
-        )
-      }
-      x_train_s.unsafe_set(ti, row)
-    }
-    let x_test_s : Array[Array[Double]] = Array::make(n_test, [])
-    for te = 0; te < n_test; te = te + 1 {
-      let orig = test_idx.unsafe_get(te)
-      let ri = orig * d_eff
-      let row = Array::make(d_eff, 0.0)
-      for c = 0; c < d_eff; c = c + 1 {
-        row.unsafe_set(
-          c,
-          (x_compact.unsafe_get(ri + c) - col_means.unsafe_get(c)) *
-          col_inv_stds.unsafe_get(c),
-        )
-      }
-      x_test_s.unsafe_set(te, row)
     }
 
     let (fold_means, fold_stds) = fit_predict_gp_standardized_arrays(
@@ -588,32 +523,32 @@ pub fn cross_validate_gp(
   }
 
   let y_true = y.copy()
-  let mut sum_y = 0.0
-  let mut ss_res = 0.0
-  let mut sum_abs = 0.0
-  for i = 0; i < n; i = i + 1 {
-    sum_y = sum_y + y_true[i]
-    let err = y_pred[i] - y_true[i]
-    ss_res = ss_res + err * err
-    sum_abs = sum_abs + err.abs()
+  let rmse = @stats.rmse_score(y_true, y_pred) catch {
+    err => raise ModelFailed("cross_validate_gp: rmse_score failed: \{err}")
   }
-  let nf = n.to_double()
-  let mean_y = sum_y / nf
+  let mae = @stats.mae_score(y_true, y_pred) catch {
+    err => raise ModelFailed("cross_validate_gp: mae_score failed: \{err}")
+  }
+  let mut y_all_mean = 0.0
+  let mut sum_y2 = 0.0
+  for i = 0; i < n; i = i + 1 {
+    let yi = y_true.unsafe_get(i)
+    y_all_mean = y_all_mean + yi
+    sum_y2 = sum_y2 + yi * yi
+  }
+  y_all_mean = y_all_mean / n.to_double()
   let mut ss_tot = 0.0
   for i = 0; i < n; i = i + 1 {
-    let dy = y_true[i] - mean_y
+    let dy = y_true.unsafe_get(i) - y_all_mean
     ss_tot = ss_tot + dy * dy
   }
-  let rmse = (ss_res / nf).sqrt()
-  let mae = sum_abs / nf
-  let r_squared = if ss_tot <= 1.0e-30 {
-    if ss_res <= 1.0e-30 {
-      1.0
-    } else {
-      0.0
-    }
+  let y_scale = if sum_y2 > 1.0 { sum_y2 } else { 1.0 }
+  let r_squared = if ss_tot <= 1.0e-30 * y_scale {
+    0.0
   } else {
-    1.0 - ss_res / ss_tot
+    @stats.r2_score(y_true, y_pred) catch {
+      err => raise ModelFailed("cross_validate_gp: r2_score failed: \{err}")
+    }
   }
   { n_folds: k_folds, rmse, mae, r_squared, y_true, y_pred, y_std, }
 }

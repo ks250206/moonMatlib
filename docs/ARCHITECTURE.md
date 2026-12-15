@@ -1,10 +1,10 @@
-# moonMatlib v0.2.0 Architecture & Package Layout
+# moonMatlib v0.3.0 Architecture & Package Layout
 
 ## Design Principles
 
 - **Pure MoonBit (cross-target & cross-OS)**: Zero mandatory native C FFI so the exact same codebase runs identically on **Native (Linux x86\_64/arm64, macOS Apple Silicon/Intel, Windows x86\_64)**, **Wasm-GC**, **Wasm (linear)** (17 of 19 packages), and **JavaScript**.
-- **MIT-compatible dependency stack (unified on `ks250206/moonScienceCore@0.3.1`)**:
-  - `ks250206/moonScienceCore@0.3.1` (MIT): unified Pure MoonBit scientific computing core — dense linear algebra (`matrix`, `linalg`), nonlinear optimization & Lawson–Hanson NNLS (`optimize`), bounded curve fitting with covariance/ESD diagnostics (`fit`), signal & spectral preprocessing (`signal`: Savitzky-Golay, AsLS, SNIP, Shirley, Tougaard, 2D Gaussian/median filters), special functions (`special`: Faddeeva $w(z)$, `erfcx`, `erf`), B-spline interpolation (`interpolate`), flat-buffer periodic k-d tree (`spatial`), complex arithmetic & FFT (`complex`, `fft`), numerical integration (`integrate`), descriptive statistics (`stats`), and Gaussian Process Bayesian optimization (`bayes`).
+- **MIT-compatible dependency stack (unified on `ks250206/moonScienceCore@0.4.0`)**:
+  - `ks250206/moonScienceCore@0.4.0` (MIT): unified Pure MoonBit scientific computing core — v0.3.0 delegates foundational numerical kernels directly to `moonScienceCore` (−2,500+ duplicate LOC eliminated): 3D vectors & dense linear algebra (`vector` `Vec3`, `matrix` `Mat3`/`Matrix`, `linalg`), nonlinear optimization & Lawson–Hanson NNLS (`optimize`), bounded curve fitting with covariance/ESD diagnostics (`fit`), signal & spectral preprocessing (`signal`: Savitzky-Golay, AsLS, SNIP, Shirley, Tougaard, 2D Gaussian/median filters), special functions (`special`: Faddeeva $w(z)$, `erfcx`, `erf`), B-spline & 1D interpolation (`interpolate`), flat-buffer periodic k-d tree & N-D lower convex hull (`spatial`: `LowerConvexHullND`), complex arithmetic, FFT, Chirp-Z & Kramers–Kronig (`complex`, `fft`: `czt`, `kramers_kronig`), numerical integration (`integrate`), root finding (`roots`), statistics, online OLS, dual-Gram PCA & scaling (`stats`: `OnlineLinRegress`, `StandardScaler`, `pca`), Gaussian Process Bayesian optimization (`bayes`), CODATA physical constants (`units`), floating-point utilities (`numeric`), and delimited XY parsing (`io`: `parse_xy_columns`).
   - `moonbitlang/x@0.5.10` (Apache-2.0): `rational` (exact rational arithmetic for symmetry-operation translations in `crystal`); `fs` (CLI file I/O in `examples/pub_figure`).
   - `riantr/moonbit_image@0.3.15` (MIT): Pure MoonBit PNG/TIFF/JPEG/BMP image encoding/decoding (`sem`, `plot`).
 
@@ -17,8 +17,8 @@
 
 ## Layered Acyclic Package Graph (19 Packages, Layers 0–4)
 
-- **Layer 0** (zero internal `moonMatlib` deps): `composition`, `xps`, `xafs`, `raman`, `optics`, `eis`, `electrochem`, `thermal`, `sorption`, `afm`, `sem`
-- **Layer 1**: `crystal` (→ `composition`), `thermo` (→ `composition`)
+- **Layer 0** (zero internal `moonMatlib` deps): `composition`, `xps`, `raman`, `optics`, `eis`, `electrochem`, `thermal`, `sorption`, `afm`, `sem`
+- **Layer 1**: `crystal` (→ `composition`), `thermo` (→ `composition`), `xafs` (→ `composition`)
 - **Layer 2**: `xrd` (→ `crystal`), `xrr` (→ `crystal`), `mechanics` (→ `crystal`), `discovery` (→ `composition`, `crystal`)
 - **Layer 3**: `tem` (→ `crystal`, `xrd`)
 - **Layer 4**: `plot` (→ all 18 domain packages + `riantr/moonbit_image`)

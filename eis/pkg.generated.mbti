@@ -2,13 +2,16 @@
 package "ks250206/moonMatlib/eis"
 
 import {
+  "ks250206/moonScienceCore/complex",
   "moonbitlang/core/debug",
 }
 
 // Values
+pub fn complex_phase_deg(@complex.Complex) -> Double
+
 pub fn compute_drt(EisSpectrum, lambda_reg? : Double, num_tau? : Int32) -> DrtResult raise EisError
 
-pub fn eval_impedance(CircuitElement, Double) -> Complex raise EisError
+pub fn eval_impedance(CircuitElement, Double) -> @complex.Complex raise EisError
 
 pub fn fit_dual_rc(EisSpectrum, DualRcParams, refine_warburg? : Bool, modulus_weight? : Bool) -> EisFitResult[DualRcParams] raise EisError
 
@@ -41,26 +44,6 @@ pub(all) enum CircuitElement {
   Series(Array[CircuitElement])
   Parallel(Array[CircuitElement])
 }
-
-#derive(Eq, @debug.Debug)
-pub(all) struct Complex {
-  re : Double
-  im : Double
-}
-pub fn Complex::abs(Self) -> Double
-pub fn Complex::add(Self, Self) -> Self
-pub fn Complex::conj(Self) -> Self
-pub fn Complex::div(Self, Self) -> Self
-pub fn Complex::from_imag(Double) -> Self
-pub fn Complex::from_real(Double) -> Self
-pub fn Complex::inv(Self) -> Self
-pub fn Complex::mul(Self, Self) -> Self
-pub fn Complex::new(Double, Double) -> Self
-pub fn Complex::one() -> Self
-pub fn Complex::phase_deg(Self) -> Double
-pub fn Complex::pow_real(Self, Double) -> Self
-pub fn Complex::sub(Self, Self) -> Self
-pub fn Complex::zero() -> Self
 
 #derive(@debug.Debug)
 pub(all) struct DrtResult {
@@ -135,5 +118,6 @@ pub(all) struct RandlesParams {
 pub fn RandlesParams::to_circuit(Self) -> CircuitElement
 
 // Type aliases
+pub using @complex {type Complex}
 
 // Traits

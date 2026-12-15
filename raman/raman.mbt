@@ -6,9 +6,6 @@
 /// - Materials physics helpers: Stokes/anti-Stokes thermometry, Graphene D/G Cançado defect analysis, Si biaxial stress
 
 ///|
-const FOUR_LN2 : Double = 2.772588722239781
-
-///|
 /// Exact SI 2019 second radiation constant `h * c / k_B` in `cm * K`.
 const SECOND_RADIATION_CM_K : Double = 1.4387768775039338
 
@@ -154,16 +151,8 @@ pub fn shift_grid(
 
 ///|
 fn median_of(values : Array[Double]) -> Double {
-  let sorted = values.copy()
-  sorted.sort()
-  let n = sorted.length()
-  if n == 0 {
-    return 0.0
-  }
-  if n % 2 == 1 {
-    sorted[n / 2]
-  } else {
-    0.5 * (sorted[n / 2 - 1] + sorted[n / 2])
+  @stats.median(values) catch {
+    _ => 0.0
   }
 }
 
@@ -532,17 +521,29 @@ fn eval_peak_raw(
   let dx = w - center
   let u = dx / gamma
   match shape {
-    Lorentzian => amplitude / (1.0 + u * u)
+    Lorentzian =>
+      @signal.lorentzian(w, amplitude * @numeric.PI * gamma, center, gamma)
     Gaussian => {
-      let s = dx / fwhm
-      amplitude * @math.exp(-FOUR_LN2 * s * s)
+      let sigma = gamma / (2.0 * @numeric.LN_2).sqrt()
+      let area = amplitude * sigma * @numeric.SQRT_2 * @numeric.SQRT_PI
+      @signal.gaussian(w, area, center, sigma)
     }
     PseudoVoigt => {
       let e = if eta < 0.0 { 0.0 } else if eta > 1.0 { 1.0 } else { eta }
-      let lor = 1.0 / (1.0 + u * u)
-      let s = dx / fwhm
-      let gau = @math.exp(-FOUR_LN2 * s * s)
-      amplitude * (e * lor + (1.0 - e) * gau)
+      let lor = @signal.lorentzian(
+        w,
+        amplitude * @numeric.PI * gamma,
+        center,
+        gamma,
+      )
+      let sigma = gamma / (2.0 * @numeric.LN_2).sqrt()
+      let gau = @signal.gaussian(
+        w,
+        amplitude * sigma * @numeric.SQRT_2 * @numeric.SQRT_PI,
+        center,
+        sigma,
+      )
+      e * lor + (1.0 - e) * gau
     }
     BwfFano => {
       let num = 1.0 + inv_q * u
@@ -557,8 +558,10 @@ fn eval_peak_raw(
 /// BWF wings approach `A * (1/q)^2` as `|w| -> infinity`; use numerical integration on a finite
 /// window for total BWF area).
 pub fn RamanPeakSpec::analytic_area(self : RamanPeakSpec) -> Double {
-  let lor_area = 0.5 * @math.PI * self.amplitude * self.fwhm
-  let gau_area = self.amplitude * self.fwhm * (@math.PI / FOUR_LN2).sqrt()
+  let lor_area = 0.5 * @numeric.PI * self.amplitude * self.fwhm
+  let gau_area = self.amplitude *
+    self.fwhm *
+    (@numeric.PI / (4.0 * @numeric.LN_2)).sqrt()
   match self.shape {
     Lorentzian => lor_area
     Gaussian => gau_area
@@ -628,15 +631,6 @@ pub(all) struct RamanFitResult {
   residuals : Array[Double]
   r_squared : Double
   reduced_chi_sq : Double
-}
-
-///|
-fn trapz(x : Array[Double], y : Array[Double]) -> Double {
-  let mut area = 0.0
-  for i = 0; i + 1 < x.length(); i = i + 1 {
-    area += 0.5 * (y[i] + y[i + 1]) * (x[i + 1] - x[i])
-  }
-  area
 }
 
 ///|
@@ -816,7 +810,7 @@ pub fn fit_raman(
       y_calc[i] += comp[i]
     }
     let area = match pk.shape {
-      BwfFano => trapz(x, comp)
+      BwfFano => @numeric.trapz(comp, x) catch { _ => 0.0 }
       _ => pk.analytic_area()
     }
     fitted_peaks.push(pk)

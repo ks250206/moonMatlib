@@ -56,7 +56,7 @@ pub fn Site::single(
 ) -> Site raise CrystalError {
   let sp = Species::parse(species_str)
   let occ = SiteOccupancy::new(sp, occupancy~)
-  { label, occupancies: [occ], frac: frac.wrap_unit(), b_iso, aniso_u, }
+  { label, occupancies: [occ], frac: wrap_unit(frac), b_iso, aniso_u, }
 }
 
 ///|
@@ -71,7 +71,7 @@ pub fn Site::mixed(
   if occupancies.is_empty() {
     raise InvalidStructure("site '\{label}' must have at least one species")
   }
-  { label, occupancies, frac: frac.wrap_unit(), b_iso, aniso_u, }
+  { label, occupancies, frac: wrap_unit(frac), b_iso, aniso_u, }
 }
 
 ///|

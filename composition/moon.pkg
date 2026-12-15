@@ -2,6 +2,7 @@ import {
   "ks250206/moonScienceCore/matrix",
   "ks250206/moonScienceCore/linalg",
   "ks250206/moonScienceCore/optimize",
+  "ks250206/moonScienceCore/units",
   "moonbitlang/core/math",
   "moonbitlang/core/string",
 }

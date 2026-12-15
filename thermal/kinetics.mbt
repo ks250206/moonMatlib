@@ -44,7 +44,7 @@ pub fn kissinger_analysis(
     if !is_finite(tc) {
       raise InvalidParameter("peak temperature must be finite at index \{i}")
     }
-    let tk = tc + CELSIUS_TO_KELVIN
+    let tk = @units.celsius_to_kelvin(tc)
     if tk <= 0.0 {
       raise InvalidParameter(
         "peak temperature must be above absolute zero at index \{i}",
@@ -99,7 +99,7 @@ fn interpolate_iso_temp_k(
         let frac = (target_alpha - a0) / da
         temp_c[i] + frac * (temp_c[i + 1] - temp_c[i])
       }
-      let tk = tc + CELSIUS_TO_KELVIN
+      let tk = @units.celsius_to_kelvin(tc)
       if tk <= 0.0 {
         raise AnalysisFailed(
           "interpolated isoconversional temperature is non-positive in Kelvin",

@@ -17,16 +17,7 @@
 pub const HC_EV_NM : Double = 1239.8419843320026
 
 ///|
-const LN10 : Double = 2.302585092994046
-
-///|
-const PI : Double = 3.14159265358979323846
-
-///|
-const DEG_TO_RAD : Double = 0.017453292519943295
-
-///|
-const RAD_TO_DEG : Double = 57.29577951308232
+const PI : Double = @numeric.PI
 
 ///|
 fn is_finite(x : Double) -> Bool {
@@ -50,7 +41,10 @@ pub fn wavelength_nm_to_ev(lambda_nm : Double) -> Double raise OpticsError {
   if !is_finite(lambda_nm) || lambda_nm <= 0.0 {
     raise InvalidParameter("wavelength_nm must be finite and positive")
   }
-  HC_EV_NM / lambda_nm
+  // E = hc / lambda_nm and lambda_nm = hc / E share the exact self-inverse formula.
+  @units.ev_to_wavelength_nm(lambda_nm) catch {
+    err => raise InvalidParameter("wavelength_nm_to_ev failed: \{err}")
+  }
 }
 
 ///|
@@ -60,7 +54,9 @@ pub fn ev_to_wavelength_nm(energy_ev : Double) -> Double raise OpticsError {
   if !is_finite(energy_ev) || energy_ev <= 0.0 {
     raise InvalidParameter("energy_ev must be finite and positive")
   }
-  HC_EV_NM / energy_ev
+  @units.ev_to_wavelength_nm(energy_ev) catch {
+    err => raise InvalidParameter("ev_to_wavelength_nm failed: \{err}")
+  }
 }
 
 ///|
@@ -91,7 +87,7 @@ pub fn absorption_coeff_cm1(
   if !is_finite(thickness_cm) || thickness_cm <= 0.0 {
     raise InvalidParameter("thickness_cm must be finite and strictly positive")
   }
-  LN10 * absorbance / thickness_cm
+  @numeric.LN_10 * absorbance / thickness_cm
 }
 
 ///|
@@ -181,49 +177,57 @@ fn fit_ols_slice(
   if k < 2 {
     return None
   }
-  let kf = k.to_double()
-  let mut sum_x = 0.0
-  let mut sum_y = 0.0
-  for i = start; i <= end_incl; i = i + 1 {
-    sum_x += xs[i]
-    sum_y += ys[i]
+  if k == 2 {
+    let x0 = xs[start]
+    let x1 = xs[end_incl]
+    let dx = x1 - x0
+    let sxx = 0.5 * dx * dx
+    if sxx <= 1.0e-30 {
+      return None
+    }
+    let slope = (ys[end_incl] - ys[start]) / dx
+    let intercept = ys[start] - slope * x0
+    return Some({
+      slope,
+      intercept,
+      r_squared: 1.0,
+      sxx,
+      x_mean: 0.5 * (x0 + x1),
+      s2: 0.0,
+      n_pts: 2,
+    })
   }
-  let x_mean = sum_x / kf
-  let y_mean = sum_y / kf
+  let sub_x = Array::makei(k, fn(i) { xs[start + i] })
+  let sub_y = Array::makei(k, fn(i) { ys[start + i] })
+  let reg = @stats.linregress(sub_x, sub_y) catch { _ => return None }
+  let x_mean = @stats.mean(sub_x) catch { _ => return None }
   let mut sxx = 0.0
-  let mut sxy = 0.0
-  let mut syy = 0.0
-  for i = start; i <= end_incl; i = i + 1 {
-    let dx = xs[i] - x_mean
-    let dy = ys[i] - y_mean
+  for i = 0; i < k; i = i + 1 {
+    let dx = sub_x[i] - x_mean
     sxx += dx * dx
-    sxy += dx * dy
-    syy += dy * dy
   }
   if sxx <= 1.0e-30 {
     return None
   }
-  let slope = sxy / sxx
-  let intercept = y_mean - slope * x_mean
-  let mut sse = 0.0
-  for i = start; i <= end_incl; i = i + 1 {
-    let resid = ys[i] - (slope * xs[i] + intercept)
-    sse += resid * resid
-  }
-  let r_squared = if syy > 1.0e-30 {
-    let r2 = 1.0 - sse / syy
-    if r2 > 1.0 {
+  let s2 = reg.std_err * reg.std_err * sxx
+  let r_squared = if reg.r_value == 0.0 && reg.slope.abs() <= 1.0e-15 {
+    if s2 <= 1.0e-30 {
       1.0
     } else {
-      r2
+      0.0
     }
-  } else if sse <= 1.0e-30 {
-    1.0
   } else {
-    0.0
+    @numeric.clamp(reg.r_value * reg.r_value, 0.0, 1.0)
   }
-  let s2 = if k > 2 { sse / (k - 2).to_double() } else { 0.0 }
-  Some({ slope, intercept, r_squared, sxx, x_mean, s2, n_pts: k, })
+  Some({
+    slope: reg.slope,
+    intercept: reg.intercept,
+    r_squared,
+    sxx,
+    x_mean,
+    s2,
+    n_pts: k,
+  })
 }
 
 ///|

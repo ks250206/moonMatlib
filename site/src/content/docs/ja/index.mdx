@@ -1,10 +1,10 @@
 ---
 title: moonMatlib — Pure MoonBit 材料科学ライブラリ
-description: 化学組成・熱力学相図・結晶学・XRD/XRR/TEM・XPS/XAFS/ラマン・光学・EIS/電気化学・熱分析・力学・吸着・AFM/SEM・ベイズ材料探索・Nature/ACS 論文品質プロットを統合した全 19 パッケージの Pure MoonBit 材料科学ライブラリ（v0.2.0）。
+description: 化学組成・熱力学相図・結晶学・XRD/XRR/TEM・XPS/XAFS/ラマン・光学・EIS/電気化学・熱分析・力学・吸着・AFM/SEM・ベイズ材料探索・Nature/ACS 論文品質プロットを統合した全 19 パッケージの Pure MoonBit 材料科学ライブラリ（v0.3.0）。
 template: splash
 hero:
   title: moonMatlib
-  tagline: 化学組成・相図・結晶構造・回折・分光・光学・電気化学・熱/力学/吸着解析・ベイズ材料探索から Nature / ACS 論文品質の図出力までを Native / Wasm-GC / Wasm / JS で完結する全 19 パッケージの Pure MoonBit 材料科学ライブラリ（v0.2.0）。
+  tagline: 化学組成・相図・結晶構造・回折・分光・光学・電気化学・熱/力学/吸着解析・ベイズ材料探索から Nature / ACS 論文品質の図出力までを Native / Wasm-GC / Wasm / JS で完結する全 19 パッケージの Pure MoonBit 材料科学ライブラリ（v0.3.0）。
   actions:
     - text: クイックスタート
       link: /moonMatlib/ja/guides/getting-started/
@@ -18,8 +18,14 @@ hero:
 
 import { Card, CardGrid, Aside } from '@astrojs/starlight/components';
 
-<Aside type="tip" title="v0.2.0 — 全 19 パッケージ・moonScienceCore@0.3.1 基盤・ゼロ C FFI">
-  `moonMatlib` v0.2.0 では 8 つの新パッケージ（`composition`, `thermo`, `electrochem`, `optics`, `thermal`, `mechanics`, `sorption`, `discovery`）、`CrystalStructure::composition`、さらに `plot` に 14 種の新論文プロッタ＋11 種の新 `FigurePanel` バリアントを追加しました。全 19 パッケージが **Native（Linux x86\_64/arm64・macOS Apple Silicon/Intel・Windows x86\_64）**・**Wasm-GC（ブラウザ / Node.js / Wasmtime）**・**JS（ブラウザ / Node.js / Deno / Bun）** で動作し、`sem` / `plot` を除く **17 パッケージ**は **Wasm（linear）** にも対応します（詳細は [クイックスタート・導入ガイド](/moonMatlib/ja/guides/getting-started/) のマトリクス表を参照）。
+<Aside type="tip" title="v0.3.0 — 全 19 パッケージ・moonScienceCore@0.4.0 基盤・ゼロ C FFI">
+  `moonMatlib` v0.3.0 は `ks250206/moonScienceCore@0.4.0` に完全統合し、基盤数値カーネル（`LowerConvexHullND`, `kramers_kronig`, `OnlineLinRegress`, 双対 Gram 行列 `pca`/`StandardScaler`, `parse_xy_columns`, `@complex.Complex`, `@vector.Vec3`, `@matrix.Mat3`, `@units`, `@numeric`, `@roots`, `@interpolate`, `@fft.czt`）を直接委譲して **2,500 行以上の重複コードを削減**しました。全 19 パッケージが **Native（Linux x86\_64/arm64・macOS Apple Silicon/Intel・Windows x86\_64）**・**Wasm-GC（ブラウザ / Node.js / Wasmtime）**・**JS（ブラウザ / Node.js / Deno / Bun）** で動作し、`sem` / `plot` を除く **17 パッケージ**は **Wasm（linear）** にも対応します（詳細は [クイックスタート・導入ガイド](/moonMatlib/ja/guides/getting-started/) のマトリクス表を参照）。
+</Aside>
+
+<Aside type="caution" title="破壊的変更と移行ガイド（v0.2.0 → v0.3.0）">
+  - **`@eis.Complex`** は `pub using @complex {type Complex}` に統一されました：`z.abs()` → `z.norm()`、`z.add/sub/mul/div(w)` → `+` / `-` / `*` / `/`、`z.phase_deg()` → `@eis.complex_phase_deg(z)` に置き換えてください。
+  - **`@crystal.Vec3`** は `pub using @vector {type Vec3}` に統一されました：`v.wrap_unit()` → `@crystal.wrap_unit(v)` に置き換えてください。
+  - **公開物理定数**（`FARADAY_C_MOL`, `GAS_CONST_J_MOL_K`, `EV_TO_KJ_MOL`）は `moonScienceCore/units` の厳密な CODATA 2018/2022 倍精度値へ統一されました。
 </Aside>
 
 ## 全 19 パッケージ一覧

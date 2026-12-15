@@ -1,7 +1,7 @@
 # moonMatlib
 
 <p align="center">
-  <strong>C FFI 不要の Pure MoonBit 材料科学・物性解析ライブラリ（v0.2.0）</strong><br/>
+  <strong>C FFI 不要の Pure MoonBit 材料科学・物性解析ライブラリ（v0.3.0）</strong><br/>
   <strong>Native（Linux / macOS / Windows）</strong>・<strong>Wasm-GC</strong>・<strong>Wasm（linear）</strong>・<strong>JavaScript</strong> で同一コードがそのまま動作します。
 </p>
 
@@ -27,9 +27,14 @@
 
 ## 概要
 
-**moonMatlib** v0.2.0 は、[`ks250206/moonScienceCore@0.3.1`](https://mooncakes.io/docs/ks250206/moonScienceCore) を数値計算基盤とし、化学組成・熱力学相図・結晶構造・回折・分光・光学・電気化学・熱分析・力学・ガス吸着・顕微鏡解析・ベイズ材料探索から Nature / ACS 準拠の論文図作成までを一貫して扱える、**全 19 パッケージ構成**の Pure MoonBit ライブラリです。
+**moonMatlib** v0.3.0 は、[`ks250206/moonScienceCore@0.4.0`](https://mooncakes.io/docs/ks250206/moonScienceCore) を数値計算基盤とし、化学組成・熱力学相図・結晶構造・回折・分光・光学・電気化学・熱分析・力学・ガス吸着・顕微鏡解析・ベイズ材料探索から Nature / ACS 準拠の論文図作成までを一貫して扱える、**全 19 パッケージ構成**の Pure MoonBit ライブラリです。
 
-> **v0.2.0 の主な新機能:** 8 つの新パッケージ（`composition`, `thermo`, `electrochem`, `optics`, `thermal`, `mechanics`, `sorption`, `discovery`）、`crystal` の `CrystalStructure::composition` 連携、および `plot` の 14 新プロッタ・11 新 `FigurePanel`（計 30 種）・`PlotError` を追加しました。
+> **v0.3.0 の主な変更点:** `ks250206/moonScienceCore@0.4.0` に完全統合し、基盤数値カーネル（`LowerConvexHullND`, `kramers_kronig`, `OnlineLinRegress`, 双対 Gram 行列 `pca`/`StandardScaler`, `parse_xy_columns`, `@complex.Complex`, `@vector.Vec3`, `@matrix.Mat3`, `@units`, `@numeric`, `@roots`, `@interpolate`, `@fft.czt`）を直接委譲することで **2,500 行以上の重複コードを削減**しました。`@crystal.Vec3`・`@eis.Complex` はそれぞれ `@vector.Vec3`・`@complex.Complex` の `pub using` 再エクスポート（`@crystal.wrap_unit`・`@eis.complex_phase_deg` 付属）へ統一されています。
+>
+> **破壊的変更と移行ガイド（v0.2.0 → v0.3.0）:**
+> - `@eis.Complex` は `pub using @complex {type Complex}` となりました：`z.abs()` → `z.norm()`、`z.add/sub/mul/div(w)` → `+`/`-`/`*`/`/`、`z.phase_deg()` → `@eis.complex_phase_deg(z)` へ置き換えてください。
+> - `@crystal.Vec3` は `pub using @vector {type Vec3}` となりました：`v.wrap_unit()` → `@crystal.wrap_unit(v)` へ置き換えてください。
+> - 公開物理定数（`FARADAY_C_MOL`, `GAS_CONST_J_MOL_K`, `EV_TO_KJ_MOL`）は `moonScienceCore/units` の厳密な CODATA 2018/2022 倍精度値へ統一されました。
 
 <p align="center">
   <img src="site/public/figures/rietveld_xps.svg" alt="Nature Double Column 2パネル図: 多相 TiO2 リートベルト精密化と Ti 2p XPS ダブレット分解" width="100%" />
@@ -116,7 +121,7 @@ flowchart LR
 
 ## クイックスタート
 
-`moon.mod` に `ks250206/moonMatlib@0.2.0` を追加し、必要なパッケージをインポートして利用します。
+`moon.mod` に `ks250206/moonMatlib@0.3.0` を追加し、必要なパッケージをインポートして利用します。
 
 ```moonbit
 // 1. 空間群から結晶構造を生成し、型付き Composition の取得および論文品質 PDF / PNG 出力
@@ -137,7 +142,7 @@ let svg = @plot.render_crystal_structure_svg(
 let pdf_bytes = @plot.export_pdf(svg)
 let png_bytes = @plot.export_png(svg, dpi=300)
 
-// 2. v0.2.0 ワークフロー: 2 元系凸包相安定性の計算と論文品質 SVG 描画
+// 2. 相図ワークフロー: 2 元系凸包相安定性の計算と論文品質 SVG 描画
 let pd = @thermo.PhaseDiagram::build([
   @thermo.PhaseEntry::new("Li", "Li", 0.0),
   @thermo.PhaseEntry::new("O2", "O", 0.0),
@@ -170,7 +175,7 @@ moon run examples/pub_figure --target native -- figure
 
 ## 開発・テスト
 
-`moonMatlib` v0.2.0 は mooncakes.io の [`ks250206/moonScienceCore@0.3.1`](https://mooncakes.io/docs/ks250206/moonScienceCore) に依存します：
+`moonMatlib` v0.3.0 は mooncakes.io の [`ks250206/moonScienceCore@0.4.0`](https://mooncakes.io/docs/ks250206/moonScienceCore) に依存します：
 
 ```bash
 # mooncakes.io から依存関係を同期

@@ -13,19 +13,25 @@ fn rel_approx(a : Double, b : Double, rel_tol : Double) -> Bool {
 test "Complex arithmetic and composable CircuitElement AST limits" {
   let z1 = @eis.Complex::new(3.0, 4.0)
   let z2 = @eis.Complex::new(1.0, -2.0)
-  assert_true(approx(z1.abs(), 5.0, 1.0e-12))
+  assert_true(approx(z1.norm(), 5.0, 1.0e-12))
   assert_true(approx(z1.conj().im, -4.0, 1.0e-12))
-  let prod = z1.mul(z2)
+  let sum = z1 + z2
+  assert_true(approx(sum.re, 4.0, 1.0e-12))
+  assert_true(approx(sum.im, 2.0, 1.0e-12))
+  let diff = z1 - z2
+  assert_true(approx(diff.re, 2.0, 1.0e-12))
+  assert_true(approx(diff.im, 6.0, 1.0e-12))
+  let prod = z1 * z2
   assert_true(approx(prod.re, 11.0, 1.0e-12))
   assert_true(approx(prod.im, -2.0, 1.0e-12))
-  let quot = prod.div(z2)
+  let quot = prod / z2
   assert_true(approx(quot.re, z1.re, 1.0e-12))
   assert_true(approx(quot.im, z1.im, 1.0e-12))
-  let inv = z1.inv().mul(z1)
+  let inv = z1.inv() * z1
   assert_true(approx(inv.re, 1.0, 1.0e-12))
   assert_true(approx(inv.im, 0.0, 1.0e-12))
   let i_unit = @eis.Complex::new(0.0, 1.0)
-  assert_true(approx(i_unit.phase_deg(), 90.0, 1.0e-12))
+  assert_true(approx(@eis.complex_phase_deg(i_unit), 90.0, 1.0e-12))
   let sqrt_i = i_unit.pow_real(0.5)
   assert_true(approx(sqrt_i.re, 0.5.sqrt(), 1.0e-12))
   assert_true(approx(sqrt_i.im, 0.5.sqrt(), 1.0e-12))

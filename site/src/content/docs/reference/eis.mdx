@@ -88,13 +88,13 @@ pub(all) suberror EisError {
 
 ### `Complex`
 
-Complex number $z = \text{re} + j\,\text{im}$ used for AC impedance calculations.
+Complex number $z = \text{re} + j\,\text{im}$ used for AC impedance calculations. Re-exported directly from `ks250206/moonScienceCore/complex` (`@eis.Complex` and `@complex.Complex` are the exact same type).
 
 ```moonbit
-pub(all) struct Complex {
-  re : Double
-  im : Double
-}
+pub using @complex {type Complex}
+// From ks250206/moonScienceCore/complex:
+// #derive(Eq, @debug.Debug)
+// pub(all) struct Complex { re : Double; im : Double }
 ```
 
 | Field | Type | Unit | Description |
@@ -290,67 +290,48 @@ pub(all) struct DrtResult {
 
 ## Functions & Methods Reference
 
-### Complex Arithmetic (`Complex`)
+### Complex Arithmetic (`Complex` & `complex_phase_deg`)
 
-#### `Complex::new`, `Complex::zero`, `Complex::one`, `Complex::from_real`, `Complex::from_imag`
+`Complex` is re-exported directly from `ks250206/moonScienceCore/complex` (`pub using @complex {type Complex}`). Operators (`+`, `-`, `*`, `/`, unary `-`) and methods (`new`, `zero`, `one`, `from_real`, `from_imag`, `norm()`, `arg()`, `conj()`, `inv()`, `pow_real()`, `tanh()`, etc.) come directly from `@complex.Complex`, while `eis` provides `complex_phase_deg` for degree-valued impedance phase angles.
+
+#### `complex_phase_deg`
 
 ```moonbit
-pub fn Complex::new(re : Double, im : Double) -> Complex
-pub fn Complex::zero() -> Complex
-pub fn Complex::one() -> Complex
-pub fn Complex::from_real(re : Double) -> Complex
-pub fn Complex::from_imag(im : Double) -> Complex
+pub fn complex_phase_deg(z : @complex.Complex) -> Double
 ```
 
-Construct `Complex` values directly (`re + j*im`), additive/multiplicative identities (`0 + 0j`, `1 + 0j`), purely real (`re + 0j`), or purely imaginary (`0 + j*im`).
+Returns the principal phase angle $\arg(z)$ in degrees within $(-180^\circ, 180^\circ]$ (converting `z.arg()` from radians to degrees).
 
 ```moonbit
+let z = @eis.Complex::new(12.5, -34.0)
+let phi = @eis.complex_phase_deg(z) // degrees in (-180, 180]
+```
+
+#### Re-exported `@complex.Complex` Constructors, Operators & Methods
+
+```moonbit
+// Constructors (from ks250206/moonScienceCore/complex):
+// Complex::new(re, im), Complex::zero(), Complex::one(),
+// Complex::from_real(re), Complex::from_imag(im), Complex::from_polar(r, theta)
+// Operators: +, -, *, /, unary -
+// Methods: norm(), norm_sq(), arg(), conj(), inv(), pow_real(p), tanh(), exp(), sqrt(), ln()
+
 let z = @eis.Complex::new(12.5, -34.0)
 let z0 = @eis.Complex::zero()
 let z1 = @eis.Complex::one()
 let zr = @eis.Complex::from_real(50.0)
 let zi = @eis.Complex::from_imag(-10.0)
-```
 
-#### `Complex::add`, `Complex::sub`, `Complex::mul`, `Complex::div`, `Complex::inv`
-
-```moonbit
-pub fn Complex::add(self : Complex, other : Complex) -> Complex
-pub fn Complex::sub(self : Complex, other : Complex) -> Complex
-pub fn Complex::mul(self : Complex, other : Complex) -> Complex
-pub fn Complex::div(self : Complex, other : Complex) -> Complex
-pub fn Complex::inv(self : Complex) -> Complex
-```
-
-Standard complex arithmetic. `Complex::div` uses Smith's overflow-safe scaling algorithm, and `Complex::inv` computes the multiplicative inverse $1 / z$ (admittance $Y = 1 / Z$).
-
-```moonbit
-let z_ser = zr.add(zi)
-let z_diff = z.sub(z1)
-let z_prod = z.mul(zr)
-let z_quot = z.div(z_ser)
+let z_ser = zr + zi
+let z_diff = z - z1
+let z_prod = z * zr
+let z_quot = z / z_ser
 let y_adm = z.inv() // Complex admittance Y = 1 / Z
-```
-
-#### `Complex::abs`, `Complex::phase_deg`, `Complex::conj`, `Complex::pow_real`
-
-```moonbit
-pub fn Complex::abs(self : Complex) -> Double
-pub fn Complex::phase_deg(self : Complex) -> Double
-pub fn Complex::conj(self : Complex) -> Complex
-pub fn Complex::pow_real(self : Complex, p : Double) -> Complex
-```
-
-- `abs`: Overflow-safe modulus $\lvert z \rvert = \sqrt{\text{re}^2 + \text{im}^2}$.
-- `phase_deg`: Principal phase angle $\arg(z)$ in degrees within $(-180^\circ, 180^\circ]$.
-- `conj`: Complex conjugate $\text{re} - j\,\text{im}$.
-- `pow_real`: Principal real power $z^p = \lvert z \rvert^p \exp(j p \arg(z))$ (used internally for fractional CPE and Warburg operators).
-
-```moonbit
-let mag = z.abs()
-let phi = z.phase_deg()
+let mag = z.norm() // Overflow-safe modulus |z|
+let phi = @eis.complex_phase_deg(z)
 let z_bar = z.conj()
 let sqrt_jw = @eis.Complex::from_imag(628.3185).pow_real(0.5)
+let th = sqrt_jw.tanh() // Used internally for finite-length Warburg elements
 ```
 
 ---

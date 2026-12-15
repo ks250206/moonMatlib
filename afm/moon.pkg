@@ -1,6 +1,8 @@
 import {
   "ks250206/moonScienceCore/matrix",
   "ks250206/moonScienceCore/linalg",
+  "ks250206/moonScienceCore/numeric",
+  "ks250206/moonScienceCore/stats",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/math",
   "moonbitlang/core/string",

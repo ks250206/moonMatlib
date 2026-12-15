@@ -894,7 +894,7 @@ fn snap_frac_to_symmetry(
   frac : Vec3,
   cart_tol : Double,
 ) -> Vec3 {
-  let wrapped = frac.wrap_unit()
+  let wrapped = wrap_unit(frac)
   let cand : Array[SymOp] = []
   for op in sg.operations {
     let img = op.apply_frac_wrapped(wrapped)
@@ -926,11 +926,13 @@ fn snap_frac_to_symmetry(
     dz += df.z
   }
   let inv_n = 1.0 / stab.length().to_double()
-  let snapped = Vec3::new(
-    wrapped.x + dx * inv_n,
-    wrapped.y + dy * inv_n,
-    wrapped.z + dz * inv_n,
-  ).wrap_unit()
+  let snapped = wrap_unit(
+    Vec3::new(
+      wrapped.x + dx * inv_n,
+      wrapped.y + dy * inv_n,
+      wrapped.z + dz * inv_n,
+    ),
+  )
   // Verify snapped coordinate stays within cart_tol of input and is fixed by every op in stab
   if lat.periodic_distance(snapped, wrapped) > cart_tol {
     return wrapped

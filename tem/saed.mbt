@@ -173,11 +173,12 @@ pub struct SaedPattern {
 
 ///|
 fn vec3_normalize(v : @crystal.Vec3) -> @crystal.Vec3? {
-  let n = v.norm()
-  if n < 1.0e-12 {
+  if v.norm() < 1.0e-12 {
     None
   } else {
-    Some(v.scale(1.0 / n))
+    Some(v.normalize()) catch {
+      _ => None
+    }
   }
 }
 

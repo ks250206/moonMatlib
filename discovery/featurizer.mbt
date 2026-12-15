@@ -298,46 +298,168 @@ pub fn featurize_structure(
 }
 
 ///|
+/// Validates `x` (`n x d`, non-empty, rectangular, finite) and packs it into a
+/// contiguous row-major `@matrix.Matrix`.
+fn pack_feature_matrix(
+  x : Array[Array[Double]],
+  ctx : String,
+) -> @matrix.Matrix raise DiscoveryError {
+  let n = x.length()
+  if n == 0 {
+    raise InvalidData("\{ctx}: feature matrix must be non-empty")
+  }
+  let d = x.unsafe_get(0).length()
+  if d == 0 {
+    raise InvalidData("\{ctx}: feature vectors must have at least 1 feature")
+  }
+  let data = FixedArray::make(n * d, 0.0)
+  for i = 0; i < n; i = i + 1 {
+    let row = x.unsafe_get(i)
+    if row.length() != d {
+      raise InvalidData(
+        "\{ctx}: row \{i} has length \{row.length()}, expected \{d}",
+      )
+    }
+    let off = i * d
+    for j = 0; j < d; j = j + 1 {
+      let v = row.unsafe_get(j)
+      if !is_finite(v) {
+        raise InvalidData("\{ctx}: non-finite value at row \{i}, col \{j}")
+      }
+      data.unsafe_set(off + j, v)
+    }
+  }
+  @matrix.Matrix::from_fixed(n, d, data) catch {
+    _ => raise ModelFailed("\{ctx}: failed to construct feature matrix")
+  }
+}
+
+///|
+/// Validates non-empty `x` against expected column count `d` and finiteness, packing
+/// it into a contiguous row-major `@matrix.Matrix`.
+fn pack_feature_matrix_cols(
+  x : Array[Array[Double]],
+  d : Int32,
+  ctx : String,
+) -> @matrix.Matrix raise DiscoveryError {
+  let n = x.length()
+  let data = FixedArray::make(n * d, 0.0)
+  for i = 0; i < n; i = i + 1 {
+    let row = x.unsafe_get(i)
+    if row.length() != d {
+      raise InvalidData("\{ctx}: expected \{d} features, got \{row.length()}")
+    }
+    let off = i * d
+    for j = 0; j < d; j = j + 1 {
+      let v = row.unsafe_get(j)
+      if !is_finite(v) {
+        raise InvalidData("\{ctx}: non-finite value at index \{j}")
+      }
+      data.unsafe_set(off + j, v)
+    }
+  }
+  @matrix.Matrix::from_fixed(n, d, data) catch {
+    _ => raise ModelFailed("\{ctx}: failed to construct feature matrix")
+  }
+}
+
+///|
+/// Packs an already-validated rectangular feature matrix `x` (`n x d`) into a
+/// contiguous row-major `@matrix.Matrix`.
+fn pack_validated_matrix(
+  x : Array[Array[Double]],
+  ctx : String,
+) -> @matrix.Matrix raise DiscoveryError {
+  let n = x.length()
+  let d = x.unsafe_get(0).length()
+  let data = FixedArray::make(n * d, 0.0)
+  for i = 0; i < n; i = i + 1 {
+    let row = x.unsafe_get(i)
+    let off = i * d
+    for j = 0; j < d; j = j + 1 {
+      data.unsafe_set(off + j, row.unsafe_get(j))
+    }
+  }
+  @matrix.Matrix::from_fixed(n, d, data) catch {
+    _ => raise ModelFailed("\{ctx}: failed to construct feature matrix")
+  }
+}
+
+///|
+/// Fits `@stats.StandardScaler` on `mat`, normalizes near-zero floating-point
+/// standard deviations (`<= 1e-12`) to `1.0`, and counts non-constant columns.
+fn fit_core_scaler_with_active(
+  mat : @matrix.Matrix,
+  ctx : String,
+) -> (@stats.StandardScaler, Int32) raise DiscoveryError {
+  let core = @stats.StandardScaler::fit(mat) catch {
+    err => raise InvalidData("\{ctx}: \{err}")
+  }
+  let n = mat.rows()
+  let d = mat.cols()
+  let raw = mat.raw_data()
+  let mut active = 0
+  for j = 0; j < d; j = j + 1 {
+    let sd = core.scale.unsafe_get(j)
+    if sd <= 1.0e-12 {
+      core.scale.unsafe_set(j, 1.0)
+    } else if sd != 1.0 {
+      active = active + 1
+    } else {
+      let v0 = raw.unsafe_get(j)
+      let mut varies = false
+      for i = 1; i < n; i = i + 1 {
+        if raw.unsafe_get(i * d + j) != v0 {
+          varies = true
+          break
+        }
+      }
+      if varies {
+        active = active + 1
+      }
+    }
+  }
+  (core, active)
+}
+
+///|
+/// Fits `@stats.StandardScaler` on `mat` and normalizes near-zero floating-point
+/// standard deviations (`<= 1e-12`) to `1.0` for numerical stability on constant features.
+fn fit_core_scaler(
+  mat : @matrix.Matrix,
+  ctx : String,
+) -> @stats.StandardScaler raise DiscoveryError {
+  let core = @stats.StandardScaler::fit(mat) catch {
+    err => raise InvalidData("\{ctx}: \{err}")
+  }
+  let d = core.scale.length()
+  for j = 0; j < d; j = j + 1 {
+    if core.scale.unsafe_get(j) <= 1.0e-12 {
+      core.scale.unsafe_set(j, 1.0)
+    }
+  }
+  core
+}
+
+///|
 /// Zero-mean, unit-variance feature standardizer (`z = (x - mean) / std`).
 /// Constant (zero-variance) columns are safely assigned `std = 1.0`.
 #derive(Debug)
 pub struct StandardScaler {
   means : Array[Double]
   stds : Array[Double]
+  priv core : @stats.StandardScaler
 }
 
 ///|
-/// Fits column-wise means and standard deviations on `x` (`n_samples x n_features`).
+/// Fits column-wise means and standard deviations on `x` (`n_samples x n_features`)
+/// by delegating to `@stats.StandardScaler::fit`.
 pub fn StandardScaler::fit(
   x : Array[Array[Double]],
 ) -> StandardScaler raise DiscoveryError {
-  let (n, d) = validate_feature_matrix(x, "StandardScaler::fit")
-  let nf = n.to_double()
-  let means = Array::make(d, 0.0)
-  let stds = Array::make(d, 1.0)
-  // Row-major passes for contiguous cache-friendly traversal of `x`.
-  for i = 0; i < n; i = i + 1 {
-    let row = x.unsafe_get(i)
-    for j = 0; j < d; j = j + 1 {
-      means.unsafe_set(j, means.unsafe_get(j) + row.unsafe_get(j))
-    }
-  }
-  for j = 0; j < d; j = j + 1 {
-    means.unsafe_set(j, means.unsafe_get(j) / nf)
-  }
-  let vars = FixedArray::make(d, 0.0)
-  for i = 0; i < n; i = i + 1 {
-    let row = x.unsafe_get(i)
-    for j = 0; j < d; j = j + 1 {
-      let diff = row.unsafe_get(j) - means.unsafe_get(j)
-      vars.unsafe_set(j, vars.unsafe_get(j) + diff * diff)
-    }
-  }
-  for j = 0; j < d; j = j + 1 {
-    let sd = (vars.unsafe_get(j) / nf).sqrt()
-    stds.unsafe_set(j, if sd <= 1.0e-12 { 1.0 } else { sd })
-  }
-  { means, stds, }
+  let mat = pack_feature_matrix(x, "StandardScaler::fit")
+  let core = fit_core_scaler(mat, "StandardScaler::fit")
+  { means: core.mean, stds: core.scale, core, }
 }
 
 ///|
@@ -352,17 +474,16 @@ pub fn StandardScaler::transform_one(
       "StandardScaler::transform_one: expected \{d} features, got \{v.length()}",
     )
   }
-  let out = Array::make(d, 0.0)
   for j = 0; j < d; j = j + 1 {
-    let xj = v.unsafe_get(j)
-    if !is_finite(xj) {
+    if !is_finite(v.unsafe_get(j)) {
       raise InvalidData(
         "StandardScaler::transform_one: non-finite value at index \{j}",
       )
     }
-    out.unsafe_set(j, (xj - self.means.unsafe_get(j)) / self.stds.unsafe_get(j))
   }
-  out
+  self.core.transform_row(v) catch {
+    err => raise InvalidData("StandardScaler::transform_one: \{err}")
+  }
 }
 
 ///|
@@ -371,36 +492,18 @@ pub fn StandardScaler::transform(
   self : StandardScaler,
   x : Array[Array[Double]],
 ) -> Array[Array[Double]] raise DiscoveryError {
-  let n = x.length()
-  let d = self.means.length()
-  let inv_stds = FixedArray::make(d, 1.0)
-  for j = 0; j < d; j = j + 1 {
-    inv_stds.unsafe_set(j, 1.0 / self.stds.unsafe_get(j))
+  if x.is_empty() {
+    return []
   }
-  let out : Array[Array[Double]] = Array::make(n, [])
-  for i = 0; i < n; i = i + 1 {
-    let row = x.unsafe_get(i)
-    if row.length() != d {
-      raise InvalidData(
-        "StandardScaler::transform_one: expected \{d} features, got \{row.length()}",
-      )
-    }
-    let z_row = Array::make(d, 0.0)
-    for j = 0; j < d; j = j + 1 {
-      let xj = row.unsafe_get(j)
-      if !is_finite(xj) {
-        raise InvalidData(
-          "StandardScaler::transform_one: non-finite value at index \{j}",
-        )
-      }
-      z_row.unsafe_set(
-        j,
-        (xj - self.means.unsafe_get(j)) * inv_stds.unsafe_get(j),
-      )
-    }
-    out.unsafe_set(i, z_row)
+  let mat = pack_feature_matrix_cols(
+    x,
+    self.means.length(),
+    "StandardScaler::transform",
+  )
+  let z_mat = self.core.transform(mat) catch {
+    err => raise InvalidData("StandardScaler::transform: \{err}")
   }
-  out
+  z_mat.to_rows()
 }
 
 ///|
@@ -412,135 +515,22 @@ pub struct PcaResult {
   explained_variance : Array[Double]
   explained_variance_ratio : Array[Double]
   transformed : Array[Array[Double]]
-}
-
-///|
-/// Fits `StandardScaler` on an already-validated matrix `x` (`n x d`) and returns
-/// `(scaler, z_flat)` where `z_flat` is the flat row-major standardized matrix (`n * d`).
-fn fit_scaler_and_standardize_flat(
-  x : Array[Array[Double]],
-  n : Int32,
-  d : Int32,
-) -> (StandardScaler, FixedArray[Double]) {
-  let nf = n.to_double()
-  let means = Array::make(d, 0.0)
-  let stds = Array::make(d, 1.0)
-  let inv_stds = FixedArray::make(d, 1.0)
-  for i = 0; i < n; i = i + 1 {
-    let row = x.unsafe_get(i)
-    for j = 0; j < d; j = j + 1 {
-      means.unsafe_set(j, means.unsafe_get(j) + row.unsafe_get(j))
-    }
-  }
-  for j = 0; j < d; j = j + 1 {
-    means.unsafe_set(j, means.unsafe_get(j) / nf)
-  }
-  let vars = FixedArray::make(d, 0.0)
-  for i = 0; i < n; i = i + 1 {
-    let row = x.unsafe_get(i)
-    for j = 0; j < d; j = j + 1 {
-      let diff = row.unsafe_get(j) - means.unsafe_get(j)
-      vars.unsafe_set(j, vars.unsafe_get(j) + diff * diff)
-    }
-  }
-  for j = 0; j < d; j = j + 1 {
-    let sd = (vars.unsafe_get(j) / nf).sqrt()
-    if sd <= 1.0e-12 {
-      stds.unsafe_set(j, 1.0)
-      inv_stds.unsafe_set(j, 1.0)
-    } else {
-      stds.unsafe_set(j, sd)
-      inv_stds.unsafe_set(j, 1.0 / sd)
-    }
-  }
-  let z_flat = FixedArray::make(n * d, 0.0)
-  for i = 0; i < n; i = i + 1 {
-    let row = x.unsafe_get(i)
-    let ri = i * d
-    for j = 0; j < d; j = j + 1 {
-      z_flat.unsafe_set(
-        ri + j,
-        (row.unsafe_get(j) - means.unsafe_get(j)) * inv_stds.unsafe_get(j),
-      )
-    }
-  }
-  ({ means, stds, }, z_flat)
-}
-
-///|
-/// Applies deterministic largest-magnitude sign canonicalization to unit vector `vec`.
-fn canonicalize_axis_sign(vec : Array[Double]) -> Unit {
-  let d = vec.length()
-  let mut max_abs = -1.0
-  let mut sign = 1.0
-  for r = 0; r < d; r = r + 1 {
-    let v = vec.unsafe_get(r)
-    let av = v.abs()
-    if av > max_abs {
-      max_abs = av
-      sign = if v < 0.0 { -1.0 } else { 1.0 }
-    }
-  }
-  if sign < 0.0 {
-    for r = 0; r < d; r = r + 1 {
-      vec.unsafe_set(r, -vec.unsafe_get(r))
-    }
-  }
-}
-
-///|
-/// Completes an orthonormal nullspace axis in R^d orthogonal to `existing` via
-/// Modified Gram-Schmidt starting from standard basis vectors.
-fn complete_nullspace_axis(
-  d : Int32,
-  existing : Array[Array[Double]],
-) -> Array[Double] {
-  let k = existing.length()
-  for basis = 0; basis < d; basis = basis + 1 {
-    let vec = Array::make(d, 0.0)
-    vec.unsafe_set(basis, 1.0)
-    for m = 0; m < k; m = m + 1 {
-      let em = existing.unsafe_get(m)
-      let mut dot = 0.0
-      for j = 0; j < d; j = j + 1 {
-        dot = dot + vec.unsafe_get(j) * em.unsafe_get(j)
-      }
-      if dot != 0.0 {
-        for j = 0; j < d; j = j + 1 {
-          vec.unsafe_set(j, vec.unsafe_get(j) - dot * em.unsafe_get(j))
-        }
-      }
-    }
-    let mut norm2 = 0.0
-    for j = 0; j < d; j = j + 1 {
-      let vj = vec.unsafe_get(j)
-      norm2 = norm2 + vj * vj
-    }
-    if norm2 > 1.0e-12 {
-      let inv_norm = 1.0 / norm2.sqrt()
-      for j = 0; j < d; j = j + 1 {
-        vec.unsafe_set(j, vec.unsafe_get(j) * inv_norm)
-      }
-      canonicalize_axis_sign(vec)
-      return vec
-    }
-  }
-  let fallback = Array::make(d, 0.0)
-  fallback.unsafe_set(0, 1.0)
-  fallback
+  priv core : @stats.PcaResult
 }
 
 ///|
 /// Fits Principal Component Analysis (PCA) on `x` (`n_samples x n_features`):
-/// standardizes features with `StandardScaler`, computes the exact symmetric covariance
-/// eigendecomposition via `@linalg.eigh` (using the dual Gram matrix `G = (1/(n-1)) Z Z^T`
-/// when `n_samples < n_features` and upper-triangle flat accumulation for `C = (1/(n-1)) Z^T Z`
-/// when `n_samples >= n_features`), and projects onto the top `n_components` axes.
+/// standardizes features with `@stats.StandardScaler`, computes exact PCA via `@stats.pca`
+/// (using the dual Gram matrix `G = (1/(n-1)) Z Z^T` when `n_samples < n_features` with
+/// MGS re-orthogonalization and nullspace completion, or primal covariance when
+/// `n_samples >= n_features`), and projects onto the top `n_components` axes.
 pub fn fit_pca(
   x : Array[Array[Double]],
   n_components~ : Int32 = 2,
 ) -> PcaResult raise DiscoveryError {
-  let (n, d) = validate_feature_matrix(x, "fit_pca")
+  let mat = pack_feature_matrix(x, "fit_pca")
+  let n = mat.rows()
+  let d = mat.cols()
   if n < 2 {
     raise InvalidData("fit_pca: requires at least 2 samples, got \{n}")
   }
@@ -549,190 +539,24 @@ pub fn fit_pca(
       "fit_pca: n_components must be in [1, \{d}], got \{n_components}",
     )
   }
-  let (scaler, z_flat) = fit_scaler_and_standardize_flat(x, n, d)
-  let inv_denom = 1.0 / (n - 1).to_double()
-  let components : Array[Array[Double]] = []
-  let explained_variance : Array[Double] = []
-  let explained_variance_ratio : Array[Double] = []
-
-  if n < d {
-    // Dual Gram matrix trick: G = (1/(n-1)) Z Z^T (n x n) shares all non-zero eigenvalues
-    // with C = (1/(n-1)) Z^T Z (d x d), with exact principal axes v_k = Z^T u_k / ||Z^T u_k||.
-    let gram_data = FixedArray::make(n * n, 0.0)
-    for i = 0; i < n; i = i + 1 {
-      let ri = i * d
-      for j = i; j < n; j = j + 1 {
-        let rj = j * d
-        let mut s = 0.0
-        for m = 0; m < d; m = m + 1 {
-          s = s + z_flat.unsafe_get(ri + m) * z_flat.unsafe_get(rj + m)
-        }
-        let g_ij = s * inv_denom
-        gram_data.unsafe_set(i * n + j, g_ij)
-        gram_data.unsafe_set(j * n + i, g_ij)
-      }
-    }
-    let gram = @matrix.Matrix::from_fixed(n, n, gram_data) catch {
-      _ => raise ModelFailed("fit_pca: failed to construct dual Gram matrix")
-    }
-    let eig = @linalg.eigh(gram) catch {
-      _ => raise ModelFailed("fit_pca: symmetric eigendecomposition failed")
-    }
-    let mut total_var = 0.0
-    let mut ev_max = 0.0
-    for i = 0; i < n; i = i + 1 {
-      let ev = eig.eigenvalues[i]
-      if ev > 0.0 {
-        total_var = total_var + ev
-        if ev > ev_max {
-          ev_max = ev
-        }
-      }
-    }
-    let ev_tol = 1.0e-12 * ev_max
-    for k = 0; k < n_components; k = k + 1 {
-      if k < n {
-        let col = n - 1 - k
-        let raw_ev = eig.eigenvalues[col]
-        let ev = if raw_ev < 0.0 { 0.0 } else { raw_ev }
-        if ev_max > 0.0 && ev > ev_tol {
-          let vec = Array::make(d, 0.0)
-          for i = 0; i < n; i = i + 1 {
-            let ui = eig.eigenvectors.unsafe_get(i, col)
-            if ui != 0.0 {
-              let ri = i * d
-              for j = 0; j < d; j = j + 1 {
-                vec.unsafe_set(
-                  j,
-                  vec.unsafe_get(j) + ui * z_flat.unsafe_get(ri + j),
-                )
-              }
-            }
-          }
-          // Re-orthogonalize against prior components for machine-precision orthogonality.
-          for m = 0; m < components.length(); m = m + 1 {
-            let prev = components.unsafe_get(m)
-            let mut dot = 0.0
-            for j = 0; j < d; j = j + 1 {
-              dot = dot + vec.unsafe_get(j) * prev.unsafe_get(j)
-            }
-            if dot != 0.0 {
-              for j = 0; j < d; j = j + 1 {
-                vec.unsafe_set(j, vec.unsafe_get(j) - dot * prev.unsafe_get(j))
-              }
-            }
-          }
-          let mut norm2 = 0.0
-          for j = 0; j < d; j = j + 1 {
-            let vj = vec.unsafe_get(j)
-            norm2 = norm2 + vj * vj
-          }
-          let norm = norm2.sqrt()
-          if norm > 1.0e-12 {
-            let inv_norm = 1.0 / norm
-            for j = 0; j < d; j = j + 1 {
-              vec.unsafe_set(j, vec.unsafe_get(j) * inv_norm)
-            }
-            canonicalize_axis_sign(vec)
-            components.push(vec)
-            explained_variance.push(ev)
-            explained_variance_ratio.push(
-              if total_var > 0.0 {
-                ev / total_var
-              } else {
-                0.0
-              },
-            )
-            continue
-          }
-        }
-      }
-      // Nullspace component (zero eigenvalue).
-      components.push(complete_nullspace_axis(d, components))
-      explained_variance.push(0.0)
-      explained_variance_ratio.push(0.0)
-    }
-  } else {
-    // Primal covariance matrix C = (1/(n-1)) Z^T Z (d x d):
-    // accumulate upper triangle in row-major rank-1 order, then mirror to lower triangle.
-    let cov_data = FixedArray::make(d * d, 0.0)
-    for i = 0; i < n; i = i + 1 {
-      let ri = i * d
-      for j = 0; j < d; j = j + 1 {
-        let zij = z_flat.unsafe_get(ri + j)
-        let cj = j * d
-        for k = j; k < d; k = k + 1 {
-          cov_data.unsafe_set(
-            cj + k,
-            cov_data.unsafe_get(cj + k) + zij * z_flat.unsafe_get(ri + k),
-          )
-        }
-      }
-    }
-    for j = 0; j < d; j = j + 1 {
-      let cj = j * d
-      cov_data.unsafe_set(cj + j, cov_data.unsafe_get(cj + j) * inv_denom)
-      for k = j + 1; k < d; k = k + 1 {
-        let c_jk = cov_data.unsafe_get(cj + k) * inv_denom
-        cov_data.unsafe_set(cj + k, c_jk)
-        cov_data.unsafe_set(k * d + j, c_jk)
-      }
-    }
-    let cov = @matrix.Matrix::from_fixed(d, d, cov_data) catch {
-      _ => raise ModelFailed("fit_pca: failed to construct covariance matrix")
-    }
-    let eig = @linalg.eigh(cov) catch {
-      _ => raise ModelFailed("fit_pca: symmetric eigendecomposition failed")
-    }
-    let mut total_var = 0.0
-    for j = 0; j < d; j = j + 1 {
-      let ev = eig.eigenvalues[j]
-      if ev > 0.0 {
-        total_var = total_var + ev
-      }
-    }
-    for k = 0; k < n_components; k = k + 1 {
-      // `@linalg.eigh` sorts eigenvalues ascending; top components live at `d - 1 - k`.
-      let col = d - 1 - k
-      let raw_ev = eig.eigenvalues[col]
-      let ev = if raw_ev < 0.0 { 0.0 } else { raw_ev }
-      let vec = Array::make(d, 0.0)
-      for r = 0; r < d; r = r + 1 {
-        vec.unsafe_set(r, eig.eigenvectors.unsafe_get(r, col))
-      }
-      canonicalize_axis_sign(vec)
-      components.push(vec)
-      explained_variance.push(ev)
-      explained_variance_ratio.push(
-        if total_var > 0.0 {
-          ev / total_var
-        } else {
-          0.0
-        },
-      )
-    }
+  let core_scaler = fit_core_scaler(mat, "fit_pca")
+  let z_mat = core_scaler.transform(mat) catch {
+    err => raise ModelFailed("fit_pca: feature standardization failed: \{err}")
   }
-
-  let transformed : Array[Array[Double]] = Array::make(n, [])
-  for i = 0; i < n; i = i + 1 {
-    let ri = i * d
-    let proj = Array::make(n_components, 0.0)
-    for k = 0; k < n_components; k = k + 1 {
-      let ck = components.unsafe_get(k)
-      let mut dot = 0.0
-      for j = 0; j < d; j = j + 1 {
-        dot = dot + z_flat.unsafe_get(ri + j) * ck.unsafe_get(j)
-      }
-      proj.unsafe_set(k, dot)
-    }
-    transformed.unsafe_set(i, proj)
+  let core_pca = @stats.pca(z_mat, n_components~) catch {
+    err => raise ModelFailed("fit_pca: PCA decomposition failed: \{err}")
   }
   {
-    scaler,
-    components,
-    explained_variance,
-    explained_variance_ratio,
-    transformed,
+    scaler: {
+      means: core_scaler.mean,
+      stds: core_scaler.scale,
+      core: core_scaler,
+    },
+    components: core_pca.components.to_rows(),
+    explained_variance: core_pca.explained_variance,
+    explained_variance_ratio: core_pca.explained_variance_ratio,
+    transformed: core_pca.transformed.to_rows(),
+    core: core_pca,
   }
 }
 
@@ -743,44 +567,36 @@ pub fn PcaResult::project(
   self : PcaResult,
   x : Array[Array[Double]],
 ) -> Array[Array[Double]] raise DiscoveryError {
-  let n = x.length()
-  let k_dim = self.components.length()
-  let d = self.scaler.means.length()
-  let inv_stds = FixedArray::make(d, 1.0)
-  for j = 0; j < d; j = j + 1 {
-    inv_stds.unsafe_set(j, 1.0 / self.scaler.stds.unsafe_get(j))
+  if x.is_empty() {
+    return []
   }
-  let z_buf = FixedArray::make(d, 0.0)
-  let out : Array[Array[Double]] = Array::make(n, [])
-  for i = 0; i < n; i = i + 1 {
-    let row = x.unsafe_get(i)
+  let d = self.scaler.means.length()
+  if x.length() == 1 {
+    let row = x.unsafe_get(0)
     if row.length() != d {
       raise InvalidData(
-        "StandardScaler::transform_one: expected \{d} features, got \{row.length()}",
+        "PcaResult::project: expected \{d} features, got \{row.length()}",
       )
     }
     for j = 0; j < d; j = j + 1 {
-      let xj = row.unsafe_get(j)
-      if !is_finite(xj) {
-        raise InvalidData(
-          "StandardScaler::transform_one: non-finite value at index \{j}",
-        )
+      if !is_finite(row.unsafe_get(j)) {
+        raise InvalidData("PcaResult::project: non-finite value at index \{j}")
       }
-      z_buf.unsafe_set(
-        j,
-        (xj - self.scaler.means.unsafe_get(j)) * inv_stds.unsafe_get(j),
-      )
     }
-    let proj = Array::make(k_dim, 0.0)
-    for k = 0; k < k_dim; k = k + 1 {
-      let ck = self.components.unsafe_get(k)
-      let mut dot = 0.0
-      for j = 0; j < d; j = j + 1 {
-        dot = dot + z_buf.unsafe_get(j) * ck.unsafe_get(j)
-      }
-      proj.unsafe_set(k, dot)
+    let z_row = self.scaler.core.transform_row(row) catch {
+      err => raise InvalidData("PcaResult::project: \{err}")
     }
-    out.unsafe_set(i, proj)
+    let proj = self.core.transform_row(z_row) catch {
+      err => raise ModelFailed("PcaResult::project: \{err}")
+    }
+    return [proj]
   }
-  out
+  let mat = pack_feature_matrix_cols(x, d, "PcaResult::project")
+  let z_mat = self.scaler.core.transform(mat) catch {
+    err => raise InvalidData("PcaResult::project: \{err}")
+  }
+  let t_mat = self.core.transform(z_mat) catch {
+    err => raise ModelFailed("PcaResult::project: \{err}")
+  }
+  t_mat.to_rows()
 }

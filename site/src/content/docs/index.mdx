@@ -1,10 +1,10 @@
 ---
 title: moonMatlib
-description: Pure MoonBit materials science library (v0.2.0) for composition, thermodynamics, crystallography, diffraction, spectroscopy, optics, electrochemistry, thermal analysis, mechanics, sorption, microscopy, Bayesian discovery, and Nature/ACS publication plotting.
+description: Pure MoonBit materials science library (v0.3.0) for composition, thermodynamics, crystallography, diffraction, spectroscopy, optics, electrochemistry, thermal analysis, mechanics, sorption, microscopy, Bayesian discovery, and Nature/ACS publication plotting.
 template: splash
 hero:
   title: moonMatlib
-  tagline: Pure MoonBit materials science library (v0.2.0) — 19 composable packages spanning composition, phase diagrams, crystallography, diffraction, spectroscopy, optics, electrochemistry, thermal/mechanical/sorption analysis, Bayesian discovery, and Nature/ACS plotting on Native, Wasm-GC, Wasm, and JS with zero C FFI.
+  tagline: Pure MoonBit materials science library (v0.3.0) — 19 composable packages spanning composition, phase diagrams, crystallography, diffraction, spectroscopy, optics, electrochemistry, thermal/mechanical/sorption analysis, Bayesian discovery, and Nature/ACS plotting on Native, Wasm-GC, Wasm, and JS with zero C FFI.
   actions:
     - text: Quick Start
       link: /moonMatlib/guides/getting-started/
@@ -22,8 +22,14 @@ hero:
 
 import { Card, CardGrid, Aside } from '@astrojs/starlight/components';
 
-<Aside type="tip" title="v0.2.0 — 19 Packages · Powered by moonScienceCore@0.3.1 · Zero C FFI">
-  **New in v0.2.0:** 8 brand-new materials science packages (`composition`, `thermo`, `electrochem`, `optics`, `thermal`, `mechanics`, `sorption`, `discovery`), `CrystalStructure::composition`, and 14 new publication SVG plotters + 11 new `FigurePanel` variants in `plot`. All **19 packages** run identically on **Native (Linux x86\_64/arm64, macOS Apple Silicon/Intel, Windows x86\_64)**, **Wasm-GC**, and **JavaScript**, and **17 of 19** (all except `sem` &amp; `plot`) also support linear **`wasm`**.
+<Aside type="tip" title="v0.3.0 — 19 Packages · Powered by moonScienceCore@0.4.0 · Zero C FFI">
+  **New in v0.3.0:** Aligned with `ks250206/moonScienceCore@0.4.0`, delegating foundational numerical kernels (`LowerConvexHullND`, `kramers_kronig`, `OnlineLinRegress`, dual-Gram `pca`/`StandardScaler`, `parse_xy_columns`, `@complex.Complex`, `@vector.Vec3`, `@matrix.Mat3`, `@units`, `@numeric`, `@roots`, `@interpolate`, and `@fft.czt`) directly to `moonScienceCore` (**−2,500+ duplicate LOC eliminated**). All **19 packages** run identically on **Native (Linux x86\_64/arm64, macOS Apple Silicon/Intel, Windows x86\_64)**, **Wasm-GC**, and **JavaScript**, and **17 of 19** (all except `sem` &amp; `plot`) also support linear **`wasm`**.
+</Aside>
+
+<Aside type="caution" title="Breaking Changes & Migration (v0.2.0 → v0.3.0)">
+  - **`@eis.Complex`** is now `pub using @complex {type Complex}`: replace `z.abs()` with `z.norm()`, `z.add/sub/mul/div(w)` with `+` / `-` / `*` / `/`, and `z.phase_deg()` with `@eis.complex_phase_deg(z)`.
+  - **`@crystal.Vec3`** is now `pub using @vector {type Vec3}`: replace `v.wrap_unit()` with `@crystal.wrap_unit(v)`.
+  - **Physical constants** (`FARADAY_C_MOL`, `GAS_CONST_J_MOL_K`, `EV_TO_KJ_MOL`) now use exact CODATA 2018/2022 full `Double` precision from `moonScienceCore/units`.
 </Aside>
 
 ## Publication-Ready Showcase
@@ -47,7 +53,7 @@ All three figures below were generated directly by `examples/pub_figure` using p
 
 ## Package Overview
 
-`moonMatlib` v0.2.0 is organized into **19 focused packages** covering the full experimental, computational, and inverse-design materials science workflow.
+`moonMatlib` v0.3.0 is organized into **19 focused packages** covering the full experimental, computational, and inverse-design materials science workflow.
 
 ### Composition, Thermodynamics &amp; Discovery
 

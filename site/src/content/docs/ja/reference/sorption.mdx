@@ -532,7 +532,7 @@ pub fn parse_isotherm_xy(
 ) -> Isotherm raise SorptionError
 ```
 
-CSV・TSV・セミコロン区切り・空白区切りの 2 列 `(p/p0, quantity)` 単一ブランチ等温線テキストをパースします。空行、コメント行（`#`, `!`, `;`, `//` で始まる行）、および非数値ヘッダ行を自動的にスキップします。
+`ks250206/moonScienceCore/io` の `@io.parse_xy_columns` を用い、CSV・TSV・セミコロン区切り・空白区切りの 2 列 `(p/p0, quantity)` 単一ブランチ等温線テキストをパースします。空行、コメント行（`#`, `!`, `;`, `//` で始まる行）、および非数値ヘッダ行を自動的にスキップします。
 
 | パラメータ | 型 | デフォルト | 説明 |
 | :--- | :--- | :--- | :--- |
@@ -619,7 +619,7 @@ $$
 | `auto_rouquerol` | `Bool` | `true` | 4 基準の ISO 9277 / Rouquerol 自動区間選択を有効化。 |
 
 <Aside type="note" title="ISO 9277 / Rouquerol (2007) 4 基準自動選択（O(n²) Welford 探索）">
-  `auto_rouquerol = true` の場合、オンライン Welford/Chan OLS 更新と $O(1)$ 累積和による基準 2 判定を用いて、内ループでのヒープ確保なしに $O(n^2)$ で全連続区間を探索し、以下の 4 基準をすべて満たす最高スコア区間（`R^2 - 0.02 * eps4 + 1e-5 * count`）を選択します。
+  `auto_rouquerol = true` の場合、`@stats.OnlineLinRegress`（`ks250206/moonScienceCore/stats` のオンライン Welford/Chan OLS 更新）と $O(1)$ 累積和による基準 2 判定を用いて、内ループでのヒープ確保なしに $O(n^2)$ で全連続区間を探索し、以下の 4 基準をすべて満たす最高スコア区間（`R^2 - 0.02 * eps4 + 1e-5 * count`）を選択します。
   1. **正の定数:** $C > 0$ かつ $n_m > 0$。
   2. **Rouquerol 変換の単調増加:** 選択区間内で $n(1 - x)$ が狭義単調増加。
   3. **単分子層圧力の区間内包含:** $n = n_m$ に対応する内挿相対圧 $p(n_m)$ が $[x_{\text{start}}, x_{\text{end}}]$ に含まれること。

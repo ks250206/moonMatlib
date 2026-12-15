@@ -94,8 +94,8 @@ pub fn engineering_to_true(
 }
 
 ///|
-/// Ordinary least-squares linear fit `y = slope * x + intercept`, returning
-/// `(slope, intercept, r_squared)`.
+/// Ordinary least-squares linear fit `y = slope * x + intercept` via `@stats.linregress`,
+/// returning `(slope, intercept, r_squared)`.
 fn ols_linear_fit(
   xs : Array[Double],
   ys : Array[Double],
@@ -104,84 +104,39 @@ fn ols_linear_fit(
   if n < 2 || n != ys.length() {
     raise InvalidCurve("linear regression requires at least 2 points")
   }
-  let nf = n.to_double()
-  let mut sum_x = 0.0
-  let mut sum_y = 0.0
-  for i = 0; i < n; i = i + 1 {
-    sum_x += xs[i]
-    sum_y += ys[i]
+  if n == 2 {
+    let dx = xs[1] - xs[0]
+    if 0.5 * dx * dx <= 1.0e-30 {
+      raise InvalidCurve("zero variance in independent variable for linear fit")
+    }
+    let slope = (ys[1] - ys[0]) / dx
+    let intercept = ys[0] - slope * xs[0]
+    return (slope, intercept, 1.0)
   }
-  let mean_x = sum_x / nf
-  let mean_y = sum_y / nf
-  let mut sxx = 0.0
-  let mut sxy = 0.0
-  let mut syy = 0.0
-  for i = 0; i < n; i = i + 1 {
-    let dx = xs[i] - mean_x
-    let dy = ys[i] - mean_y
-    sxx += dx * dx
-    sxy += dx * dy
-    syy += dy * dy
+  let reg = @stats.linregress(xs, ys) catch {
+    _ =>
+      raise InvalidCurve("zero variance in independent variable for linear fit")
   }
-  if sxx <= 1.0e-30 {
-    raise InvalidCurve("zero variance in independent variable for linear fit")
-  }
-  let slope = sxy / sxx
-  let intercept = mean_y - slope * mean_x
-  let mut ss_res = 0.0
-  for i = 0; i < n; i = i + 1 {
-    let pred = slope * xs[i] + intercept
-    let r = ys[i] - pred
-    ss_res += r * r
-  }
-  let r_squared = if syy <= 1.0e-30 {
+  let r_squared = if reg.r_value == 0.0 && reg.slope.abs() <= 1.0e-15 {
+    let mut ss_res = 0.0
+    for i = 0; i < n; i = i + 1 {
+      let r = ys[i] - (reg.slope * xs[i] + reg.intercept)
+      ss_res += r * r
+    }
     if ss_res <= 1.0e-30 {
       1.0
     } else {
       0.0
     }
   } else {
-    let r2 = 1.0 - ss_res / syy
-    if r2 > 1.0 {
-      1.0
-    } else {
-      r2
-    }
+    @numeric.clamp(reg.r_value * reg.r_value, 0.0, 1.0)
   }
-  (slope, intercept, r_squared)
-}
-
-///|
-/// Evaluates OLS `(slope, intercept, r_squared)` from online Welford/Chan centered
-/// moments `(mean_x, mean_y, m2_x, m2_y, c_xy)` in O(1) time with zero allocations.
-fn ols_from_moments(
-  mean_x : Double,
-  mean_y : Double,
-  m2_x : Double,
-  m2_y : Double,
-  c_xy : Double,
-) -> (Double, Double, Double) raise MechanicsError {
-  if m2_x <= 1.0e-30 {
-    raise InvalidCurve("zero variance in independent variable for linear fit")
-  }
-  let slope = c_xy / m2_x
-  let intercept = mean_y - slope * mean_x
-  let r_squared = if m2_y <= 1.0e-30 {
-    1.0
-  } else {
-    let raw_r2 = slope * c_xy / m2_y
-    if raw_r2 > 1.0 {
-      1.0
-    } else {
-      raw_r2
-    }
-  }
-  (slope, intercept, r_squared)
+  (reg.slope, reg.intercept, r_squared)
 }
 
 ///|
 /// Automatically identifies the initial linear elastic region in `[0..uts_idx]`
-/// in O(n) time with zero heap allocations via online Welford/Chan OLS updates,
+/// in O(n) time with zero heap allocations via `@stats.OnlineLinRegress`,
 /// returning `(slope_mpa, intercept_mpa, r_squared)`.
 fn auto_fit_elastic_region(
   strain : Array[Double],
@@ -221,31 +176,16 @@ fn auto_fit_elastic_region(
     init_end = init_end + 1
   }
 
-  // Online Welford/Chan centered moments over [start_idx .. cur_end]
-  let mut count : Int32 = 0
-  let mut mean_x = 0.0
-  let mut mean_y = 0.0
-  let mut m2_x = 0.0
-  let mut m2_y = 0.0
-  let mut c_xy = 0.0
+  // Online shifted-data Welford OLS accumulator over [start_idx .. cur_end]
+  let ols = @stats.OnlineLinRegress::new()
   for i = start_idx; i <= init_end; i = i + 1 {
-    count = count + 1
-    let x = strain[i]
-    let y = stress[i]
-    let dx = x - mean_x
-    let dy = y - mean_y
-    let inv_k = 1.0 / count.to_double()
-    mean_x = mean_x + dx * inv_k
-    mean_y = mean_y + dy * inv_k
-    let dx2 = x - mean_x
-    let dy2 = y - mean_y
-    m2_x = m2_x + dx * dx2
-    m2_y = m2_y + dy * dy2
-    c_xy = c_xy + dx * dy2
+    ols.update(strain[i], stress[i])
   }
-  let (init_slope, init_intercept, init_r2) = ols_from_moments(
-    mean_x, mean_y, m2_x, m2_y, c_xy,
-  )
+  let (init_slope, init_intercept, init_r2) = match ols.try_fit() {
+    Some(fit) => fit
+    None =>
+      raise InvalidCurve("zero variance in independent variable for linear fit")
+  }
 
   // Grow elastic window while strictly linear (R^2 >= 0.9995), local tangent slope stays
   // within 5% of initial slope, and cumulative OLS slope stays within 0.5% of initial slope.
@@ -267,18 +207,14 @@ fn auto_fit_elastic_region(
           break
         }
       }
-      count = count + 1
-      let dx = x - mean_x
-      let dy = y - mean_y
-      let inv_k = 1.0 / count.to_double()
-      mean_x = mean_x + dx * inv_k
-      mean_y = mean_y + dy * inv_k
-      let dx2 = x - mean_x
-      let dy2 = y - mean_y
-      m2_x = m2_x + dx * dx2
-      m2_y = m2_y + dy * dy2
-      c_xy = c_xy + dx * dy2
-      let (m, b, r2) = ols_from_moments(mean_x, mean_y, m2_x, m2_y, c_xy)
+      ols.update(x, y)
+      let (m, b, r2) = match ols.try_fit() {
+        Some(fit) => fit
+        None =>
+          raise InvalidCurve(
+            "zero variance in independent variable for linear fit",
+          )
+      }
       if r2 >= 0.9995 && m >= lo_cum && m <= hi_cum {
         best_slope = m
         best_intercept = b
@@ -303,49 +239,30 @@ fn auto_fit_elastic_region(
   }
   if fallback_end >= init_end {
     for i = init_end + 1; i <= fallback_end; i = i + 1 {
-      count = count + 1
-      let x = strain[i]
-      let y = stress[i]
-      let dx = x - mean_x
-      let dy = y - mean_y
-      let inv_k = 1.0 / count.to_double()
-      mean_x = mean_x + dx * inv_k
-      mean_y = mean_y + dy * inv_k
-      let dx2 = x - mean_x
-      let dy2 = y - mean_y
-      m2_x = m2_x + dx * dx2
-      m2_y = m2_y + dy * dy2
-      c_xy = c_xy + dx * dy2
+      ols.update(strain[i], stress[i])
     }
-    return ols_from_moments(mean_x, mean_y, m2_x, m2_y, c_xy)
+    match ols.try_fit() {
+      Some(fit) => return fit
+      None =>
+        raise InvalidCurve(
+          "zero variance in independent variable for linear fit",
+        )
+    }
   }
-  let mut fb_count : Int32 = 0
-  let mut fb_mx = 0.0
-  let mut fb_my = 0.0
-  let mut fb_m2x = 0.0
-  let mut fb_m2y = 0.0
-  let mut fb_cxy = 0.0
+  ols.reset()
   for i = start_idx; i <= fallback_end; i = i + 1 {
-    fb_count = fb_count + 1
-    let x = strain[i]
-    let y = stress[i]
-    let dx = x - fb_mx
-    let dy = y - fb_my
-    let inv_k = 1.0 / fb_count.to_double()
-    fb_mx = fb_mx + dx * inv_k
-    fb_my = fb_my + dy * inv_k
-    let dx2 = x - fb_mx
-    let dy2 = y - fb_my
-    fb_m2x = fb_m2x + dx * dx2
-    fb_m2y = fb_m2y + dy * dy2
-    fb_cxy = fb_cxy + dx * dy2
+    ols.update(strain[i], stress[i])
   }
-  ols_from_moments(fb_mx, fb_my, fb_m2x, fb_m2y, fb_cxy)
+  match ols.try_fit() {
+    Some(fit) => fit
+    None =>
+      raise InvalidCurve("zero variance in independent variable for linear fit")
+  }
 }
 
 ///|
-/// Trapezoidal integral of stress (MPa) over strain (m/m) up to `max_strain`,
-/// returning energy density in MJ/m^3 (`1 MPa * 1 m/m = 1 MJ/m^3`).
+/// Trapezoidal integral of stress (MPa) over strain (m/m) up to `max_strain`
+/// via `@numeric.trapz`, returning energy density in MJ/m^3 (`1 MPa * 1 m/m = 1 MJ/m^3`).
 fn trapz_up_to(
   strain : Array[Double],
   stress : Array[Double],
@@ -353,21 +270,32 @@ fn trapz_up_to(
   end_stress : Double,
 ) -> Double {
   let n = strain.length()
-  let mut area = 0.0
-  for i = 0; i < n - 1; i = i + 1 {
-    let x0 = strain[i]
-    let x1 = strain[i + 1]
-    if x0 >= max_strain {
+  if n < 2 || strain[0] >= max_strain {
+    return 0.0
+  }
+  if strain[n - 1] <= max_strain {
+    return @numeric.trapz(stress, strain) catch { _ => 0.0 }
+  }
+  let xs : Array[Double] = []
+  let ys : Array[Double] = []
+  for i = 0; i < n; i = i + 1 {
+    let x = strain[i]
+    if x < max_strain {
+      xs.push(x)
+      ys.push(stress[i])
+    } else if x == max_strain {
+      xs.push(x)
+      ys.push(stress[i])
       break
-    }
-    if x1 <= max_strain {
-      area += 0.5 * (stress[i] + stress[i + 1]) * (x1 - x0)
     } else {
-      area += 0.5 * (stress[i] + end_stress) * (max_strain - x0)
+      xs.push(max_strain)
+      ys.push(end_stress)
       break
     }
   }
-  area
+  @numeric.trapz(ys, xs) catch {
+    _ => 0.0
+  }
 }
 
 ///|

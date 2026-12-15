@@ -9,11 +9,7 @@
 
 ///|
 /// Exact SI 2019 molar gas constant `R` in `J / (mol * K)`.
-pub const GAS_CONST_J_MOL_K : Double = 8.314462618
-
-///|
-/// Offset from Celsius to Kelvin (`T_K = T_C + 273.15`).
-const CELSIUS_TO_KELVIN : Double = 273.15
+pub const GAS_CONST_J_MOL_K : Double = @units.GAS_CONSTANT_R
 
 ///|
 /// Errors raised by thermal curve validation, preprocessing, and physical analysis.
@@ -349,33 +345,20 @@ fn interp_linear(xs : Array[Double], ys : Array[Double], x : Double) -> Double {
   if n == 0 {
     return 0.0
   }
-  if x <= xs[0] {
+  if n == 1 || x <= xs[0] {
     return ys[0]
   }
   if x >= xs[n - 1] {
     return ys[n - 1]
   }
-  let mut lo = 0
-  let mut hi = n - 1
-  while hi - lo > 1 {
-    let mid = lo + (hi - lo) / 2
-    if xs[mid] <= x {
-      lo = mid
-    } else {
-      hi = mid
-    }
+  @interpolate.interp1d_linear(xs, ys, x) catch {
+    _ => ys[0]
   }
-  let dx = xs[hi] - xs[lo]
-  if dx <= 1.0e-30 {
-    return ys[lo]
-  }
-  let frac = (x - xs[lo]) / dx
-  ys[lo] + frac * (ys[hi] - ys[lo])
 }
 
 ///|
-/// Simple ordinary least-squares line `y = intercept + slope * x` for `n >= 2`.
-/// Returns `(intercept, slope)`.
+/// Simple ordinary least-squares line `y = intercept + slope * x` for `n >= 2`
+/// via `@stats.linregress`. Returns `(intercept, slope)`.
 fn fit_line_ols(
   xs : Array[Double],
   ys : Array[Double],
@@ -384,27 +367,17 @@ fn fit_line_ols(
   if n < 2 || n != ys.length() {
     raise AnalysisFailed("linear baseline fit requires at least 2 points")
   }
-  let nf = n.to_double()
-  let mut mx = 0.0
-  let mut my = 0.0
-  for i = 0; i < n; i = i + 1 {
-    mx += xs[i]
-    my += ys[i]
+  if n == 2 {
+    let dx = xs[1] - xs[0]
+    if 0.5 * dx * dx <= 1.0e-30 {
+      raise AnalysisFailed("degenerate x range in linear baseline fit")
+    }
+    let slope = (ys[1] - ys[0]) / dx
+    let intercept = ys[0] - slope * xs[0]
+    return (intercept, slope)
   }
-  mx /= nf
-  my /= nf
-  let mut sxx = 0.0
-  let mut sxy = 0.0
-  for i = 0; i < n; i = i + 1 {
-    let dx = xs[i] - mx
-    let dy = ys[i] - my
-    sxx += dx * dx
-    sxy += dx * dy
+  let reg = @stats.linregress(xs, ys) catch {
+    _ => raise AnalysisFailed("degenerate x range in linear baseline fit")
   }
-  if sxx <= 1.0e-30 {
-    raise AnalysisFailed("degenerate x range in linear baseline fit")
-  }
-  let slope = sxy / sxx
-  let intercept = my - slope * mx
-  (intercept, slope)
+  (reg.intercept, reg.slope)
 }
