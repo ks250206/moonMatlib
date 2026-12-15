@@ -1930,3 +1930,29 @@ pub fn heyn_grain_size(
   let astm_g = -3.2877 - 6.643856 * @math.log10(mean_intercept_mm)
   { total_line_length_um, intercept_count, mean_intercept_um, astm_g, }
 }
+
+///|
+/// GPU-accelerated (WebGPU or SIMD/CPU fallback) isotropic 2D Gaussian blur for SEM denoising,
+/// powered by `moonScienceCore/gpu::gaussian_blur2d`.
+pub fn gaussian_blur_gpu(
+  img : SemImage,
+  sigma_px? : Double = 1.0,
+  prefer_gpu? : Bool = true,
+) -> SemImage raise SemError {
+  if !is_finite(sigma_px) || sigma_px <= 0.0 {
+    raise InvalidParameter("gaussian_blur_gpu: sigma_px must be positive finite")
+  }
+  let ctx = @gpu.GpuContext::new(prefer_gpu~)
+  let src = @gpu.GpuBuffer::from_doubles(ctx, img.data) catch {
+    _ => raise InvalidImage("gaussian_blur_gpu: failed to upload image")
+  }
+  defer src.destroy()
+  let out = @gpu.gaussian_blur2d(ctx, src, img.nx, img.ny, sigma_px) catch {
+    _ => raise InvalidImage("gaussian_blur_gpu: GPU blur failed")
+  }
+  defer out.destroy()
+  let blurred = out.to_doubles() catch {
+    _ => raise InvalidImage("gaussian_blur_gpu: failed to read back blurred image")
+  }
+  { nx: img.nx, ny: img.ny, pixel_size_nm: img.pixel_size_nm, data: blurred }
+}

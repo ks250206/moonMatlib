@@ -18,6 +18,8 @@ pub fn fill_holes(BinaryMask) -> BinaryMask
 
 pub fn gaussian_blur(SemImage, sigma_px? : Double) -> SemImage raise SemError
 
+pub fn gaussian_blur_gpu(SemImage, sigma_px? : Double, prefer_gpu? : Bool) -> SemImage raise SemError
+
 pub fn heyn_grain_size(BinaryMask, Double, num_lines? : Int32, include_diagonals? : Bool) -> HeynGrainResult raise SemError
 
 pub fn median_filter(SemImage, radius? : Int32) -> SemImage raise SemError

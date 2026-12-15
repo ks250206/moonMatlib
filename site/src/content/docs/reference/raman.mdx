@@ -205,6 +205,28 @@ pub(all) struct RamanFitResult {
 | `r_squared` | `Double` | dimensionless | Coefficient of determination $R^2$. |
 | `reduced_chi_sq` | `Double` | $\text{a.u.}^2$ | Reduced chi-squared $\chi_\nu^2 = \sum r_i^2 / \text{dof}$. |
 
+### `GaussianMapFitResult`
+
+Fitted single-peak Gaussian parameters for a spatial Raman hyperspectral map returned by `batch_fit_gaussian_map`.
+
+```moonbit
+pub struct GaussianMapFitResult {
+  amplitudes : Array[Double]
+  centers_cm1 : Array[Double]
+  fwhms_cm1 : Array[Double]
+  backgrounds : Array[Double]
+  backend : String
+}
+```
+
+| Field | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `amplitudes` | `Array[Double]` | a.u. | Fitted Gaussian peak amplitude for each spectrum. |
+| `centers_cm1` | `Array[Double]` | $\text{cm}^{-1}$ | Fitted peak center position for each spectrum. |
+| `fwhms_cm1` | `Array[Double]` | $\text{cm}^{-1}$ | Fitted full width at half maximum $\Gamma = 2\sqrt{2\ln 2}\,\sigma$ for each spectrum. |
+| `backgrounds` | `Array[Double]` | a.u. | Fitted constant baseline offset for each spectrum. |
+| `backend` | `String` | — | Compute backend descriptor reported by `@gpu.GpuContext::device_info()` (WebGPU GPU or multi-threaded SIMD/CPU fallback). |
+
 ### `GrapheneDefectMetrics`
 
 Graphene / $sp^2$-carbon defect metrology metrics derived from Raman $D$ and $G$ bands.
@@ -599,6 +621,31 @@ let fit = @raman.fit_raman(
   subtract_baseline=false,
 )
 println("Converged: \{fit.converged}, R^2: \{fit.r_squared}")
+```
+
+#### `batch_fit_gaussian_map`
+
+```moonbit
+pub fn batch_fit_gaussian_map(
+  shift_cm1 : Array[Double],
+  spectra_intensities : Array[Array[Double]],
+  initial_peaks : Array[(Double, Double, Double, Double)],
+  max_iter? : Int32 = 25,
+  prefer_gpu? : Bool = true,
+) -> GaussianMapFitResult raise RamanError
+```
+
+Fits a batch of hyperspectral Raman map spectra sharing the same shift axis `shift_cm1` simultaneously via `@gpu.batch_fit_gaussian1d` (WebGPU compute shader with automatic multi-threaded SIMD / CPU fallback). Each entry of `initial_peaks` specifies `(amplitude, center_cm1, fwhm_cm1, background)`. Raises `InvalidSpectrum` or `InvalidRange` on mismatched lengths, non-finite inputs, or non-positive FWHM / `max_iter`.
+
+```moonbit
+let map_fit = @raman.batch_fit_gaussian_map(
+  shift_cm1,
+  spectra_map,
+  initial_peaks,
+  max_iter=25,
+  prefer_gpu=true,
+)
+println("Backend: \{map_fit.backend}, first center: \{map_fit.centers_cm1[0]} cm^-1")
 ```
 
 ---

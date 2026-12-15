@@ -306,6 +306,51 @@ pub struct ParetoResult {
 | `front_objectives` | `Array[Array[Double]]` | Objective vectors of the Pareto-optimal materials in original coordinates. |
 | `hypervolume` | `Double?` | Exact dominated 2D hypervolume (`Some(hv)`) when `ref_point` is supplied and the problem has 2 objectives; `None` otherwise. |
 
+### `SparseSurrogate`
+
+Standardized inducing-point Sparse Gaussian Process surrogate ($O(N M^2 + M^3)$ training, $O(M^2)$ prediction) backed by `@bayes.SparseGaussianProcess`.
+
+```moonbit
+pub struct SparseSurrogate {
+  scaler : StandardScaler
+  n_train : Int32
+  n_inducing : Int32
+  // private fields
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `scaler` | `StandardScaler` | Fitted `StandardScaler` applied automatically during `predict_one` / `predict`. |
+| `n_train` | `Int32` | Number of training samples used to fit the sparse GP. |
+| `n_inducing` | `Int32` | Number of k-means inducing points $M \le N$. |
+
+### `ConstrainedCompositionResult`
+
+Result of constrained Bayesian optimization over an endmember composition simplex returned by `optimize_composition_constrained`.
+
+```moonbit
+pub struct ConstrainedCompositionResult {
+  best_weights : Array[Double]
+  best_composition : @composition.Composition
+  best_y : Double
+  best_feasible : Bool
+  history_weights : Array[Array[Double]]
+  history_y : Array[Double]
+  history_constraints : Array[Array[Double]]
+}
+```
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `best_weights` | `Array[Double]` | Formula-unit mole fractions $w$ of the best feasible composition (or least-infeasible if no feasible point was found). |
+| `best_composition` | `@composition.Composition` | Blended `Composition` corresponding to `best_weights`. |
+| `best_y` | `Double` | Best objective value in original user coordinates. |
+| `best_feasible` | `Bool` | `true` if `best_composition` satisfies every constraint $c_j(x) \le 0$. |
+| `history_weights` | `Array[Array[Double]]` | All evaluated simplex weight vectors. |
+| `history_y` | `Array[Double]` | All evaluated objective values. |
+| `history_constraints` | `Array[Array[Double]]` | Per-evaluation constraint value arrays (`history_constraints[i][j] <= 0.0` denotes feasibility). |
+
 ---
 
 ## Functions & Methods Reference
@@ -694,3 +739,97 @@ println("Front indices = \{pareto.front_indices}, HV = \{pareto.hypervolume}")
 <Aside type="tip">
   Visualize multi-objective trade-offs and highlight the non-dominated Pareto front directly with `@plot.render_pareto_svg(objectives, pareto, x_label="Conductivity", y_label="Cost")`.
 </Aside>
+
+---
+
+### Scalable Sparse GP, Constrained BO & Parallel Batch Discovery (v0.4.0)
+
+#### `fit_sparse_gp_surrogate`
+
+```moonbit
+pub fn fit_sparse_gp_surrogate(
+  x : Array[Array[Double]],
+  y : Array[Double],
+  n_inducing : Int32,
+  noise_var? : Double = 1.0e-3,
+  seed? : UInt64 = 42UL,
+) -> SparseSurrogate raise DiscoveryError
+```
+
+Fits a standardized inducing-point Sparse GP surrogate (`@bayes.SparseGaussianProcess::fit_kmeans`, Matérn-5/2 kernel) for large materials datasets where dense $O(N^3)$ GP fitting becomes expensive.
+
+```moonbit
+let sgp = @discovery.fit_sparse_gp_surrogate(x_train, y_train, 64, noise_var=1.0e-3)
+let (mu, std) = sgp.predict_one(x_new)
+let (mus, stds) = sgp.predict(x_batch)
+```
+
+#### `SparseSurrogate::predict_one` & `SparseSurrogate::predict`
+
+```moonbit
+pub fn SparseSurrogate::predict_one(
+  self : SparseSurrogate,
+  x_star : Array[Double],
+) -> (Double, Double) raise DiscoveryError
+
+pub fn SparseSurrogate::predict(
+  self : SparseSurrogate,
+  x_test : Array[Array[Double]],
+) -> (Array[Double], Array[Double]) raise DiscoveryError
+```
+
+Predicts unscaled posterior `(mean, std)` (single vector) or `(means, stds)` (batch) in original target units. Raises `InvalidData` on feature-dimension mismatch or non-finite inputs.
+
+#### `optimize_composition_constrained`
+
+```moonbit
+pub fn optimize_composition_constrained(
+  endmembers : Array[@composition.Composition],
+  objective : (@composition.Composition) -> Double,
+  constraints : Array[(@composition.Composition) -> Double],
+  n_init? : Int32 = 8,
+  n_iter? : Int32 = 20,
+  maximize? : Bool = true,
+  seed? : UInt64 = 42UL,
+) -> ConstrainedCompositionResult raise DiscoveryError
+```
+
+Runs Expected Feasible Improvement (EFI) constrained Bayesian optimization (`@bayes.constrained_bo`) over the composition simplex spanned by `endmembers`, maximizing or minimizing `objective(comp)` subject to `constraints[j](comp) <= 0.0` (e.g., upper bounds on critical-element fraction, density, or toxicity).
+
+```moonbit
+let res = @discovery.optimize_composition_constrained(
+  endmembers,
+  fn(c) { performance(c) },
+  [fn(c) { c.fraction("Co") - 0.10 }], // keep Co fraction <= 10 at.%
+  n_init=8,
+  n_iter=20,
+  maximize=true,
+)
+println("Feasible: \{res.best_feasible}, Best: \{res.best_composition.reduced_formula()}")
+```
+
+#### `suggest_batch_compositions`
+
+```moonbit
+pub fn suggest_batch_compositions(
+  endmembers : Array[@composition.Composition],
+  observed_weights : Array[Array[Double]],
+  observed_y : Array[Double],
+  batch_size : Int32,
+  maximize? : Bool = true,
+  xi? : Double = 0.01,
+  seed? : UInt64 = 42UL,
+) -> Array[(Array[Double], @composition.Composition)] raise DiscoveryError
+```
+
+Recommends a diverse parallel batch of `batch_size` candidate `(weights, Composition)` pairs over the endmember simplex using Kriging Believer (`@bayes.suggest_batch_kriging_believer`) for multi-sample combinatorial synthesis campaigns.
+
+```moonbit
+let batch = @discovery.suggest_batch_compositions(
+  endmembers,
+  observed_weights,
+  observed_y,
+  4,
+  maximize=true,
+)
+```

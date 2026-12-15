@@ -6,6 +6,8 @@ import {
 }
 
 // Values
+pub fn batch_fit_gaussian_map(Array[Double], Array[Array[Double]], Array[(Double, Double, Double, Double)], max_iter? : Int32, prefer_gpu? : Bool) -> GaussianMapFitResult raise RamanError
+
 pub fn despike_whitaker_hayes(RamanSpectrum, z_threshold? : Double, half_window? : Int32) -> RamanSpectrum raise RamanError
 
 pub fn estimate_baseline_asls(RamanSpectrum, lam? : Double, p? : Double, max_iterations? : Int32, tolerance? : Double) -> Array[Double] raise RamanError
@@ -43,6 +45,15 @@ pub(all) suberror RamanError {
 }
 
 // Types and methods
+#derive(@debug.Debug)
+pub struct GaussianMapFitResult {
+  amplitudes : Array[Double]
+  centers_cm1 : Array[Double]
+  fwhms_cm1 : Array[Double]
+  backgrounds : Array[Double]
+  backend : String
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) struct GrapheneDefectMetrics {
   id_ig_ratio : Double

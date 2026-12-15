@@ -396,6 +396,22 @@ Applies a separable 2D Gaussian smoothing kernel with standard deviation `sigma_
 let blurred = @sem.gaussian_blur(clean_roi, sigma_px=1.2)
 ```
 
+#### `gaussian_blur_gpu`
+
+```moonbit
+pub fn gaussian_blur_gpu(
+  img : SemImage,
+  sigma_px? : Double = 1.0,
+  prefer_gpu? : Bool = true,
+) -> SemImage raise SemError
+```
+
+GPU-accelerated isotropic 2D Gaussian blur for large SEM micrographs powered by `moonScienceCore/gpu::gaussian_blur2d` (WebGPU compute shader on supported native/browser targets, with automatic multi-threaded SIMD / CPU fallback). Preserves `pixel_size_nm`. Raises `InvalidParameter` if `sigma_px` is non-finite or `<= 0.0`.
+
+```moonbit
+let blurred_gpu = @sem.gaussian_blur_gpu(clean_roi, sigma_px=1.2, prefer_gpu=true)
+```
+
 #### `median_filter`
 
 ```moonbit

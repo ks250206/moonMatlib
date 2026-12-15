@@ -5,9 +5,9 @@ description: 5分で始める moonMatlib のセットアップ、データ種別
 
 import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
-`moonMatlib` v0.3.0 は、化学組成・記述子、N 次元熱力学相図・Pourbaix/Ellingham 図、結晶構造・回折・反射率・電子顕微鏡、光電子/X線/振動分光・光学/TMM、電気化学インピーダンス・電池/電極触媒、TGA/DSC 熱分析、弾性テンソル・引張力学、BET/BJH ガス吸着、AFM/SEM 画像解析、ベイズ材料探索、そして Nature / ACS 論文品質のベクタ・ラスター図出力までを一貫して扱う **全 19 パッケージ構成の Pure MoonBit 材料科学ライブラリ** です。
+`moonMatlib` v0.4.0 は、化学組成・記述子、N 次元熱力学相図・Pourbaix/Ellingham 図、結晶構造・回折・反射率・電子顕微鏡、光電子/X線/振動分光・光学/TMM、電気化学インピーダンス・電池/電極触媒、TGA/DSC 熱分析、弾性テンソル・引張力学、BET/BJH ガス吸着、AFM/SEM 画像解析、ベイズ材料探索、そして Nature / ACS 論文品質のベクタ・ラスター図出力までを一貫して扱う **全 19 パッケージ構成の Pure MoonBit 材料科学ライブラリ** です。
 
-すべての数値演算基盤（`ks250206/moonScienceCore@0.4.0`）、空間群エンジン、画像デコーダ、ベクタ／ラスター図出力が外部 C FFI ゼロの Pure MoonBit で実装されているため、同一の解析コードを **Wasm-GC**、**Wasm（linear）**、**JavaScript**、**Native** のすべてのターゲットへそのままビルドできます。
+すべての数値演算基盤（`ks250206/moonScienceCore@0.6.0`）、空間群エンジン、画像デコーダ、ベクタ／ラスター図出力が外部 C FFI ゼロの Pure MoonBit（`native` ではオプションの WebGPU・マルチスレッド SIMD 加速対応）で実装されているため、同一の解析コードを **Wasm-GC**、**Wasm（linear）**、**JavaScript**、**Native** のすべてのターゲットへそのままビルドできます。
 
 ## 5 分セットアップ
 
@@ -29,7 +29,7 @@ import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
    preferred_target = "wasm-gc"
 
    import {
-     "ks250206/moonMatlib@0.3.0",
+     "ks250206/moonMatlib@0.4.0",
    }
    ```
 
@@ -59,7 +59,7 @@ import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
    ```moonbit
    fn main {
-     println("moonMatlib version: \{@moonMatlib.version()}") // 0.3.0
+     println("moonMatlib version: \{@moonMatlib.version()}") // 0.4.0
    }
    ```
 

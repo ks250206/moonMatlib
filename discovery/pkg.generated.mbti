@@ -18,9 +18,15 @@ pub fn featurize_structure(@crystal.CrystalStructure, rdf_r_max? : Double, rdf_n
 
 pub fn fit_pca(Array[Array[Double]], n_components? : Int32) -> PcaResult raise DiscoveryError
 
+pub fn fit_sparse_gp_surrogate(Array[Array[Double]], Array[Double], Int32, noise_var? : Double, seed? : UInt64) -> SparseSurrogate raise DiscoveryError
+
+pub fn optimize_composition_constrained(Array[@composition.Composition], (@composition.Composition) -> Double, Array[(@composition.Composition) -> Double], n_init? : Int32, n_iter? : Int32, maximize? : Bool, seed? : UInt64) -> ConstrainedCompositionResult raise DiscoveryError
+
 pub fn optimize_composition_pareto(Array[@composition.Composition], (@composition.Composition) -> Array[Double], Int32, maximize? : Array[Bool], n_init? : Int32, n_iter? : Int32, ref_point? : Array[Double], seed? : UInt64) -> MultiObjectiveOptResult raise DiscoveryError
 
 pub fn optimize_composition_simplex(Array[@composition.Composition], (@composition.Composition) -> Double, n_init? : Int32, n_iter? : Int32, maximize? : Bool, seed? : UInt64) -> (ContinuousOptResult, @composition.Composition) raise DiscoveryError
+
+pub fn suggest_batch_compositions(Array[@composition.Composition], Array[Array[Double]], Array[Double], Int32, maximize? : Bool, xi? : Double, seed? : UInt64) -> Array[(Array[Double], @composition.Composition)] raise DiscoveryError
 
 pub fn suggest_next_candidate(Array[Array[Double]], Array[Double], Array[Array[Double]], Array[String], maximize? : Bool, acquisition? : AcquisitionKind, noise_var? : Double) -> PoolSuggestion raise DiscoveryError
 
@@ -40,6 +46,17 @@ pub(all) enum AcquisitionKind {
   ExpectedImprovement(Double)
   UpperConfidenceBound(Double)
   ProbabilityOfImprovement(Double)
+}
+
+#derive(@debug.Debug)
+pub struct ConstrainedCompositionResult {
+  best_weights : Array[Double]
+  best_composition : @composition.Composition
+  best_y : Double
+  best_feasible : Bool
+  history_weights : Array[Array[Double]]
+  history_y : Array[Double]
+  history_constraints : Array[Array[Double]]
 }
 
 #derive(@debug.Debug)
@@ -104,6 +121,16 @@ pub struct PoolSuggestion {
   predictions : Array[SurrogatePrediction]
 }
 pub fn PoolSuggestion::ranked_indices(Self) -> Array[Int32]
+
+#derive(@debug.Debug)
+pub struct SparseSurrogate {
+  scaler : StandardScaler
+  n_train : Int32
+  n_inducing : Int32
+  // private fields
+}
+pub fn SparseSurrogate::predict(Self, Array[Array[Double]]) -> (Array[Double], Array[Double]) raise DiscoveryError
+pub fn SparseSurrogate::predict_one(Self, Array[Double]) -> (Double, Double) raise DiscoveryError
 
 #derive(@debug.Debug)
 pub struct StandardScaler {

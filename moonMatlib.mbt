@@ -1,5 +1,5 @@
 ///|
 /// Returns the library version string for `ks250206/moonMatlib`.
 pub fn version() -> String {
-  "0.3.0"
+  "0.4.0"
 }
