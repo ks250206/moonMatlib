@@ -851,3 +851,96 @@ test "fit_pca dual Gram trick (n < d) matches primal covariance eigenvalues, pro
   }
   assert_true(max_rec_err < 1.0e-10)
 }
+
+///|
+test "StandardScaler and PcaResult::project edge cases: empty batch, single-row, float-roundoff constant column, error mapping" {
+  // Constant column with non-binary-exact float (0.1 across 3 rows) stays std = 1.0 -> z ~ 0.0
+  let x : Array[Array[Double]] = [[1.0, 0.1], [2.0, 0.1], [3.0, 0.1]]
+  let scaler = @discovery.StandardScaler::fit(x)
+  assert_true(approx(scaler.stds[1], 1.0, 1.0e-12))
+  let z = scaler.transform(x)
+  for i = 0; i < 3; i = i + 1 {
+    assert_true(approx(z[i][1], 0.0, 1.0e-12))
+  }
+  // Empty batch returns empty
+  assert_eq(scaler.transform([]).length(), 0)
+
+  // Single-row PcaResult::project matches batch transformed[0] and empty batch returns empty
+  let pca = @discovery.fit_pca(x, n_components=2)
+  assert_eq(pca.project([]).length(), 0)
+  let proj_one = pca.project([x[0]])
+  assert_eq(proj_one.length(), 1)
+  assert_eq(proj_one[0].length(), 2)
+  assert_true(approx(proj_one[0][0], pca.transformed[0][0], 1.0e-12))
+  assert_true(approx(proj_one[0][1], pca.transformed[0][1], 1.0e-12))
+
+  // Dimension mismatch and NaN raise DiscoveryError::InvalidData
+  let bad_dim = try {
+    let _ = scaler.transform_one([1.0])
+    false
+  } catch {
+    @discovery.InvalidData(_) => true
+    _ => false
+  }
+  assert_true(bad_dim)
+
+  let bad_nan = try {
+    let _ = pca.project([[0.0 / 0.0, 0.1]])
+    false
+  } catch {
+    @discovery.InvalidData(_) => true
+    _ => false
+  }
+  assert_true(bad_nan)
+}
+
+///|
+test "cross_validate_gp target-stratified cyclic split and constant target R2 guard" {
+  // 1. Target-stratified cyclic splitting is invariant under row permutation (distinct y).
+  // With n=4, n_folds=2, each fold has n_train=2 (deterministic kernel), so permutation
+  // invariance is exact to machine precision; with n=10, n_folds=5, fit_auto matches closely.
+  let x4 : Array[Array[Double]] = [[0.0], [1.0], [2.0], [3.0]]
+  let y4 : Array[Double] = [0.0, 1.0, 4.0, 9.0]
+  let perm4 : Array[Int32] = [2, 0, 3, 1]
+  let x4_p = Array::makei(4, fn(i) { x4[perm4[i]] })
+  let y4_p = Array::makei(4, fn(i) { y4[perm4[i]] })
+  let cv4 = @discovery.cross_validate_gp(x4, y4, n_folds=2)
+  let cv4_p = @discovery.cross_validate_gp(x4_p, y4_p, n_folds=2)
+  assert_true(approx(cv4.rmse, cv4_p.rmse, 1.0e-12))
+  assert_true(approx(cv4.r_squared, cv4_p.r_squared, 1.0e-12))
+  for i = 0; i < 4; i = i + 1 {
+    assert_true(approx(cv4_p.y_pred[i], cv4.y_pred[perm4[i]], 1.0e-12))
+  }
+
+  let x_ord : Array[Array[Double]] = [
+    [0.0],
+    [1.0],
+    [2.0],
+    [3.0],
+    [4.0],
+    [5.0],
+    [6.0],
+    [7.0],
+    [8.0],
+    [9.0],
+  ]
+  let y_ord : Array[Double] = [
+    0.0, 1.0, 4.0, 9.0, 16.0, 25.0, 36.0, 49.0, 64.0, 81.0,
+  ]
+  let perm : Array[Int32] = [7, 2, 9, 0, 5, 1, 8, 3, 6, 4]
+  let x_perm = Array::makei(10, fn(i) { x_ord[perm[i]] })
+  let y_perm = Array::makei(10, fn(i) { y_ord[perm[i]] })
+  let cv_ord = @discovery.cross_validate_gp(x_ord, y_ord, n_folds=5)
+  let cv_perm = @discovery.cross_validate_gp(x_perm, y_perm, n_folds=5)
+  assert_true(approx(cv_ord.rmse, cv_perm.rmse, 1.0e-4))
+  assert_true(approx(cv_ord.r_squared, cv_perm.r_squared, 1.0e-5))
+  for i = 0; i < 10; i = i + 1 {
+    assert_true(approx(cv_perm.y_pred[i], cv_ord.y_pred[perm[i]], 1.0e-3))
+  }
+
+  // 2. Effectively constant targets (including non-dyadic 0.1) return r_squared = 0.0 cleanly.
+  let x_const : Array[Array[Double]] = [[0.0], [1.0], [2.0], [3.0]]
+  let y_const : Array[Double] = [0.1, 0.1, 0.1, 0.1]
+  let cv_const = @discovery.cross_validate_gp(x_const, y_const, n_folds=2)
+  assert_true(cv_const.r_squared == 0.0)
+}

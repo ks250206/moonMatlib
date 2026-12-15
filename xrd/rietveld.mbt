@@ -260,9 +260,9 @@ fn triclinic_metric_det(
   beta_deg : Double,
   gamma_deg : Double,
 ) -> Double {
-  let ca = @math.cos(alpha_deg * DEG_TO_RAD)
-  let cb = @math.cos(beta_deg * DEG_TO_RAD)
-  let cg = @math.cos(gamma_deg * DEG_TO_RAD)
+  let ca = @math.cos(@units.deg_to_rad(alpha_deg))
+  let cb = @math.cos(@units.deg_to_rad(beta_deg))
+  let cg = @math.cos(@units.deg_to_rad(gamma_deg))
   1.0 - ca * ca - cb * cb - cg * cg + 2.0 * ca * cb * cg
 }
 
@@ -353,61 +353,6 @@ fn project_lattice_params(
     }
   }
   pen_sq.sqrt()
-}
-
-///|
-/// Inverts a small dense square matrix via Gauss-Jordan elimination with partial pivoting.
-fn invert_small_matrix(a : Array[Array[Double]]) -> Array[Array[Double]]? {
-  let n = a.length()
-  if n == 0 {
-    return Some([])
-  }
-  let aug = Array::makei(n, fn(i) {
-    Array::makei(2 * n, fn(j) {
-      if j < n {
-        a[i][j]
-      } else if j - n == i {
-        1.0
-      } else {
-        0.0
-      }
-    })
-  })
-  for col = 0; col < n; col = col + 1 {
-    let mut pivot_row = col
-    let mut pivot_val = aug[col][col].abs()
-    for r = col + 1; r < n; r = r + 1 {
-      let v = aug[r][col].abs()
-      if v > pivot_val {
-        pivot_val = v
-        pivot_row = r
-      }
-    }
-    if pivot_val < 1.0e-18 || pivot_val.is_nan() || pivot_val.is_inf() {
-      return None
-    }
-    if pivot_row != col {
-      let tmp = aug[col]
-      aug[col] = aug[pivot_row]
-      aug[pivot_row] = tmp
-    }
-    let diag = aug[col][col]
-    for j = col; j < 2 * n; j = j + 1 {
-      aug[col][j] /= diag
-    }
-    for r = 0; r < n; r = r + 1 {
-      if r == col {
-        continue
-      }
-      let factor = aug[r][col]
-      if factor != 0.0 {
-        for j = col; j < 2 * n; j = j + 1 {
-          aug[r][j] -= factor * aug[col][j]
-        }
-      }
-    }
-  }
-  Some(Array::makei(n, fn(i) { Array::makei(n, fn(j) { aug[i][n + j] }) }))
 }
 
 ///|
@@ -564,8 +509,8 @@ fn compute_reduced_esds(
     None => ()
   }
   // Tikhonov-damped normal equations fallback for rank-deficient submatrices
-  let h_mat = Array::makei(m, fn(r) {
-    Array::makei(m, fn(c) {
+  let h_inv_opt : @matrix.Matrix? = try {
+    let h_m = @matrix.Matrix::from_fn(m, m, fn(r, c) {
       let mut s = 0.0
       for i = 0; i < n; i = i + 1 {
         s += j_mat[i][r] * j_mat[i][c]
@@ -576,14 +521,17 @@ fn compute_reduced_esds(
         s
       }
     })
-  })
-  match invert_small_matrix(h_mat) {
+    Some(@linalg.inv(h_m))
+  } catch {
+    _ => None
+  }
+  match h_inv_opt {
     Some(inv) => {
       for j = 0; j < m; j = j + 1 {
         let c = active_cols[j]
         let idx = interior[c]
         let d = col_norms[c]
-        let var_j = (inv[j][j] * chi2_red).max(0.0) / (d * d)
+        let var_j = (inv.unsafe_get(j, j) * chi2_red).max(0.0) / (d * d)
         let se = var_j.sqrt()
         if !se.is_nan() && !se.is_inf() {
           esds[idx] = se
@@ -693,7 +641,7 @@ pub fn refine_rietveld(
   }
   let d_min_padded = 0.85 *
     min_lambda /
-    (2.0 * @math.sin(0.5 * gen_max * DEG_TO_RAD))
+    (2.0 * @math.sin(@units.deg_to_rad(0.5 * gen_max)))
   let indices = generate_reflection_indices(
     initial_structure.lattice,
     initial_structure.space_group,

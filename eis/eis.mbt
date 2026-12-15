@@ -6,18 +6,6 @@
 /// - Tikhonov-regularized Distribution of Relaxation Times (DRT)
 
 ///|
-const TWO_PI : Double = 6.283185307179586
-
-///|
-const SQRT_2 : Double = 1.4142135623730951
-
-///|
-const HALF_PI : Double = 1.5707963267948966
-
-///|
-const RAD_TO_DEG : Double = 57.29577951308232
-
-///|
 /// Errors raised by EIS spectrum construction, circuit evaluation, fitting, Lin-KK, and DRT.
 #derive(Eq, Debug)
 pub(all) suberror EisError {
@@ -27,146 +15,13 @@ pub(all) suberror EisError {
 }
 
 ///|
-/// Complex number `re + i * im` for AC impedance calculations.
-#derive(Eq, Debug)
-pub(all) struct Complex {
-  re : Double
-  im : Double
-}
-
-///|
-pub fn Complex::new(re : Double, im : Double) -> Complex {
-  { re, im, }
-}
-
-///|
-pub fn Complex::zero() -> Complex {
-  { re: 0.0, im: 0.0, }
-}
-
-///|
-pub fn Complex::one() -> Complex {
-  { re: 1.0, im: 0.0, }
-}
-
-///|
-pub fn Complex::from_real(re : Double) -> Complex {
-  { re, im: 0.0, }
-}
-
-///|
-pub fn Complex::from_imag(im : Double) -> Complex {
-  { re: 0.0, im, }
-}
-
-///|
-pub fn Complex::add(self : Complex, other : Complex) -> Complex {
-  { re: self.re + other.re, im: self.im + other.im, }
-}
-
-///|
-pub fn Complex::sub(self : Complex, other : Complex) -> Complex {
-  { re: self.re - other.re, im: self.im - other.im, }
-}
-
-///|
-pub fn Complex::mul(self : Complex, other : Complex) -> Complex {
-  {
-    re: self.re * other.re - self.im * other.im,
-    im: self.re * other.im + self.im * other.re,
-  }
-}
-
-///|
-/// Overflow-safe complex division `self / other` (Smith's formula).
-pub fn Complex::div(self : Complex, other : Complex) -> Complex {
-  let ar = other.re.abs()
-  let ai = other.im.abs()
-  if ar == 0.0 && ai == 0.0 {
-    let nan = 0.0 / 0.0
-    return { re: nan, im: nan, }
-  }
-  if ar >= ai {
-    let r = other.im / other.re
-    let denom = other.re + other.im * r
-    {
-      re: (self.re + self.im * r) / denom,
-      im: (self.im - self.re * r) / denom,
-    }
-  } else {
-    let r = other.re / other.im
-    let denom = other.im + other.re * r
-    {
-      re: (self.re * r + self.im) / denom,
-      im: (self.im * r - self.re) / denom,
-    }
-  }
-}
-
-///|
-/// Multiplicative inverse `1 / self`.
-pub fn Complex::inv(self : Complex) -> Complex {
-  Complex::one().div(self)
-}
-
-///|
-/// Complex modulus `|z| = sqrt(re^2 + im^2)` with overflow-safe scaling.
-pub fn Complex::abs(self : Complex) -> Double {
-  let a = self.re.abs()
-  let b = self.im.abs()
-  let hi = if a > b { a } else { b }
-  let lo = if a > b { b } else { a }
-  if hi == 0.0 {
-    0.0
-  } else {
-    let r = lo / hi
-    hi * (1.0 + r * r).sqrt()
-  }
-}
+/// Re-exported complex number `re + i * im` for AC impedance calculations.
+pub using @complex {type Complex}
 
 ///|
 /// Phase angle `arg(z)` in degrees in `(-180, 180]`.
-pub fn Complex::phase_deg(self : Complex) -> Double {
-  @math.atan2(self.im, self.re) * RAD_TO_DEG
-}
-
-///|
-/// Complex conjugate `re - i * im`.
-pub fn Complex::conj(self : Complex) -> Complex {
-  { re: self.re, im: -self.im, }
-}
-
-///|
-/// Principal complex real power `z^p = |z|^p * exp(i * p * arg(z))`.
-pub fn Complex::pow_real(self : Complex, p : Double) -> Complex {
-  if p == 0.0 {
-    return Complex::one()
-  }
-  let r = self.abs()
-  if r == 0.0 {
-    return Complex::zero()
-  }
-  let rp = @math.pow(r, p)
-  let theta = @math.atan2(self.im, self.re) * p
-  { re: rp * @math.cos(theta), im: rp * @math.sin(theta), }
-}
-
-///|
-/// Overflow-safe complex hyperbolic tangent `tanh(a + i*b)`.
-fn complex_tanh(z : Complex) -> Complex {
-  if z.re < 0.0 {
-    let t = complex_tanh({ re: -z.re, im: -z.im, })
-    return { re: -t.re, im: -t.im, }
-  }
-  // tanh(a + i*b) = (1 - exp(-2a) * exp(-2i*b)) / (1 + exp(-2a) * exp(-2i*b))
-  let e = @math.exp(-2.0 * z.re)
-  let c = @math.cos(2.0 * z.im)
-  let s = @math.sin(2.0 * z.im)
-  let e_cos = e * c
-  let e_sin = e * s
-  let num = Complex::new(1.0 - e_cos, e_sin)
-  let den = Complex::new(1.0 + e_cos, -e_sin)
-  num.div(den)
+pub fn complex_phase_deg(z : Complex) -> Double {
+  @units.rad_to_deg(z.arg())
 }
 
 ///|
@@ -220,7 +75,7 @@ pub fn EisSpectrum::length(self : EisSpectrum) -> Int32 {
 /// Impedance magnitude `|Z(f)| = sqrt(Z_re^2 + Z_im^2)` at each frequency.
 pub fn EisSpectrum::z_mag(self : EisSpectrum) -> Array[Double] {
   Array::makei(self.freq_hz.length(), fn(i) {
-    Complex::new(self.z_re[i], self.z_im[i]).abs()
+    Complex::new(self.z_re[i], self.z_im[i]).norm()
   })
 }
 
@@ -228,7 +83,7 @@ pub fn EisSpectrum::z_mag(self : EisSpectrum) -> Array[Double] {
 /// Impedance phase angle `atan2(Z_im, Z_re)` in degrees at each frequency.
 pub fn EisSpectrum::phase_deg(self : EisSpectrum) -> Array[Double] {
   Array::makei(self.freq_hz.length(), fn(i) {
-    Complex::new(self.z_re[i], self.z_im[i]).phase_deg()
+    complex_phase_deg(Complex::new(self.z_re[i], self.z_im[i]))
   })
 }
 
@@ -294,7 +149,7 @@ pub fn eval_impedance(
   if freq_hz <= 0.0 || freq_hz.is_nan() || freq_hz.is_inf() {
     raise InvalidSpectrum("frequency must be positive and finite")
   }
-  let w = TWO_PI * freq_hz
+  let w = @numeric.TAU * freq_hz
   eval_impedance_omega(circuit, w)
 }
 
@@ -332,7 +187,7 @@ fn eval_impedance_omega(
         raise InvalidCircuit("CPE requires Q > 0 and alpha in [0, 1]")
       }
       let mag = 1.0 / (q * @math.pow(w, alpha))
-      let angle = alpha * HALF_PI
+      let angle = alpha * 0.5 * @numeric.PI
       Complex::new(mag * @math.cos(angle), -mag * @math.sin(angle))
     }
     WarburgSemiInf(aw) => {
@@ -366,8 +221,8 @@ fn eval_impedance_omega(
       }
       let r = (0.5 * wt).sqrt()
       let s = Complex::new(r, r)
-      let ratio = complex_tanh(s).div(s)
-      Complex::new(rw * ratio.re, rw * ratio.im)
+      let ratio = s.tanh() / s
+      ratio.scale(rw)
     }
     WarburgFiniteOpen(rw, tau_w) => {
       if rw < 0.0 ||
@@ -390,9 +245,9 @@ fn eval_impedance_omega(
       }
       let r = (0.5 * wt).sqrt()
       let s = Complex::new(r, r)
-      let denom = s.mul(complex_tanh(s))
-      let ratio = Complex::one().div(denom)
-      Complex::new(rw * ratio.re, rw * ratio.im)
+      let denom = s * s.tanh()
+      let ratio = denom.inv()
+      ratio.scale(rw)
     }
     Series(elems) => {
       if elems.is_empty() {
@@ -400,7 +255,7 @@ fn eval_impedance_omega(
       }
       let mut total = Complex::zero()
       for elem in elems {
-        total = total.add(eval_impedance_omega(elem, w))
+        total = total + eval_impedance_omega(elem, w)
       }
       total
     }
@@ -411,12 +266,12 @@ fn eval_impedance_omega(
       let mut y_total = Complex::zero()
       for elem in elems {
         let z = eval_impedance_omega(elem, w)
-        if z.abs() == 0.0 {
+        if z.norm() == 0.0 {
           return Complex::zero()
         }
-        y_total = y_total.add(z.inv())
+        y_total = y_total + z.inv()
       }
-      if y_total.abs() == 0.0 {
+      if y_total.norm() == 0.0 {
         raise InvalidCircuit("Parallel branch admittance is zero")
       }
       y_total.inv()
@@ -462,7 +317,7 @@ pub(all) struct RandlesParams {
 pub fn RandlesParams::to_circuit(self : RandlesParams) -> CircuitElement {
   let faradaic = if self.sigma_w > 0.0 {
     // A_W = sqrt(2) * sigma, since A_W / sqrt(i w) = sigma * (1 - i) / sqrt(w).
-    Series([Resistor(self.r_ct), WarburgSemiInf(self.sigma_w * SQRT_2)])
+    Series([Resistor(self.r_ct), WarburgSemiInf(self.sigma_w * @numeric.SQRT_2)])
   } else {
     Resistor(self.r_ct)
   }
@@ -497,7 +352,7 @@ pub fn DualRcParams::to_circuit(self : DualRcParams) -> CircuitElement {
     Parallel([Resistor(self.r2), Cpe(self.q2, self.a2)]),
   ]
   if self.sigma_w > 0.0 {
-    elems.push(WarburgSemiInf(self.sigma_w * SQRT_2))
+    elems.push(WarburgSemiInf(self.sigma_w * @numeric.SQRT_2))
   }
   Series(elems)
 }
@@ -530,12 +385,12 @@ fn eval_randles_fast(
   let z_f = Complex::new(r_ct + s_w, -s_w)
   // Y_cpe = Q * w^alpha * (cos(alpha*pi/2) + i*sin(alpha*pi/2))
   let y_mag = q_dl * @math.pow(w, alpha_dl)
-  let angle = alpha_dl * HALF_PI
+  let angle = alpha_dl * 0.5 * @numeric.PI
   let y_cpe = Complex::new(y_mag * @math.cos(angle), y_mag * @math.sin(angle))
-  let z_par = if z_f.abs() == 0.0 {
+  let z_par = if z_f.norm() == 0.0 {
     Complex::zero()
   } else {
-    y_cpe.add(z_f.inv()).inv()
+    (y_cpe + z_f.inv()).inv()
   }
   Complex::new(r_s + z_par.re, z_par.im)
 }
@@ -554,7 +409,7 @@ fn eval_dual_rc_fast(
 ) -> Complex {
   // Branch 1: R1 || CPE1 => 1 / (1/R1 + Q1*(i*w)^a1)
   let y1_mag = q1 * @math.pow(w, a1)
-  let ang1 = a1 * HALF_PI
+  let ang1 = a1 * 0.5 * @numeric.PI
   let z1 = if r1 <= 0.0 {
     Complex::zero()
   } else {
@@ -562,7 +417,7 @@ fn eval_dual_rc_fast(
   }
   // Branch 2: R2 || CPE2
   let y2_mag = q2 * @math.pow(w, a2)
-  let ang2 = a2 * HALF_PI
+  let ang2 = a2 * 0.5 * @numeric.PI
   let z2 = if r2 <= 0.0 {
     Complex::zero()
   } else {
@@ -633,7 +488,7 @@ pub fn fit_randles(
     raise InvalidCircuit("invalid initial Randles parameters")
   }
   let n = spec.length()
-  let omegas = Array::makei(n, fn(i) { TWO_PI * spec.freq_hz[i] })
+  let omegas = Array::makei(n, fn(i) { @numeric.TAU * spec.freq_hz[i] })
   let weights = build_cnls_weights(spec, modulus_weight)
   // Optimize ln(q_dl) internally for smooth multi-decade scaling and strict positivity.
   let ln_q0 = @math.ln(initial.q_dl)
@@ -740,7 +595,7 @@ pub fn fit_dual_rc(
     raise InvalidCircuit("invalid initial Dual-RC parameters")
   }
   let n = spec.length()
-  let omegas = Array::makei(n, fn(i) { TWO_PI * spec.freq_hz[i] })
+  let omegas = Array::makei(n, fn(i) { @numeric.TAU * spec.freq_hz[i] })
   let weights = build_cnls_weights(spec, modulus_weight)
   let params : Array[@fit.Parameter] = [
     @fit.Parameter::new(
@@ -960,7 +815,7 @@ fn fit_lin_kk_fixed(
   }
   let b = Array::make(rows, 0.0)
   for i = 0; i < n; i = i + 1 {
-    let w = TWO_PI * spec.freq_hz[i]
+    let w = @numeric.TAU * spec.freq_hz[i]
     let inv_mag = 1.0 / (if mags[i] > 1.0e-12 { mags[i] } else { 1.0e-12 })
     // Real part row
     a.unsafe_set(i, 0, inv_mag)
@@ -1012,7 +867,7 @@ fn fit_lin_kk_fixed(
   let mut sum_abs = 0.0
   let mut max_abs = 0.0
   for i = 0; i < n; i = i + 1 {
-    let w = TWO_PI * spec.freq_hz[i]
+    let w = @numeric.TAU * spec.freq_hz[i]
     let mut zr = r_inf
     let mut zi = -x_cap * (w_min / w) + x_ind * (w / w_max)
     for k = 0; k < num_rc; k = k + 1 {
@@ -1094,8 +949,8 @@ pub fn kramers_kronig_check(
   }
   let n = spec.length()
   let (f_min, f_max) = freq_extrema(spec.freq_hz)
-  let w_min = TWO_PI * f_min
-  let w_max = TWO_PI * f_max
+  let w_min = @numeric.TAU * f_min
+  let w_max = @numeric.TAU * f_max
   let mags = spec.z_mag()
   if num_rc > 0 {
     return fit_lin_kk_fixed(
@@ -1167,8 +1022,8 @@ pub fn compute_drt(
   }
   let n = spec.length()
   let (f_min, f_max) = freq_extrema(spec.freq_hz)
-  let w_min = TWO_PI * f_min
-  let w_max = TWO_PI * f_max
+  let w_min = @numeric.TAU * f_min
+  let w_max = @numeric.TAU * f_max
   let tau_min = 1.0 / w_max
   let tau_max = 1.0 / w_min
   let ln_lo = @math.ln(tau_min)
@@ -1177,7 +1032,9 @@ pub fn compute_drt(
   let tau_s = Array::makei(num_tau, fn(j) {
     @math.exp(ln_lo + j.to_double() * d_ln_tau)
   })
-  let drt_freq_hz = Array::makei(num_tau, fn(j) { 1.0 / (TWO_PI * tau_s[j]) })
+  let drt_freq_hz = Array::makei(num_tau, fn(j) {
+    1.0 / (@numeric.TAU * tau_s[j])
+  })
   let quad_w = Array::makei(num_tau, fn(j) {
     if j == 0 || j == num_tau - 1 {
       0.5 * d_ln_tau
@@ -1194,7 +1051,7 @@ pub fn compute_drt(
   }
   let b = Array::make(rows, 0.0)
   for i = 0; i < n; i = i + 1 {
-    let w = TWO_PI * spec.freq_hz[i]
+    let w = @numeric.TAU * spec.freq_hz[i]
     a.unsafe_set(i, 0, 1.0)
     b[i] = spec.z_re[i]
     a.unsafe_set(n + i, 0, 0.0)
@@ -1231,7 +1088,7 @@ pub fn compute_drt(
   let z_calc_re = Array::make(n, 0.0)
   let z_calc_im = Array::make(n, 0.0)
   for i = 0; i < n; i = i + 1 {
-    let w = TWO_PI * spec.freq_hz[i]
+    let w = @numeric.TAU * spec.freq_hz[i]
     let mut zr = r_inf
     let mut zi = 0.0
     for j = 0; j < num_tau; j = j + 1 {

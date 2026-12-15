@@ -1192,3 +1192,27 @@ test "render_pourbaix_svg handles 12-species uniform grid and non-convex/non-uni
   assert_true(svg_ring.contains("Core"))
   assert_true(svg_ring.contains("Ring"))
 }
+
+///|
+test "render_crystal_structure_svg renders coplanar square-planar coordination polyhedra" {
+  let lat = @crystal.Lattice::from_parameters(8.0, 8.0, 8.0, 90.0, 90.0, 90.0)
+  let sg = @crystal.SpaceGroup::from_number(1)
+  let sites : Array[@crystal.Site] = [
+    @crystal.Site::single("Cu1", "Cu", @crystal.Vec3::new(0.5, 0.5, 0.5)),
+    @crystal.Site::single("O1", "O", @crystal.Vec3::new(0.75, 0.5, 0.5)),
+    @crystal.Site::single("O2", "O", @crystal.Vec3::new(0.25, 0.5, 0.5)),
+    @crystal.Site::single("O3", "O", @crystal.Vec3::new(0.5, 0.75, 0.5)),
+    @crystal.Site::single("O4", "O", @crystal.Vec3::new(0.5, 0.25, 0.5)),
+  ]
+  let sq_planar = @crystal.CrystalStructure::new(
+    "CuO4 square planar", lat, sg, sites,
+  )
+  let svg = @plot.render_crystal_structure_svg(
+    sq_planar,
+    config=@plot.CrystalPlotConfig::default(title="CuO_{4} square planar", polyhedra=[
+      @plot.PolyhedronSpec::new("Cu", "O", 2.2),
+    ]),
+  )
+  assert_true(svg.contains("<polygon"))
+  assert_true(svg.contains("</svg>"))
+}

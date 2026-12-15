@@ -84,41 +84,26 @@ fn int_mat3_inv_unimodular(
 }
 
 ///|
-fn int_mat3_to_double(m : FixedArray[Int32]) -> FixedArray[Double] {
-  let out = FixedArray::make(9, 0.0)
-  for i = 0; i < 9; i = i + 1 {
-    out[i] = m[i].to_double()
-  }
-  out
+fn int_mat3_to_mat3(m : FixedArray[Int32]) -> @matrix.Mat3 {
+  @matrix.Mat3::new(
+    m[0].to_double(),
+    m[1].to_double(),
+    m[2].to_double(),
+    m[3].to_double(),
+    m[4].to_double(),
+    m[5].to_double(),
+    m[6].to_double(),
+    m[7].to_double(),
+    m[8].to_double(),
+  )
 }
 
 ///|
-fn dbl_mat3_mul(
-  a : FixedArray[Double],
-  b : FixedArray[Double],
-) -> FixedArray[Double] {
-  let c = FixedArray::make(9, 0.0)
-  for i = 0; i < 3; i = i + 1 {
-    for j = 0; j < 3; j = j + 1 {
-      c[i * 3 + j] = a[i * 3 + 0] * b[0 * 3 + j] +
-        a[i * 3 + 1] * b[1 * 3 + j] +
-        a[i * 3 + 2] * b[2 * 3 + j]
-    }
-  }
-  c
-}
-
-///|
-fn dbl_mat3_transpose(a : FixedArray[Double]) -> FixedArray[Double] {
-  [a[0], a[3], a[6], a[1], a[4], a[7], a[2], a[5], a[8]]
-}
-
-///|
-fn dbl_mat3_vec(m : FixedArray[Double], v : Vec3) -> Vec3 {
+fn mat3_mul_vec(m : @matrix.Mat3, v : Vec3) -> Vec3 {
   Vec3::new(
-    m[0] * v.x + m[1] * v.y + m[2] * v.z,
-    m[3] * v.x + m[4] * v.y + m[5] * v.z,
-    m[6] * v.x + m[7] * v.y + m[8] * v.z,
+    m.m00 * v.x + m.m01 * v.y + m.m02 * v.z,
+    m.m10 * v.x + m.m11 * v.y + m.m12 * v.z,
+    m.m20 * v.x + m.m21 * v.y + m.m22 * v.z,
   )
 }
 
@@ -136,24 +121,21 @@ fn int_mat3_vec_int(
 
 ///|
 /// Computes `P^T * G * P` for metric tensor `G` and column-convention basis change `P`.
-fn transform_metric(
-  g : FixedArray[Double],
-  p : FixedArray[Double],
-) -> FixedArray[Double] {
-  dbl_mat3_mul(dbl_mat3_transpose(p), dbl_mat3_mul(g, p))
+fn transform_metric(g : @matrix.Mat3, p : @matrix.Mat3) -> @matrix.Mat3 {
+  p.transpose() * (g * p)
 }
 
 ///|
 /// Transforms row-vector lattice `M` by column-convention matrix `P`: `M_new = P^T * M`.
 fn transform_lattice_by_p(
   lattice : Lattice,
-  p : FixedArray[Double],
+  p : @matrix.Mat3,
 ) -> Lattice raise CrystalError {
-  let m = dbl_mat3_mul(dbl_mat3_transpose(p), lattice.matrix)
+  let m = p.transpose() * fixed9_to_mat3(lattice.matrix)
   Lattice::from_vectors(
-    Vec3::new(m[0], m[1], m[2]),
-    Vec3::new(m[3], m[4], m[5]),
-    Vec3::new(m[6], m[7], m[8]),
+    Vec3::new(m.m00, m.m01, m.m02),
+    Vec3::new(m.m10, m.m11, m.m12),
+    Vec3::new(m.m20, m.m21, m.m22),
   )
 }
 
@@ -170,17 +152,17 @@ pub fn niggli_reduce(
   lattice : Lattice,
   eps_rel~ : Double = 1.0e-5,
 ) -> (Lattice, FixedArray[Int32]) raise CrystalError {
-  let g0 = lattice.metric
+  let g0 = fixed9_to_mat3(lattice.metric)
   let eps = eps_rel * @math.pow(lattice.volume, 2.0 / 3.0)
   let mut p = int_mat3_identity()
   for _iter = 0; _iter < 500; _iter = _iter + 1 {
-    let g = transform_metric(g0, int_mat3_to_double(p))
-    let a = g[0]
-    let b = g[4]
-    let c = g[8]
-    let xi = 2.0 * g[5]
-    let eta = 2.0 * g[2]
-    let zeta = 2.0 * g[1]
+    let g = transform_metric(g0, int_mat3_to_mat3(p))
+    let a = g.m00
+    let b = g.m11
+    let c = g.m22
+    let xi = 2.0 * g.m12
+    let eta = 2.0 * g.m02
+    let zeta = 2.0 * g.m01
     // Step 1: A > B, or (A == B and |xi| > |eta|)
     if a > b + eps || ((a - b).abs() <= eps && xi.abs() > eta.abs() + eps) {
       p = int_mat3_mul(p, [0, -1, 0, -1, 0, 0, 0, 0, -1])
@@ -270,7 +252,7 @@ pub fn niggli_reduce(
     }
     break
   }
-  let reduced = transform_lattice_by_p(lattice, int_mat3_to_double(p))
+  let reduced = transform_lattice_by_p(lattice, int_mat3_to_mat3(p))
   (reduced, p)
 }
 
@@ -279,17 +261,13 @@ pub fn niggli_reduce(
 // ---------------------------------------------------------------------------
 
 ///|
-fn metric_close(
-  g : FixedArray[Double],
-  g2 : FixedArray[Double],
-  tol_len : Double,
-) -> Bool {
-  let l0 = g[0].sqrt()
-  let l1 = g[4].sqrt()
-  let l2 = g[8].sqrt()
-  let n0 = g2[0]
-  let n1 = g2[4]
-  let n2 = g2[8]
+fn metric_close(g : @matrix.Mat3, g2 : @matrix.Mat3, tol_len : Double) -> Bool {
+  let l0 = g.m00.sqrt()
+  let l1 = g.m11.sqrt()
+  let l2 = g.m22.sqrt()
+  let n0 = g2.m00
+  let n1 = g2.m11
+  let n2 = g2.m22
   if n0 <= 0.0 || n1 <= 0.0 || n2 <= 0.0 {
     return false
   }
@@ -301,9 +279,9 @@ fn metric_close(
   let t01 = tol_len * (l0 + l1) + tol_len * tol_len
   let t02 = tol_len * (l0 + l2) + tol_len * tol_len
   let t12 = tol_len * (l1 + l2) + tol_len * tol_len
-  (g2[1] - g[1]).abs() <= t01 &&
-  (g2[2] - g[2]).abs() <= t02 &&
-  (g2[5] - g[5]).abs() <= t12
+  (g2.m01 - g.m01).abs() <= t01 &&
+  (g2.m02 - g.m02).abs() <= t02 &&
+  (g2.m12 - g.m12).abs() <= t12
 }
 
 ///|
@@ -392,8 +370,9 @@ pub fn find_lattice_point_group(
         if d != 1 && d != -1 {
           continue
         }
-        let g2 = transform_metric(gn, int_mat3_to_double(wn))
-        if metric_close(gn, g2, tol_len) {
+        let gn_m = fixed9_to_mat3(gn)
+        let g2 = transform_metric(gn_m, int_mat3_to_mat3(wn))
+        if metric_close(gn_m, g2, tol_len) {
           // Transform back to original cell basis: W = P * W_N * P^{-1}
           let w_orig = int_mat3_mul(int_mat3_mul(p, wn), p_inv)
           let key = rot_key(w_orig)
@@ -477,7 +456,7 @@ fn refine_translation(
     dz += wrap_signed_unit(tz_i - t0.z)
   }
   let inv_n = 1.0 / n.to_double()
-  Vec3::new(t0.x + dx * inv_n, t0.y + dy * inv_n, t0.z + dz * inv_n).wrap_unit()
+  wrap_unit(Vec3::new(t0.x + dx * inv_n, t0.y + dy * inv_n, t0.z + dz * inv_n))
 }
 
 ///|
@@ -514,18 +493,22 @@ fn find_raw_symmetry_ops(
   for w in rots {
     let rx0 = apply_rot_vec(w, x0)
     for j in anchor_group {
-      let t_cand = Vec3::new(
-        sites[j].frac.x - rx0.x,
-        sites[j].frac.y - rx0.y,
-        sites[j].frac.z - rx0.z,
-      ).wrap_unit()
+      let t_cand = wrap_unit(
+        Vec3::new(
+          sites[j].frac.x - rx0.x,
+          sites[j].frac.y - rx0.y,
+          sites[j].frac.z - rx0.z,
+        ),
+      )
       // Check all N sites map 1-to-1 to same-species sites within symprec (A)
       let perm : Array[Int32] = Array::make(n, -1)
       let used : Array[Bool] = Array::make(n, false)
       let mut ok = true
       for a = 0; a < n; a = a + 1 {
         let ra = apply_rot_vec(w, sites[a].frac)
-        let img = Vec3::new(ra.x + t_cand.x, ra.y + t_cand.y, ra.z + t_cand.z).wrap_unit()
+        let img = wrap_unit(
+          Vec3::new(ra.x + t_cand.x, ra.y + t_cand.y, ra.z + t_cand.z),
+        )
         let cand_list = groups.get(sigs[a]).unwrap()
         let mut best_b = -1
         let mut best_d = symprec + 1.0
@@ -835,14 +818,16 @@ pub fn find_primitive_cell(
     }
     pf
   }
-  let lat_raw = transform_lattice_by_p(structure.lattice, p_prim_raw)
+  let p_prim_m = fixed9_to_mat3(p_prim_raw)
+  let lat_raw = transform_lattice_by_p(structure.lattice, p_prim_m)
   let (lat_niggli, p_nig) = niggli_reduce(lat_raw)
-  let p_total = dbl_mat3_mul(p_prim_raw, int_mat3_to_double(p_nig))
-  let p_inv = invert3(p_total)
+  let p_total_m = p_prim_m * int_mat3_to_mat3(p_nig)
+  let p_total = mat3_to_fixed9(p_total_m)
+  let p_inv = invert_mat3(p_total_m)
   // Map and deduplicate sites into primitive cell
   let prim_sites : Array[Site] = []
   for s in sites {
-    let xf = dbl_mat3_vec(p_inv, s.frac).wrap_unit()
+    let xf = wrap_unit(mat3_mul_vec(p_inv, s.frac))
     let mut dup = false
     for ex in prim_sites {
       if lat_niggli.periodic_distance(ex.frac, xf) <= symprec {
@@ -1679,15 +1664,12 @@ fn lift_ops_to_conventional(
   if d <= 0 {
     return None
   }
-  let p_dbl = int_mat3_to_double(p)
-  let p_inv = invert3(p_dbl)
+  let p_m = int_mat3_to_mat3(p)
+  let p_inv = invert_mat3(p_m)
   // Verify every rotated matrix `P^{-1} * W * P` is an integer matrix!
   let base_ops : Array[FloatSymOp] = []
   for op in prim_ops {
-    let w_dbl = dbl_mat3_mul(
-      dbl_mat3_mul(p_inv, int_mat3_to_double(op.rot)),
-      p_dbl,
-    )
+    let w_dbl = mat3_to_fixed9(p_inv * int_mat3_to_mat3(op.rot) * p_m)
     let w_int = FixedArray::make(9, 0)
     for k = 0; k < 9; k = k + 1 {
       let r = w_dbl[k].round()
@@ -1696,7 +1678,7 @@ fn lift_ops_to_conventional(
       }
       w_int[k] = r.to_int()
     }
-    let t_conv = dbl_mat3_vec(p_inv, Vec3::new(op.tx, op.ty, op.tz)).wrap_unit()
+    let t_conv = wrap_unit(mat3_mul_vec(p_inv, Vec3::new(op.tx, op.ty, op.tz)))
     base_ops.push({ rot: w_int, tx: t_conv.x, ty: t_conv.y, tz: t_conv.z, })
   }
   if d == 1 {
@@ -1707,10 +1689,12 @@ fn lift_ops_to_conventional(
   for ix = 0; ix < d; ix = ix + 1 {
     for iy = 0; iy < d; iy = iy + 1 {
       for iz = 0; iz < d; iz = iz + 1 {
-        let tc = dbl_mat3_vec(
-          p_inv,
-          Vec3::new(ix.to_double(), iy.to_double(), iz.to_double()),
-        ).wrap_unit()
+        let tc = wrap_unit(
+          mat3_mul_vec(
+            p_inv,
+            Vec3::new(ix.to_double(), iy.to_double(), iz.to_double()),
+          ),
+        )
         let mut dup = false
         for ex in cent_vecs {
           if frac_periodic_close(ex, tc, 1.0e-4) {
@@ -1730,7 +1714,7 @@ fn lift_ops_to_conventional(
   let all_ops : Array[FloatSymOp] = []
   for op in base_ops {
     for tc in cent_vecs {
-      let t = Vec3::new(op.tx + tc.x, op.ty + tc.y, op.tz + tc.z).wrap_unit()
+      let t = wrap_unit(Vec3::new(op.tx + tc.x, op.ty + tc.y, op.tz + tc.z))
       all_ops.push({ rot: op.rot, tx: t.x, ty: t.y, tz: t.z, })
     }
   }
@@ -1808,8 +1792,8 @@ fn match_ops_with_origin_shifts(
   }
   // 3. Transform congruences to centering-free primitive basis Q_prim:
   //    (I - W_tilde) * s_tilde === Q_prim^{-1} * (r_k - w_k)  (mod Z^3)
-  let q_prim = centering_prim_matrix(ref_sg.centering)
-  let q_inv = invert3(q_prim)
+  let q_prim = fixed9_to_mat3(centering_prim_matrix(ref_sg.centering))
+  let q_inv = invert_mat3(q_prim)
   // Pick a compact generating subset of distinct non-identity rotations (<= 4 generators)
   let gen_indices : Array[Int32] = []
   let gen_rots : Array[FixedArray[Int32]] = [int_mat3_identity()]
@@ -1852,10 +1836,7 @@ fn match_ops_with_origin_shifts(
   let rhs : Array[Double] = []
   for gi in gen_indices {
     let (w, w_obs, w_ref) = distinct_obs[gi]
-    let wt_dbl = dbl_mat3_mul(
-      dbl_mat3_mul(q_inv, int_mat3_to_double(w)),
-      q_prim,
-    )
+    let wt_dbl = mat3_to_fixed9(q_inv * int_mat3_to_mat3(w) * q_prim)
     let wt = FixedArray::make(9, 0)
     for k = 0; k < 9; k = k + 1 {
       let r = wt_dbl[k].round()
@@ -1873,7 +1854,7 @@ fn match_ops_with_origin_shifts(
       w_ref.y - w_obs.y,
       w_ref.z - w_obs.z,
     )
-    let dt = dbl_mat3_vec(q_inv, diff)
+    let dt = mat3_mul_vec(q_inv, diff)
     rhs.push(dt.x)
     rhs.push(dt.y)
     rhs.push(dt.z)
@@ -1909,7 +1890,7 @@ fn match_ops_with_origin_shifts(
     }
     val
   }
-  let v_dbl = int_mat3_to_double(v)
+  let v_m = int_mat3_to_mat3(v)
   let valid_shifts : Array[Vec3] = []
   for m0 = 0; m0 < lim0; m0 = m0 + 1 {
     for m1 = 0; m1 < lim1; m1 = m1 + 1 {
@@ -1929,8 +1910,8 @@ fn match_ops_with_origin_shifts(
         } else {
           0.0
         }
-        let s_tilde = dbl_mat3_vec(v_dbl, Vec3::new(y0, y1, y2))
-        let s_raw = dbl_mat3_vec(q_prim, s_tilde).wrap_unit()
+        let s_tilde = mat3_mul_vec(v_m, Vec3::new(y0, y1, y2))
+        let s_raw = wrap_unit(mat3_mul_vec(q_prim, s_tilde))
         let s_cand = Vec3::new(
           clean_comp(s_raw.x),
           clean_comp(s_raw.y),
@@ -1942,11 +1923,13 @@ fn match_ops_with_origin_shifts(
           let key = rot_key(w)
           let ref_list = ref_by_rot.get(key).unwrap()
           let ws = apply_rot_vec(w, s_cand)
-          let shifted = Vec3::new(
-            w_obs.x + s_cand.x - ws.x,
-            w_obs.y + s_cand.y - ws.y,
-            w_obs.z + s_cand.z - ws.z,
-          ).wrap_unit()
+          let shifted = wrap_unit(
+            Vec3::new(
+              w_obs.x + s_cand.x - ws.x,
+              w_obs.y + s_cand.y - ws.y,
+              w_obs.z + s_cand.z - ws.z,
+            ),
+          )
           let mut ok = false
           for r_t in ref_list {
             if frac_periodic_close(shifted, r_t, tol_frac * 2.0) {
@@ -2093,19 +2076,17 @@ pub fn detect_space_group(
       if !shifts.is_empty() {
         // Choose canonical Cheshire/Euclidean-normalizer origin shift:
         // prefer lowest Wyckoff letter for the first input site, tie-broken by zero/smallest shift!
-        let p_inv_try = invert3(p_total)
+        let p_inv_try = invert_mat3(fixed9_to_mat3(p_total))
         let mut chosen_s = shifts[0]
         let mut chosen_score = 999999
         for s_cand in shifts {
           let wyck_pen = if input_sites.is_empty() {
             0
           } else {
-            let x0_p = dbl_mat3_vec(p_inv_try, input_sites[0].frac)
-            let x0_std = Vec3::new(
-              x0_p.x + s_cand.x,
-              x0_p.y + s_cand.y,
-              x0_p.z + s_cand.z,
-            ).wrap_unit()
+            let x0_p = mat3_mul_vec(p_inv_try, input_sites[0].frac)
+            let x0_std = wrap_unit(
+              Vec3::new(x0_p.x + s_cand.x, x0_p.y + s_cand.y, x0_p.z + s_cand.z),
+            )
             match sg.identify_wyckoff(x0_std, tol=tol_frac * 2.0) {
               Some(w) => {
                 let ch = w.letter.to_array()[0]
@@ -2168,11 +2149,10 @@ pub fn detect_space_group(
     for p_prim_to_conv in conv_cands {
       match lift_ops_to_conventional(prim_raw_ops, p_prim_to_conv) {
         Some(conv_ops) => {
-          let p_total = dbl_mat3_mul(
-            p_in_to_prim,
-            int_mat3_to_double(p_prim_to_conv),
-          )
-          let lat_std = transform_lattice_by_p(structure.lattice, p_total)
+          let p_total_m = fixed9_to_mat3(p_in_to_prim) *
+            int_mat3_to_mat3(p_prim_to_conv)
+          let p_total = mat3_to_fixed9(p_total_m)
+          let lat_std = transform_lattice_by_p(structure.lattice, p_total_m)
           try_candidate_basis(p_total, conv_ops, lat_std)
         }
         None => ()
@@ -2180,23 +2160,22 @@ pub fn detect_space_group(
     }
   }
   // Transform all input sites into the standardized cell & extract asymmetric unit + orbit map
-  let p_inv = invert3(best_p)
+  let p_inv = invert_mat3(fixed9_to_mat3(best_p))
   let std_sites : Array[Site] = []
   for s in input_sites {
-    let x_p = dbl_mat3_vec(p_inv, s.frac)
-    let x_std = Vec3::new(
-      x_p.x + best_origin.x,
-      x_p.y + best_origin.y,
-      x_p.z + best_origin.z,
-    ).wrap_unit()
+    let x_p = mat3_mul_vec(p_inv, s.frac)
+    let x_std = wrap_unit(
+      Vec3::new(
+        x_p.x + best_origin.x,
+        x_p.y + best_origin.y,
+        x_p.z + best_origin.z,
+      ),
+    )
     // ADPs follow the basis change: h_std = P^T h, so beta_std = P^-1 beta P^-T.
     let aniso_std = match s.aniso_u {
       Some(u) => {
-        let bm = beta_sym_to_mat3(u.to_beta(structure.lattice))
-        let out = dbl_mat3_mul(
-          dbl_mat3_mul(p_inv, bm),
-          dbl_mat3_transpose(p_inv),
-        )
+        let bm = fixed9_to_mat3(beta_sym_to_mat3(u.to_beta(structure.lattice)))
+        let out = mat3_to_fixed9(p_inv * bm * p_inv.transpose())
         Some(AnisoU::from_beta(mat3_to_beta_sym(out), best_lat))
       }
       None => None
@@ -2250,11 +2229,13 @@ pub fn detect_space_group(
     }
     let inv_stab = 1.0 /
       (if stab.length() > 0 { stab.length() } else { 1 }).to_double()
-    let clean_frac = Vec3::new(
-      rep.frac.x + sx * inv_stab,
-      rep.frac.y + sy * inv_stab,
-      rep.frac.z + sz * inv_stab,
-    ).wrap_unit()
+    let clean_frac = wrap_unit(
+      Vec3::new(
+        rep.frac.x + sx * inv_stab,
+        rep.frac.y + sy * inv_stab,
+        rep.frac.z + sz * inv_stab,
+      ),
+    )
     let clean_site : Site = {
       label: rep.label,
       occupancies: rep.occupancies,

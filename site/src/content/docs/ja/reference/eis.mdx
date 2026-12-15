@@ -88,13 +88,13 @@ pub(all) suberror EisError {
 
 ### `Complex`
 
-交流インピーダンス計算に用いる複素数 $z = \text{re} + j\,\text{im}$。
+交流インピーダンス計算に用いる複素数 $z = \text{re} + j\,\text{im}$。`ks250206/moonScienceCore/complex` からそのまま再エクスポートされています（`@eis.Complex` と `@complex.Complex` は同一型）。
 
 ```moonbit
-pub(all) struct Complex {
-  re : Double
-  im : Double
-}
+pub using @complex {type Complex}
+// ks250206/moonScienceCore/complex からの再エクスポート:
+// #derive(Eq, @debug.Debug)
+// pub(all) struct Complex { re : Double; im : Double }
 ```
 
 | フィールド | 型 | 単位 | 説明 |
@@ -290,67 +290,48 @@ pub(all) struct DrtResult {
 
 ## 関数・メソッドリファレンス
 
-### 複素数演算（`Complex`）
+### 複素数演算（`Complex` と `complex_phase_deg`）
 
-#### `Complex::new`, `Complex::zero`, `Complex::one`, `Complex::from_real`, `Complex::from_imag`
+`Complex` は `ks250206/moonScienceCore/complex` から再エクスポートされています（`pub using @complex {type Complex}`）。四則演算子（`+`, `-`, `*`, `/`、単項 `-`）および各種メソッド（`new`, `zero`, `one`, `from_real`, `from_imag`, `norm()`, `arg()`, `conj()`, `inv()`, `pow_real()`, `tanh()` 等）は `@complex.Complex` から直接提供され、`eis` は度数法の位相角を計算する `complex_phase_deg` を提供します。
+
+#### `complex_phase_deg`
 
 ```moonbit
-pub fn Complex::new(re : Double, im : Double) -> Complex
-pub fn Complex::zero() -> Complex
-pub fn Complex::one() -> Complex
-pub fn Complex::from_real(re : Double) -> Complex
-pub fn Complex::from_imag(im : Double) -> Complex
+pub fn complex_phase_deg(z : @complex.Complex) -> Double
 ```
 
-複素数 `re + j*im`、零元 `0 + 0j`、単位元 `1 + 0j`、実数 `re + 0j`、純虚数 `0 + j*im` を生成します。
+主偏角 $\arg(z)$ を度数法で $(-180^\circ, 180^\circ]$ の範囲で返します（`z.arg()` をラジアンから度へ変換）。
 
 ```moonbit
+let z = @eis.Complex::new(12.5, -34.0)
+let phi = @eis.complex_phase_deg(z) // (-180, 180] の位相角（度）
+```
+
+#### 再エクスポートされた `@complex.Complex` のコンストラクタ・演算子・メソッド
+
+```moonbit
+// コンストラクタ（ks250206/moonScienceCore/complex 提供）:
+// Complex::new(re, im), Complex::zero(), Complex::one(),
+// Complex::from_real(re), Complex::from_imag(im), Complex::from_polar(r, theta)
+// 演算子: +, -, *, /, 単項 -
+// メソッド: norm(), norm_sq(), arg(), conj(), inv(), pow_real(p), tanh(), exp(), sqrt(), ln()
+
 let z = @eis.Complex::new(12.5, -34.0)
 let z0 = @eis.Complex::zero()
 let z1 = @eis.Complex::one()
 let zr = @eis.Complex::from_real(50.0)
 let zi = @eis.Complex::from_imag(-10.0)
-```
 
-#### `Complex::add`, `Complex::sub`, `Complex::mul`, `Complex::div`, `Complex::inv`
-
-```moonbit
-pub fn Complex::add(self : Complex, other : Complex) -> Complex
-pub fn Complex::sub(self : Complex, other : Complex) -> Complex
-pub fn Complex::mul(self : Complex, other : Complex) -> Complex
-pub fn Complex::div(self : Complex, other : Complex) -> Complex
-pub fn Complex::inv(self : Complex) -> Complex
-```
-
-複素四則演算と逆数。`Complex::div` は Smith のオーバーフロー安全なアルゴリズムを使用し、`Complex::inv` は $1 / z$（アドミタンス $Y = 1 / Z$）を計算します。
-
-```moonbit
-let z_ser = zr.add(zi)
-let z_diff = z.sub(z1)
-let z_prod = z.mul(zr)
-let z_quot = z.div(z_ser)
-let y_adm = z.inv()
-```
-
-#### `Complex::abs`, `Complex::phase_deg`, `Complex::conj`, `Complex::pow_real`
-
-```moonbit
-pub fn Complex::abs(self : Complex) -> Double
-pub fn Complex::phase_deg(self : Complex) -> Double
-pub fn Complex::conj(self : Complex) -> Complex
-pub fn Complex::pow_real(self : Complex, p : Double) -> Complex
-```
-
-- `abs`: オーバーフロー安全スケーリング付きの絶対値 $\lvert z \rvert = \sqrt{\text{re}^2 + \text{im}^2}$。
-- `phase_deg`: 主偏角 $\arg(z)$（度、$(-180^\circ, 180^\circ]$）。
-- `conj`: 複素共役 $\text{re} - j\,\text{im}$。
-- `pow_real`: 主値実数べき乗 $z^p = \lvert z \rvert^p \exp(j p \arg(z))$（CPE や Warburg 演算子に使用）。
-
-```moonbit
-let mag = z.abs()
-let phi = z.phase_deg()
+let z_ser = zr + zi
+let z_diff = z - z1
+let z_prod = z * zr
+let z_quot = z / z_ser
+let y_adm = z.inv() // 複素アドミタンス Y = 1 / Z
+let mag = z.norm() // オーバーフロー安全な絶対値 |z|
+let phi = @eis.complex_phase_deg(z)
 let z_bar = z.conj()
 let sqrt_jw = @eis.Complex::from_imag(628.3185).pow_real(0.5)
+let th = sqrt_jw.tanh() // 有限長 Warburg 素子の評価に使用
 ```
 
 ---

@@ -195,8 +195,12 @@ pub fn CrystalStructure::coordination_polyhedron(
     for b = a + 1; b < cn; b = b + 1 {
       let va = ligs[a].displacement_cart
       let vb = ligs[b].displacement_cart
-      let cos_t = clamp_unit(va.dot(vb) / (ligs[a].distance * ligs[b].distance))
-      angles.push(@math.acos(cos_t) * RAD_TO_DEG)
+      let cos_t = @numeric.clamp(
+        va.dot(vb) / (ligs[a].distance * ligs[b].distance),
+        -1.0,
+        1.0,
+      )
+      angles.push(@units.rad_to_deg(@math.acos(cos_t)))
     }
   }
   // Robinson bond-angle variance:

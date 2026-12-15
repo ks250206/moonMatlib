@@ -22,59 +22,25 @@ pub struct Lattice {
 }
 
 ///|
-const DEG_TO_RAD : Double = 0.017453292519943295
-
-///|
-const RAD_TO_DEG : Double = 57.29577951308232
-
-///|
-fn clamp_unit(v : Double) -> Double {
-  if v > 1.0 {
-    1.0
-  } else if v < -1.0 {
-    -1.0
-  } else {
-    v
-  }
+fn fixed9_to_mat3(m : FixedArray[Double]) -> @matrix.Mat3 {
+  @matrix.Mat3::new(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8])
 }
 
 ///|
-fn det3(m : FixedArray[Double]) -> Double {
-  m[0] * (m[4] * m[8] - m[5] * m[7]) -
-  m[1] * (m[3] * m[8] - m[5] * m[6]) +
-  m[2] * (m[3] * m[7] - m[4] * m[6])
+fn mat3_to_fixed9(m : @matrix.Mat3) -> FixedArray[Double] {
+  [m.m00, m.m01, m.m02, m.m10, m.m11, m.m12, m.m20, m.m21, m.m22]
 }
 
 ///|
-fn invert3(m : FixedArray[Double]) -> FixedArray[Double] raise CrystalError {
-  let d = det3(m)
+fn invert_mat3(m : @matrix.Mat3) -> @matrix.Mat3 raise CrystalError {
+  let d = m.det()
   if d.abs() < 1.0e-12 || d.is_nan() || d.is_inf() {
     raise InvalidLattice("singular or degenerate lattice matrix (det=\{d})")
   }
-  let inv = FixedArray::make(9, 0.0)
-  inv[0] = (m[4] * m[8] - m[5] * m[7]) / d
-  inv[1] = (m[2] * m[7] - m[1] * m[8]) / d
-  inv[2] = (m[1] * m[5] - m[2] * m[4]) / d
-  inv[3] = (m[5] * m[6] - m[3] * m[8]) / d
-  inv[4] = (m[0] * m[8] - m[2] * m[6]) / d
-  inv[5] = (m[2] * m[3] - m[0] * m[5]) / d
-  inv[6] = (m[3] * m[7] - m[4] * m[6]) / d
-  inv[7] = (m[1] * m[6] - m[0] * m[7]) / d
-  inv[8] = (m[0] * m[4] - m[1] * m[3]) / d
-  inv
-}
-
-///|
-fn mat3_mul_transpose(m : FixedArray[Double]) -> FixedArray[Double] {
-  let g = FixedArray::make(9, 0.0)
-  for i = 0; i < 3; i = i + 1 {
-    for j = 0; j < 3; j = j + 1 {
-      g[i * 3 + j] = m[i * 3] * m[j * 3] +
-        m[i * 3 + 1] * m[j * 3 + 1] +
-        m[i * 3 + 2] * m[j * 3 + 2]
-    }
+  m.inv() catch {
+    _ =>
+      raise InvalidLattice("singular or degenerate lattice matrix (det=\{d})")
   }
-  g
 }
 
 ///|
@@ -100,9 +66,9 @@ pub fn Lattice::from_parameters(
     gamma >= 180.0 {
     raise InvalidLattice("lattice angles must lie strictly in (0, 180) degrees")
   }
-  let ar = alpha * DEG_TO_RAD
-  let br = beta * DEG_TO_RAD
-  let gr = gamma * DEG_TO_RAD
+  let ar = @units.deg_to_rad(alpha)
+  let br = @units.deg_to_rad(beta)
+  let gr = @units.deg_to_rad(gamma)
   let ca = @math.cos(ar)
   let cb = @math.cos(br)
   let cg = @math.cos(gr)
@@ -120,20 +86,10 @@ pub fn Lattice::from_parameters(
   let cx = c * cb
   let cy = c * (ca - cb * cg) / sg
   let cz = c * vol_factor / sg
-  let matrix : FixedArray[Double] = [
-    a,
-    0.0,
-    0.0,
-    b * cg,
-    b * sg,
-    0.0,
-    cx,
-    cy,
-    cz,
-  ]
-  let inv_matrix = invert3(matrix)
-  let metric = mat3_mul_transpose(matrix)
-  let reciprocal_metric = invert3(metric)
+  let mat = @matrix.Mat3::new(a, 0.0, 0.0, b * cg, b * sg, 0.0, cx, cy, cz)
+  let inv_mat = invert_mat3(mat)
+  let metric_mat = mat * mat.transpose()
+  let recip_metric_mat = invert_mat3(metric_mat)
   let volume = a * b * c * vol_factor
   {
     a,
@@ -143,10 +99,10 @@ pub fn Lattice::from_parameters(
     beta,
     gamma,
     volume,
-    matrix,
-    inv_matrix,
-    metric,
-    reciprocal_metric,
+    matrix: mat3_to_fixed9(mat),
+    inv_matrix: mat3_to_fixed9(inv_mat),
+    metric: mat3_to_fixed9(metric_mat),
+    reciprocal_metric: mat3_to_fixed9(recip_metric_mat),
   }
 }
 
@@ -157,7 +113,7 @@ pub fn Lattice::from_vectors(
   b_vec : Vec3,
   c_vec : Vec3,
 ) -> Lattice raise CrystalError {
-  let matrix : FixedArray[Double] = [
+  let mat = @matrix.Mat3::new(
     a_vec.x,
     a_vec.y,
     a_vec.z,
@@ -167,20 +123,26 @@ pub fn Lattice::from_vectors(
     c_vec.x,
     c_vec.y,
     c_vec.z,
-  ]
-  let d = det3(matrix)
+  )
+  let d = mat.det()
   if d.abs() < 1.0e-12 {
     raise InvalidLattice("basis vectors are linearly dependent")
   }
   let a = a_vec.norm()
   let b = b_vec.norm()
   let c = c_vec.norm()
-  let alpha = @math.acos(clamp_unit(b_vec.dot(c_vec) / (b * c))) * RAD_TO_DEG
-  let beta = @math.acos(clamp_unit(a_vec.dot(c_vec) / (a * c))) * RAD_TO_DEG
-  let gamma = @math.acos(clamp_unit(a_vec.dot(b_vec) / (a * b))) * RAD_TO_DEG
-  let inv_matrix = invert3(matrix)
-  let metric = mat3_mul_transpose(matrix)
-  let reciprocal_metric = invert3(metric)
+  let alpha = @units.rad_to_deg(
+    @math.acos(@numeric.clamp(b_vec.dot(c_vec) / (b * c), -1.0, 1.0)),
+  )
+  let beta = @units.rad_to_deg(
+    @math.acos(@numeric.clamp(a_vec.dot(c_vec) / (a * c), -1.0, 1.0)),
+  )
+  let gamma = @units.rad_to_deg(
+    @math.acos(@numeric.clamp(a_vec.dot(b_vec) / (a * b), -1.0, 1.0)),
+  )
+  let inv_mat = invert_mat3(mat)
+  let metric_mat = mat * mat.transpose()
+  let recip_metric_mat = invert_mat3(metric_mat)
   {
     a,
     b,
@@ -189,10 +151,10 @@ pub fn Lattice::from_vectors(
     beta,
     gamma,
     volume: d.abs(),
-    matrix,
-    inv_matrix,
-    metric,
-    reciprocal_metric,
+    matrix: mat3_to_fixed9(mat),
+    inv_matrix: mat3_to_fixed9(inv_mat),
+    metric: mat3_to_fixed9(metric_mat),
+    reciprocal_metric: mat3_to_fixed9(recip_metric_mat),
   }
 }
 

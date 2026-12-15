@@ -210,34 +210,9 @@ pub fn extract_exafs(
 }
 
 ///|
-/// Modified Bessel function of the first kind `I_0(x)` accurate to ~1e-15 for all `x`.
+/// Modified Bessel function of the first kind `I_0(x)` delegated to `@special.bessel_i0`.
 pub fn bessel_i0(x : Double) -> Double {
-  let ax = x.abs()
-  if ax <= 20.0 {
-    let mut sum = 1.0
-    let mut term = 1.0
-    let x2_4 = 0.25 * ax * ax
-    for m = 1; m <= 60; m = m + 1 {
-      let mf = m.to_double()
-      term *= x2_4 / (mf * mf)
-      sum += term
-      if term <= 1.0e-16 * sum {
-        break
-      }
-    }
-    sum
-  } else {
-    // Hankel asymptotic expansion: I_0(x) ~ exp(x) / sqrt(2*pi*x) * sum_k ((2k-1)!!)^2 / (k! * (8x)^k)
-    let inv = 1.0 / (8.0 * ax)
-    let mut poly = 1.0
-    let mut t = 1.0
-    for k = 1; k <= 12; k = k + 1 {
-      let num = (2 * k - 1).to_double()
-      t *= num * num * inv / k.to_double()
-      poly += t
-    }
-    @math.exp(ax) / (2.0 * @math.PI * ax).sqrt() * poly
-  }
+  @special.bessel_i0(x)
 }
 
 ///|
@@ -413,26 +388,69 @@ pub fn forward_ft_exafs(
   let im_arr : Array[Double] = Array::make(nr, 0.0)
   let mag_arr : Array[Double] = Array::make(nr, 0.0)
   let norm = 1.0 / @math.PI.sqrt()
-  for j = 0; j < nr; j = j + 1 {
-    let r = r_arr[j]
-    let mut s_re = 0.0
-    let mut s_im = 0.0
-    for i = 0; i < nk - 1; i = i + 1 {
-      let step_k = k[i + 1] - k[i]
-      let k0 = k[i]
-      let k1 = k[i + 1]
-      let f0 = wchi[i]
-      let f1 = wchi[i + 1]
-      let p0 = 2.0 * k0 * r
-      let p1 = 2.0 * k1 * r
-      s_re += 0.5 * (f0 * @math.cos(p0) + f1 * @math.cos(p1)) * step_k
-      s_im += -0.5 * (f0 * @math.sin(p0) + f1 * @math.sin(p1)) * step_k
+  let mut used_czt = false
+  if nk >= 16 && nr > 0 {
+    let step_k = k[1] - k[0]
+    let abs_step = step_k.abs()
+    if abs_step > 1.0e-15 {
+      let tol = 1.0e-9 * abs_step
+      let mut uniform = true
+      for i = 1; i < nk - 1; i = i + 1 {
+        if (k[i + 1] - k[i] - step_k).abs() > tol {
+          uniform = false
+          break
+        }
+      }
+      if uniform {
+        let x_czt = Array::makei(nk, fn(i) {
+          let wt = if i == 0 || i == nk - 1 { 0.5 * step_k } else { step_k }
+          @complex.Complex::from_real(wchi[i] * wt * norm)
+        })
+        let w_czt = @complex.Complex::from_polar(1.0, -2.0 * step_k * r_step)
+        let transformed = @fft.czt(x_czt, m=nr, w=w_czt) catch { _ => [] }
+        if transformed.length() == nr {
+          let k0 = k[0]
+          for j = 0; j < nr; j = j + 1 {
+            let z = transformed[j]
+            let (re, im) = if k0 != 0.0 {
+              let ph = 2.0 * k0 * r_arr[j]
+              let c = @math.cos(ph)
+              let s = @math.sin(ph)
+              (z.re * c + z.im * s, z.im * c - z.re * s)
+            } else {
+              (z.re, z.im)
+            }
+            re_arr[j] = re
+            im_arr[j] = im
+            mag_arr[j] = (re * re + im * im).sqrt()
+          }
+          used_czt = true
+        }
+      }
     }
-    let re = s_re * norm
-    let im = s_im * norm
-    re_arr[j] = re
-    im_arr[j] = im
-    mag_arr[j] = (re * re + im * im).sqrt()
+  }
+  if !used_czt {
+    for j = 0; j < nr; j = j + 1 {
+      let r = r_arr[j]
+      let mut s_re = 0.0
+      let mut s_im = 0.0
+      for i = 0; i < nk - 1; i = i + 1 {
+        let step_k = k[i + 1] - k[i]
+        let k0 = k[i]
+        let k1 = k[i + 1]
+        let f0 = wchi[i]
+        let f1 = wchi[i + 1]
+        let p0 = 2.0 * k0 * r
+        let p1 = 2.0 * k1 * r
+        s_re += 0.5 * (f0 * @math.cos(p0) + f1 * @math.cos(p1)) * step_k
+        s_im += -0.5 * (f0 * @math.sin(p0) + f1 * @math.sin(p1)) * step_k
+      }
+      let re = s_re * norm
+      let im = s_im * norm
+      re_arr[j] = re
+      im_arr[j] = im
+      mag_arr[j] = (re * re + im * im).sqrt()
+    }
   }
   {
     r: r_arr,
@@ -757,36 +775,9 @@ fn interp_mckale_table(vals : FixedArray[Double], k : Double) -> Double {
 }
 
 ///|
-/// Atomic number lookup for common XAFS absorbers and backscatterers.
+/// Atomic number lookup via `@composition.lookup_element_property` (defaults to `26` / Fe if unknown).
 fn element_atomic_number(sym : String) -> Int32 {
-  match sym {
-    "C" => 6
-    "N" => 7
-    "O" => 8
-    "F" => 9
-    "Al" => 13
-    "Si" => 14
-    "P" => 15
-    "S" => 16
-    "Cl" => 17
-    "Ti" => 22
-    "V" => 23
-    "Cr" => 24
-    "Mn" => 25
-    "Fe" => 26
-    "Co" => 27
-    "Ni" => 28
-    "Cu" => 29
-    "Zn" => 30
-    "Zr" => 40
-    "Nb" => 41
-    "Mo" => 42
-    "Ru" => 44
-    "Rh" => 45
-    "Pd" => 46
-    "Ag" => 47
-    "Pt" => 78
-    "Au" => 79
+  @composition.lookup_element_property(sym).z catch {
     _ => 26
   }
 }

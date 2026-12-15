@@ -4,10 +4,17 @@ fn xrd_param(
   initial : Double,
   lower? : Double,
   upper? : Double,
-  fixed? : Bool = false,
+  fixed~ : Bool = false,
   scale? : Double,
 ) -> @fit.Parameter {
-  @fit.Parameter::new(name, initial, min?=lower, max?=upper, scale?, vary=!fixed)
+  @fit.Parameter::new(
+    name,
+    initial,
+    min?=lower,
+    max?=upper,
+    scale?,
+    vary=!fixed,
+  )
 }
 
 ///|
@@ -52,7 +59,11 @@ fn solve_free_parameters(
   let eff_max_iter = if n_free > 0 && options.max_evaluations > 0 {
     let q = options.max_evaluations / (2 * n_free + 1)
     let budget = if q < 1 { 1 } else { q }
-    if budget < options.max_iterations { budget } else { options.max_iterations }
+    if budget < options.max_iterations {
+      budget
+    } else {
+      options.max_iterations
+    }
   } else {
     options.max_iterations
   }

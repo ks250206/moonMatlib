@@ -8,17 +8,17 @@
 
 ///|
 /// Faraday constant `F` in `C / mol` (SI 2019 exact CODATA value).
-pub const FARADAY_C_MOL : Double = 96485.33212
+pub const FARADAY_C_MOL : Double = @units.FARADAY
 
 ///|
 /// Universal molar gas constant `R` in `J / (mol * K)` (SI 2019 exact CODATA value).
-pub const GAS_CONST_J_MOL_K : Double = 8.314462618
+pub const GAS_CONST_J_MOL_K : Double = @units.GAS_CONSTANT_R
 
 ///|
-const LN_10 : Double = 2.302585092994046
+const LN_10 : Double = @numeric.LN_10
 
 ///|
-const PI : Double = 3.141592653589793
+const PI : Double = @numeric.PI
 
 ///|
 /// Errors raised by electrochemistry data validation, parameter checks, and regression/fitting routines.
@@ -57,8 +57,8 @@ fn validate_positive_finite(
 }
 
 ///|
-/// Numerically stable two-pass centered Ordinary Least Squares linear regression `y = slope * x + intercept`.
-/// Returns `(slope, intercept, r_squared)`.
+/// Numerically stable Ordinary Least Squares linear regression `y = slope * x + intercept`
+/// via `@stats.linregress`. Returns `(slope, intercept, r_squared)`.
 fn ols_linear_fit(
   xs : Array[Double],
   ys : Array[Double],
@@ -69,52 +69,37 @@ fn ols_linear_fit(
       "linear regression requires at least 2 points with matching x and y lengths",
     )
   }
-  let mut sum_x = 0.0
-  let mut sum_y = 0.0
-  for i = 0; i < n; i = i + 1 {
-    sum_x += xs[i]
-    sum_y += ys[i]
+  if n == 2 {
+    let dx = xs[1] - xs[0]
+    if 0.5 * dx * dx <= 1.0e-30 {
+      raise FitFailed(
+        "linear regression failed: x values have zero variance (all identical)",
+      )
+    }
+    let slope = (ys[1] - ys[0]) / dx
+    let intercept = ys[0] - slope * xs[0]
+    return (slope, intercept, 1.0)
   }
-  let nf = n.to_double()
-  let mean_x = sum_x / nf
-  let mean_y = sum_y / nf
-  let mut sxx = 0.0
-  let mut sxy = 0.0
-  let mut syy = 0.0
-  for i = 0; i < n; i = i + 1 {
-    let dx = xs[i] - mean_x
-    let dy = ys[i] - mean_y
-    sxx += dx * dx
-    sxy += dx * dy
-    syy += dy * dy
+  let reg = @stats.linregress(xs, ys) catch {
+    @numeric.InvalidInput(_) =>
+      raise FitFailed(
+        "linear regression failed: x values have zero variance (all identical)",
+      )
+    err => raise FitFailed("linear regression failed: \{err}")
   }
-  if sxx <= 1.0e-30 {
-    raise FitFailed(
-      "linear regression failed: x values have zero variance (all identical)",
-    )
-  }
-  let slope = sxy / sxx
-  let intercept = mean_y - slope * mean_x
-  let mut ss_res = 0.0
-  for i = 0; i < n; i = i + 1 {
-    let resid = ys[i] - (slope * xs[i] + intercept)
-    ss_res += resid * resid
-  }
-  let r_squared = if syy <= 1.0e-30 {
+  let r_squared = if reg.r_value == 0.0 && reg.slope.abs() <= 1.0e-15 {
+    let mut ss_res = 0.0
+    for i = 0; i < n; i = i + 1 {
+      let resid = ys[i] - (reg.slope * xs[i] + reg.intercept)
+      ss_res += resid * resid
+    }
     if ss_res <= 1.0e-30 {
       1.0
     } else {
       0.0
     }
   } else {
-    let r2 = 1.0 - ss_res / syy
-    if r2 < 0.0 {
-      0.0
-    } else if r2 > 1.0 {
-      1.0
-    } else {
-      r2
-    }
+    @numeric.clamp(reg.r_value * reg.r_value, 0.0, 1.0)
   }
-  (slope, intercept, r_squared)
+  (reg.slope, reg.intercept, r_squared)
 }

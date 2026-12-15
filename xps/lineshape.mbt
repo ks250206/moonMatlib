@@ -8,15 +8,6 @@
 /// - Asymmetric GL lineshape (high-BE tail)
 
 ///|
-const LN2 : Double = 0.6931471805599453
-
-///|
-const FOUR_LN2 : Double = 2.772588722239781
-
-///|
-const INV_SQRT_PI : Double = 0.5641895835477563
-
-///|
 /// Evaluates the Faddeeva function `w(z) = exp(-z^2) * erfc(-i * z)` via `ks250206/moonScienceCore/special::wofz`.
 pub fn faddeeva(x : Double, y : Double) -> (Double, Double) {
   let yy = if y < 0.0 { -y } else { y }
@@ -43,23 +34,23 @@ pub fn erf(x : Double) -> Double {
 }
 
 ///|
-/// Area-normalized Gaussian profile with full width at half maximum `fwhm`.
+/// Area-normalized Gaussian profile with full width at half maximum `fwhm`,
+/// delegated to `@signal.gaussian`.
 pub fn gaussian(dx : Double, fwhm : Double) -> Double {
-  let c0 = 2.0 * (LN2 / @math.PI).sqrt() / fwhm
-  let u = dx / fwhm
-  c0 * @math.exp(-FOUR_LN2 * u * u)
+  let sigma = fwhm / (2.0 * (2.0 * @numeric.LN_2).sqrt())
+  @signal.gaussian(dx, 1.0, 0.0, sigma)
 }
 
 ///|
-/// Area-normalized Lorentzian profile with full width at half maximum `fwhm`.
+/// Area-normalized Lorentzian profile with full width at half maximum `fwhm`,
+/// delegated to `@signal.lorentzian`.
 pub fn lorentzian(dx : Double, fwhm : Double) -> Double {
-  let u = 2.0 * dx / fwhm
-  2.0 / (@math.PI * fwhm * (1.0 + u * u))
+  @signal.lorentzian(dx, 1.0, 0.0, 0.5 * fwhm)
 }
 
 ///|
 /// Exact area-normalized Voigt profile parameterized by Gaussian FWHM `fwhm_g`
-/// and Lorentzian FWHM `fwhm_l`.
+/// and Lorentzian FWHM `fwhm_l`, delegated to `@signal.voigt`.
 pub fn voigt_profile(dx : Double, fwhm_g : Double, fwhm_l : Double) -> Double {
   let g = if fwhm_g < 0.0 { 0.0 } else { fwhm_g }
   let l = if fwhm_l < 0.0 { 0.0 } else { fwhm_l }
@@ -72,13 +63,11 @@ pub fn voigt_profile(dx : Double, fwhm_g : Double, fwhm_l : Double) -> Double {
   if l <= 1.0e-12 {
     return gaussian(dx, g)
   }
-  // sigma = fwhm_g / (2 * sqrt(2*ln2)), gamma = fwhm_l / 2
-  // sigma * sqrt(2) = fwhm_g / (2 * sqrt(ln2))
-  let inv_s_sqrt2 = 2.0 * LN2.sqrt() / g
-  let zx = dx * inv_s_sqrt2
-  let zy = 0.5 * l * inv_s_sqrt2
-  let (w_re, _) = faddeeva(zx, zy)
-  w_re * inv_s_sqrt2 * INV_SQRT_PI
+  let sigma = g / (2.0 * (2.0 * @numeric.LN_2).sqrt())
+  let gamma = 0.5 * l
+  @signal.voigt(dx, 1.0, 0.0, sigma, gamma) catch {
+    _ => 0.0
+  }
 }
 
 ///|
@@ -88,16 +77,17 @@ pub fn voigt_fwhm(fwhm_g : Double, fwhm_l : Double) -> Double {
 }
 
 ///|
-/// CasaXPS `SGL(m)` area-normalized Sum Gaussian-Lorentzian profile (`m ∈ [0, 1]`: 0 = Gaussian, 1 = Lorentzian).
+/// CasaXPS `SGL(m)` area-normalized Sum Gaussian-Lorentzian profile (`m ∈ [0, 1]`: 0 = Gaussian, 1 = Lorentzian),
+/// delegated to `@signal.pseudo_voigt`.
 pub fn sgl_profile(dx : Double, fwhm : Double, m : Double) -> Double {
   let mix = if m < 0.0 { 0.0 } else if m > 1.0 { 1.0 } else { m }
-  mix * lorentzian(dx, fwhm) + (1.0 - mix) * gaussian(dx, fwhm)
+  @signal.pseudo_voigt(dx, 1.0, 0.0, 0.5 * fwhm, mix)
 }
 
 ///|
 fn gl_raw(u : Double, m : Double) -> Double {
   // u = dx / fwhm
-  @math.exp(-FOUR_LN2 * (1.0 - m) * u * u) / (1.0 + 4.0 * m * u * u)
+  @math.exp(-4.0 * @numeric.LN_2 * (1.0 - m) * u * u) / (1.0 + 4.0 * m * u * u)
 }
 
 ///|
@@ -105,15 +95,16 @@ fn gl_raw(u : Double, m : Double) -> Double {
 /// Faddeeva identity:
 /// `int_{-inf}^{inf} exp(-a u^2) / (1 + b u^2) du = (pi / sqrt(b)) * erfcx(sqrt(a / b))`!
 fn gl_norm_integral(m : Double) -> Double {
+  let four_ln2 = 4.0 * @numeric.LN_2
   if m <= 1.0e-12 {
-    return (@math.PI / FOUR_LN2).sqrt()
+    return (@numeric.PI / four_ln2).sqrt()
   }
   if m >= 1.0 - 1.0e-12 {
-    return 0.5 * @math.PI
+    return 0.5 * @numeric.PI
   }
-  let a = FOUR_LN2 * (1.0 - m)
+  let a = four_ln2 * (1.0 - m)
   let b = 4.0 * m
-  @math.PI / b.sqrt() * erfcx((a / b).sqrt())
+  @numeric.PI / b.sqrt() * erfcx((a / b).sqrt())
 }
 
 ///|
@@ -127,7 +118,8 @@ pub fn gl_profile(dx : Double, fwhm : Double, m : Double) -> Double {
 
 ///|
 /// Doniach-Sunjic (1970) asymmetric metallic lineshape (unconvolved, peak height normalized
-/// at `dx = 0` when `alpha = 0` to match unit-area Lorentzian scaling `2 / (pi * fwhm)`).
+/// at `dx = 0` when `alpha = 0` to match unit-area Lorentzian scaling `2 / (pi * fwhm)`),
+/// delegated to `@signal.doniach_sunjic`.
 /// `dx = BE - BE_0`: positive `dx` is the higher binding-energy side where the metallic tail extends.
 /// `alpha ∈ [0, 0.5)` is the singularity index (`alpha = 0` recovers exact unit-area Lorentzian).
 pub fn doniach_sunjic_raw(
@@ -141,14 +133,11 @@ pub fn doniach_sunjic_raw(
     return 0.0
   }
   // On a binding-energy axis (dx = BE - BE_0), the metallic electron-hole pair tail extends
-  // toward higher binding energy (dx > 0, lower kinetic energy), so the phase uses -atan2(dx, gamma).
-  let arg = 0.5 * @math.PI * a - (1.0 - a) * @math.atan2(dx, gamma)
-  let r2 = dx * dx + gamma * gamma
-  // At alpha = 0: cos(atan(dx/g)) / sqrt(dx^2 + g^2) = g / (dx^2 + g^2) = pi * L(dx, 2g)
-  // Scale by (gamma^{-alpha} / pi) so alpha = 0 is exact unit-area Lorentzian and amplitude stays smooth in alpha.
-  let num = @math.cos(arg) * @math.pow(gamma, -a)
-  let den = @math.PI * @math.pow(r2, 0.5 * (1.0 - a))
-  let v = num / den
+  // toward higher binding energy (dx > 0, lower kinetic energy), so pass -dx into
+  // @signal.doniach_sunjic (whose phase uses +atan2(x - center, gamma)).
+  // Scale by (gamma^{-a} / pi) so alpha = 0 is exact unit-area Lorentzian and amplitude stays smooth in alpha.
+  let amp = @math.pow(gamma, -a) / @numeric.PI
+  let v = @signal.doniach_sunjic(-dx, amp, 0.0, gamma, a)
   if v > 0.0 {
     v
   } else {
@@ -195,10 +184,10 @@ pub fn doniach_sunjic_voigt(
   if l <= 1.0e-12 {
     return gaussian(dx, g)
   }
-  let sigma = g / (2.0 * (2.0 * LN2).sqrt())
+  let sigma = g / (2.0 * (2.0 * @numeric.LN_2).sqrt())
   let gamma = 0.5 * l
   let inv_2sigma2 = 0.5 / (sigma * sigma)
-  let gauss_norm = INV_SQRT_PI / (2.0.sqrt() * sigma)
+  let gauss_norm = 1.0 / (@numeric.SQRT_PI * @numeric.SQRT_2 * sigma)
   let t_lo = -9.0 * sigma
   let t_hi = 9.0 * sigma
   // Build graded breakpoints resolving both Gaussian scale (sigma around 0) and

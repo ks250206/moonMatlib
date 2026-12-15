@@ -53,26 +53,6 @@ fn trim_ascii(s : String) -> String {
 }
 
 ///|
-fn split_delimited_fields(line : String) -> Array[String] {
-  let out : Array[String] = []
-  let cur = StringBuilder()
-  for ch in line {
-    if ch == ' ' || ch == '\t' || ch == ',' || ch == ';' {
-      if !cur.is_empty() {
-        out.push(cur.to_string())
-        cur.reset()
-      }
-    } else {
-      cur.write_char(ch)
-    }
-  }
-  if !cur.is_empty() {
-    out.push(cur.to_string())
-  }
-  out
-}
-
-///|
 fn try_parse_double(s : String) -> Double? {
   let v = @string.parse_double(s) catch { _ => return None }
   if v.is_nan() || v.is_inf() {
@@ -157,29 +137,7 @@ pub fn parse_xps_xy(
   text : String,
   source~ : XpsSource = AlKa,
 ) -> XpsSpectrum raise XpsError {
-  let lines = split_lines(text)
-  let be : Array[Double] = []
-  let iy : Array[Double] = []
-  for line in lines {
-    let fields = split_delimited_fields(line)
-    if fields.length() < 2 {
-      continue
-    }
-    let f0 = fields[0]
-    if f0.has_prefix("#") ||
-      f0.has_prefix("!") ||
-      f0.has_prefix(";") ||
-      f0.has_prefix("//") {
-      continue
-    }
-    match (try_parse_double(fields[0]), try_parse_double(fields[1])) {
-      (Some(x), Some(y)) => {
-        be.push(x)
-        iy.push(y)
-      }
-      _ => continue
-    }
-  }
+  let (be, iy) = @io.parse_xy_columns(text) catch { _ => ([], []) }
   XpsSpectrum::new(be, iy, source~)
 }
 

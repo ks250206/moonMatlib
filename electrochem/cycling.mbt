@@ -120,10 +120,8 @@ fn integrate_half_cycle(
   if cap <= 1.0e-15 {
     raise InvalidData("\{label} half-cycle has zero net capacity span")
   }
-  let mut signed_energy = 0.0
-  for i = 0; i < n - 1; i = i + 1 {
-    let dq = q[i + 1] - q[i]
-    signed_energy += 0.5 * (v[i] + v[i + 1]) * dq
+  let signed_energy = @numeric.trapz(v, q) catch {
+    err => raise InvalidData("\{label} half-cycle integration failed: \{err}")
   }
   let sign = if net_dq >= 0.0 { 1.0 } else { -1.0 }
   let energy_wh_kg = sign * signed_energy

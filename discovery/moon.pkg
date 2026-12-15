@@ -2,12 +2,12 @@ import {
   "ks250206/moonMatlib/composition",
   "ks250206/moonMatlib/crystal",
   "ks250206/moonScienceCore/bayes",
-  "ks250206/moonScienceCore/linalg",
   "ks250206/moonScienceCore/matrix",
   "ks250206/moonScienceCore/stats",
   "moonbitlang/core/math",
 }
 
 import {
+  "ks250206/moonScienceCore/linalg",
   "moonbitlang/core/bench",
 } for "test"

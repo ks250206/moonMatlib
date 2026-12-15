@@ -92,14 +92,15 @@ pub fn XafsSpectrum::from_fluorescence(
 }
 
 ///|
-/// Linearly interpolates `ys` evaluated on sorted grid `xs` at query `x`.
+/// Linearly interpolates `ys` evaluated on sorted grid `xs` at query `x` (clamped at boundaries),
+/// delegating interior queries to `@interpolate.interp1d_linear`.
 pub fn interp_linear(
   xs : Array[Double],
   ys : Array[Double],
   x : Double,
 ) -> Double {
   let n = xs.length()
-  if n == 0 {
+  if n == 0 || ys.length() < n {
     return 0.0
   }
   if x <= xs[0] {
@@ -108,96 +109,52 @@ pub fn interp_linear(
   if x >= xs[n - 1] {
     return ys[n - 1]
   }
-  let mut lo = 0
-  let mut hi = n - 1
-  while hi - lo > 1 {
-    let mid = (lo + hi) / 2
-    if xs[mid] <= x {
-      lo = mid
-    } else {
-      hi = mid
+  @interpolate.interp1d_linear(xs, ys, x) catch {
+    _ => {
+      let mut lo = 0
+      let mut hi = n - 1
+      while hi - lo > 1 {
+        let mid = (lo + hi) / 2
+        if xs[mid] <= x {
+          lo = mid
+        } else {
+          hi = mid
+        }
+      }
+      let dx = xs[hi] - xs[lo]
+      if dx.abs() < 1.0e-15 {
+        ys[lo]
+      } else {
+        let t = (x - xs[lo]) / dx
+        ys[lo] + t * (ys[hi] - ys[lo])
+      }
     }
   }
-  let dx = xs[hi] - xs[lo]
-  if dx.abs() < 1.0e-15 {
-    ys[lo]
-  } else {
-    let t = (x - xs[lo]) / dx
-    ys[lo] + t * (ys[hi] - ys[lo])
-  }
-}
-
-///|
-/// Solves a 3x3 linear system for the linear coefficient `c1` of a local quadratic
-/// least-squares fit `p(u) = c0 + c1*u + c2*u^2` (generalized 5-point Savitzky-Golay
-/// first derivative supporting both uniform and non-uniform energy grids).
-fn savgol5_deriv1(
-  es : Array[Double],
-  ys : Array[Double],
-  center : Int32,
-) -> Double? {
-  let e0 = es[center]
-  // Scale u by local half-span for numerical conditioning
-  let span = 0.5 * (es[center + 2] - es[center - 2])
-  if span <= 1.0e-12 {
-    return None
-  }
-  let mut s0 = 0.0
-  let mut s1 = 0.0
-  let mut s2 = 0.0
-  let mut s3 = 0.0
-  let mut s4 = 0.0
-  let mut r0 = 0.0
-  let mut r1 = 0.0
-  let mut r2 = 0.0
-  for k = -2; k <= 2; k = k + 1 {
-    let u = (es[center + k] - e0) / span
-    let u2 = u * u
-    let y = ys[center + k]
-    s0 += 1.0
-    s1 += u
-    s2 += u2
-    s3 += u2 * u
-    s4 += u2 * u2
-    r0 += y
-    r1 += u * y
-    r2 += u2 * y
-  }
-  // 3x3 determinant of [[s0, s1, s2], [s1, s2, s3], [s2, s3, s4]]
-  let det = s0 * (s2 * s4 - s3 * s3) -
-    s1 * (s1 * s4 - s2 * s3) +
-    s2 * (s1 * s3 - s2 * s2)
-  if det.abs() <= 1.0e-15 {
-    return None
-  }
-  // Cramer's rule for c1 (column 1 replaced by [r0, r1, r2])
-  let det1 = s0 * (r1 * s4 - s3 * r2) -
-    r0 * (s1 * s4 - s2 * s3) +
-    s2 * (s1 * r2 - r1 * s2)
-  Some(det1 / (det * span))
 }
 
 ///|
 /// Automatically locates the absorption edge energy `E0` (eV) at the maximum of the
-/// 5-point Savitzky-Golay smoothed first derivative `dmu/dE` (handling both uniform
-/// and non-uniform synchrotron energy grids).
+/// 5-point Savitzky-Golay smoothed first derivative `dmu/dE` via `@signal.savgol_filter_xy`
+/// (handling both uniform and non-uniform synchrotron energy grids).
 pub fn find_e0(spec : XafsSpectrum) -> Double {
   let n = spec.energy.length()
   let mut best_e = spec.energy[n / 2]
   let mut best_d = -1.0e30
   if n >= 5 {
-    for i = 2; i < n - 2; i = i + 1 {
-      match savgol5_deriv1(spec.energy, spec.mu, i) {
-        Some(d1) =>
-          if d1 > best_d {
-            best_d = d1
-            best_e = spec.energy[i]
-          }
-        None => ()
-      }
+    let derivs = @signal.savgol_filter_xy(spec.energy, spec.mu, 5, 2, deriv=1) catch {
+      _ => []
     }
-    if best_d > -1.0e29 {
-      return best_e
+    if derivs.length() == n {
+      for i = 2; i < n - 2; i = i + 1 {
+        let d1 = derivs[i]
+        if !d1.is_nan() && !d1.is_inf() && d1 > best_d {
+          best_d = d1
+          best_e = spec.energy[i]
+        }
+      }
+      if best_d > -1.0e29 {
+        return best_e
+      }
     }
   }
   for i = 1; i < n - 1; i = i + 1 {
@@ -215,7 +172,7 @@ pub fn find_e0(spec : XafsSpectrum) -> Double {
 }
 
 ///|
-/// Fits a polynomial `sum_{p=0}^{deg} c_p * (x - x0)^p` via least squares (`@linalg.lstsq`).
+/// Fits a centered polynomial `sum_{p=0}^{deg} c_p * (x - x0)^p` via `@roots.poly_fit`.
 fn fit_poly_centered(
   xs : Array[Double],
   ys : Array[Double],
@@ -229,22 +186,10 @@ fn fit_poly_centered(
       "need at least \{m} points for degree-\{degree} polynomial fit, got \{n}",
     )
   }
-  let a_data : Array[Double] = Array::make(n * m, 0.0)
-  for i = 0; i < n; i = i + 1 {
-    let u = xs[i] - x0
-    let mut up = 1.0
-    for j = 0; j < m; j = j + 1 {
-      a_data[i * m + j] = up
-      up *= u
-    }
-  }
-  let a_mat = @matrix.Matrix::new(n, m, a_data) catch {
-    _ => raise FitFailed("polynomial least-squares matrix build failed")
-  }
-  let sol = @linalg.lstsq(a_mat, ys) catch {
+  let shifted = Array::makei(n, fn(i) { xs[i] - x0 })
+  @roots.poly_fit(shifted, ys, degree) catch {
     _ => raise FitFailed("polynomial least-squares fit failed")
   }
-  sol.x
 }
 
 ///|
@@ -253,14 +198,7 @@ fn eval_poly_centered(
   x : Double,
   x0 : Double,
 ) -> Double {
-  let u = x - x0
-  let mut acc = 0.0
-  let mut up = 1.0
-  for c in coeffs {
-    acc += c * up
-    up *= u
-  }
-  acc
+  @roots.poly_eval(coeffs, x - x0)
 }
 
 ///|
@@ -431,62 +369,14 @@ pub struct XanesLcfResult {
 }
 
 ///|
-/// Inverts a small `k x k` matrix via Gauss-Jordan elimination with partial pivoting.
+/// Inverts a small `k x k` matrix via `@linalg.inv`.
 fn invert_small_matrix(a : Array[Double], k : Int32) -> Array[Double]? {
   if k <= 0 {
     return Some([])
   }
-  let aug : Array[Double] = Array::make(k * 2 * k, 0.0)
-  for i = 0; i < k; i = i + 1 {
-    for j = 0; j < k; j = j + 1 {
-      aug[i * 2 * k + j] = a[i * k + j]
-    }
-    aug[i * 2 * k + k + i] = 1.0
-  }
-  for col = 0; col < k; col = col + 1 {
-    let mut piv = col
-    let mut max_v = aug[col * 2 * k + col].abs()
-    for row = col + 1; row < k; row = row + 1 {
-      let v = aug[row * 2 * k + col].abs()
-      if v > max_v {
-        max_v = v
-        piv = row
-      }
-    }
-    if max_v < 1.0e-18 {
-      return None
-    }
-    if piv != col {
-      for c = 0; c < 2 * k; c = c + 1 {
-        let tmp = aug[col * 2 * k + c]
-        aug[col * 2 * k + c] = aug[piv * 2 * k + c]
-        aug[piv * 2 * k + c] = tmp
-      }
-    }
-    let diag = aug[col * 2 * k + col]
-    for c = 0; c < 2 * k; c = c + 1 {
-      aug[col * 2 * k + c] = aug[col * 2 * k + c] / diag
-    }
-    for row = 0; row < k; row = row + 1 {
-      if row == col {
-        continue
-      }
-      let factor = aug[row * 2 * k + col]
-      if factor != 0.0 {
-        for c = 0; c < 2 * k; c = c + 1 {
-          aug[row * 2 * k + c] = aug[row * 2 * k + c] -
-            factor * aug[col * 2 * k + c]
-        }
-      }
-    }
-  }
-  let inv : Array[Double] = Array::make(k * k, 0.0)
-  for i = 0; i < k; i = i + 1 {
-    for j = 0; j < k; j = j + 1 {
-      inv[i * k + j] = aug[i * 2 * k + k + j]
-    }
-  }
-  Some(inv)
+  let mat = @matrix.Matrix::new(k, k, a) catch { _ => return None }
+  let inv = @linalg.inv(mat) catch { _ => return None }
+  Some(Array::makei(k * k, fn(idx) { inv.data[idx] }))
 }
 
 ///|

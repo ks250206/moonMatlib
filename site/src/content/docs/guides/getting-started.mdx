@@ -5,9 +5,9 @@ description: Set up moonMatlib in 5 minutes, choose the right package for your d
 
 import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
-`moonMatlib` v0.2.0 is a pure MoonBit materials science library comprising **19 composable packages** spanning chemical composition & descriptors, N-D phase diagrams & Pourbaix/Ellingham thermodynamics, crystallography, powder & epitaxial diffraction, reflectometry, electron diffraction, photoelectron/X-ray/vibrational spectroscopy, optics/TMM, impedance & battery/electrocatalysis electrochemistry, TGA/DSC thermal analysis, elasticity & tensile mechanics, BET/BJH gas sorption, scanning probe & electron microscopy, Bayesian materials discovery, and publication-grade Nature/ACS plotting.
+`moonMatlib` v0.3.0 is a pure MoonBit materials science library comprising **19 composable packages** spanning chemical composition & descriptors, N-D phase diagrams & Pourbaix/Ellingham thermodynamics, crystallography, powder & epitaxial diffraction, reflectometry, electron diffraction, photoelectron/X-ray/vibrational spectroscopy, optics/TMM, impedance & battery/electrocatalysis electrochemistry, TGA/DSC thermal analysis, elasticity & tensile mechanics, BET/BJH gas sorption, scanning probe & electron microscopy, Bayesian materials discovery, and publication-grade Nature/ACS plotting.
 
-Because every numerical solver (powered by `ks250206/moonScienceCore@0.3.1`), space-group engine, image decoder, and vector/raster figure exporter is written in pure MoonBit with **zero mandatory C FFI**, the exact same analysis code compiles cleanly to **Wasm-GC**, **Wasm (linear)**, **JavaScript**, and **Native** binaries.
+Because every numerical solver (powered by `ks250206/moonScienceCore@0.4.0`), space-group engine, image decoder, and vector/raster figure exporter is written in pure MoonBit with **zero mandatory C FFI**, the exact same analysis code compiles cleanly to **Wasm-GC**, **Wasm (linear)**, **JavaScript**, and **Native** binaries.
 
 ## 5-Minute Setup
 
@@ -29,7 +29,7 @@ Because every numerical solver (powered by `ks250206/moonScienceCore@0.3.1`), sp
    preferred_target = "wasm-gc"
 
    import {
-     "ks250206/moonMatlib@0.2.0",
+     "ks250206/moonMatlib@0.3.0",
    }
    ```
 
@@ -59,7 +59,7 @@ Because every numerical solver (powered by `ks250206/moonScienceCore@0.3.1`), sp
 
    ```moonbit
    fn main {
-     println("moonMatlib version: \{@moonMatlib.version()}") // 0.2.0
+     println("moonMatlib version: \{@moonMatlib.version()}") // 0.3.0
    }
    ```
 
@@ -97,7 +97,7 @@ Start from the experimental file or physical problem you have in front of you:
 
 ## Target & OS Support
 
-`moonMatlib` v0.2.0 compiles cleanly across all MoonBit backends (`wasm-gc` is the module's `preferred_target`) and runs natively on **Linux (x86\_64 / arm64)**, **macOS (Apple Silicon / Intel)**, and **Windows (x86\_64)** with zero C FFI.
+`moonMatlib` v0.3.0 compiles cleanly across all MoonBit backends (`wasm-gc` is the module's `preferred_target`) and runs natively on **Linux (x86\_64 / arm64)**, **macOS (Apple Silicon / Intel)**, and **Windows (x86\_64)** with zero C FFI.
 
 | Package | `wasm-gc` | `wasm` (linear) | `js` | `native` (Linux / macOS / Windows) | Notes |
 | :--- | :---: | :---: | :---: | :---: | :--- |

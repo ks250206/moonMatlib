@@ -397,7 +397,8 @@ priv struct DepthPrim {
 
 ///|
 /// Computes outward-oriented convex hull triangular faces `(i, j, k)` for a set of ligand
-/// vertices around `center`.
+/// vertices around `center` via `@spatial.convex_hull_3d`, falling back to planar polygon
+/// fan triangulation for coplanar coordination geometries (e.g. square-planar CuO4/PtCl4).
 fn polyhedron_hull_faces(
   center : @crystal.Vec3,
   verts : Array[@crystal.Vec3],
@@ -407,37 +408,112 @@ fn polyhedron_hull_faces(
   if n < 4 {
     return faces
   }
+  let hull = @spatial.convex_hull_3d(verts) catch {
+    _ => return coplanar_polygon_faces(center, verts)
+  }
+  for f in hull.faces {
+    let (i, j, k) = f
+    let e1 = verts[j] - verts[i]
+    let e2 = verts[k] - verts[i]
+    let mut norm = e1.cross(e2)
+    let n_len = norm.norm()
+    if n_len < 1.0e-5 {
+      continue
+    }
+    norm = norm.scale(1.0 / n_len)
+    // Orient normal outward away from center
+    let to_v = verts[i] - center
+    if norm.dot(to_v) < 0.0 {
+      norm = -norm
+    }
+    faces.push((i, j, k, norm))
+  }
+  faces
+}
+
+///|
+/// Triangulates a coplanar coordination polygon (such as a square-planar ligand shell)
+/// by ordering vertices cyclically around their centroid in the best-fit ligand plane.
+fn coplanar_polygon_faces(
+  center : @crystal.Vec3,
+  verts : Array[@crystal.Vec3],
+) -> Array[(Int32, Int32, Int32, @crystal.Vec3)] {
+  let n = verts.length()
+  let faces : Array[(Int32, Int32, Int32, @crystal.Vec3)] = []
+  if n < 3 {
+    return faces
+  }
+  let mut cx = 0.0
+  let mut cy = 0.0
+  let mut cz = 0.0
   for i = 0; i < n; i = i + 1 {
+    cx = cx + verts[i].x
+    cy = cy + verts[i].y
+    cz = cz + verts[i].z
+  }
+  let inv_n = 1.0 / n.to_double()
+  let centroid = @crystal.Vec3::new(cx * inv_n, cy * inv_n, cz * inv_n)
+  let mut plane_n : @crystal.Vec3? = None
+  for i = 0; i < n && plane_n is None; i = i + 1 {
+    let di = verts[i] - centroid
+    if di.norm() < 1.0e-5 {
+      continue
+    }
     for j = i + 1; j < n; j = j + 1 {
-      for k = j + 1; k < n; k = k + 1 {
-        let e1 = verts[j] - verts[i]
-        let e2 = verts[k] - verts[i]
-        let mut norm = e1.cross(e2)
-        let n_len = norm.norm()
-        if n_len < 1.0e-5 {
-          continue
-        }
-        norm = norm.scale(1.0 / n_len)
-        // Orient normal outward away from center
-        let to_v = verts[i] - center
-        if norm.dot(to_v) < 0.0 {
-          norm = -norm
-        }
-        let d_plane = norm.dot(verts[i])
-        let mut is_hull = true
-        for m = 0; m < n; m = m + 1 {
-          if m == i || m == j || m == k {
-            continue
-          }
-          if norm.dot(verts[m]) > d_plane + 1.0e-3 {
-            is_hull = false
-            break
-          }
-        }
-        if is_hull {
-          faces.push((i, j, k, norm))
-        }
+      let cr = di.cross(verts[j] - centroid)
+      let clen = cr.norm()
+      if clen >= 1.0e-5 {
+        plane_n = Some(cr.scale(1.0 / clen))
+        break
       }
+    }
+  }
+  let n_hat = match plane_n {
+    Some(v) => v
+    None => return faces
+  }
+  // Reject non-coplanar point sets if @spatial.convex_hull_3d failed for another reason.
+  for i = 0; i < n; i = i + 1 {
+    let dist = (verts[i] - centroid).dot(n_hat).abs()
+    if dist > 1.0e-2 {
+      return faces
+    }
+  }
+  // Build an orthonormal basis (u_hat, v_hat) in the ligand plane.
+  let mut u_hat : @crystal.Vec3? = None
+  for i = 0; i < n; i = i + 1 {
+    let d = verts[i] - centroid
+    let proj = d - n_hat.scale(d.dot(n_hat))
+    let plen = proj.norm()
+    if plen >= 1.0e-5 {
+      u_hat = Some(proj.scale(1.0 / plen))
+      break
+    }
+  }
+  let u_vec = match u_hat {
+    Some(v) => v
+    None => return faces
+  }
+  let v_vec = n_hat.cross(u_vec)
+  let indexed : Array[(Int32, Double)] = []
+  for i = 0; i < n; i = i + 1 {
+    let d = verts[i] - centroid
+    let angle = @math.atan2(d.dot(v_vec), d.dot(u_vec))
+    indexed.push((i, angle))
+  }
+  indexed.sort_by(fn(a, b) { a.1.compare(b.1) })
+  let mut face_n = n_hat
+  let to_plane = centroid - center
+  if face_n.dot(to_plane) < -1.0e-6 {
+    face_n = -face_n
+  }
+  let v0 = indexed[0].0
+  for m = 1; m + 1 < n; m = m + 1 {
+    let vi = indexed[m].0
+    let vj = indexed[m + 1].0
+    let area2 = (verts[vi] - verts[v0]).cross(verts[vj] - verts[v0]).norm()
+    if area2 >= 1.0e-5 {
+      faces.push((v0, vi, vj, face_n))
     }
   }
   faces

@@ -304,7 +304,25 @@ fn build_solution_grid() -> Array[Double] {
 }
 
 ///|
-/// Solves `G'(x) = slope` on strictly convex interval `[lo, hi]` where `G''(x) > 0`.
+/// Unchecked mixing Gibbs energy `G_mix(x, T)` in J/mol for validated `temp_k > 0` and `x in [0, 1]`.
+fn mixing_gibbs_internal(
+  model : RedlichKisterModel,
+  x : Double,
+  temp_k : Double,
+) -> Double {
+  let g_id = if x <= 0.0 || x >= 1.0 {
+    0.0
+  } else {
+    GAS_CONST_J_MOL_K *
+    temp_k *
+    (x * @math.ln(x) + (1.0 - x) * @math.ln(1.0 - x))
+  }
+  g_id + model.excess_gibbs_j_mol(x, temp_k)
+}
+
+///|
+/// Solves `G'(x) = slope` on strictly convex interval `[lo, hi]` where `G''(x) > 0`
+/// using `@roots.brentq` with clean endpoint bracketing and midpoint fallback.
 fn solve_slope_on_convex_branch(
   model : RedlichKisterModel,
   temp_k : Double,
@@ -312,26 +330,23 @@ fn solve_slope_on_convex_branch(
   lo_bound : Double,
   hi_bound : Double,
 ) -> Double {
-  let mut lo = lo_bound
-  let mut hi = hi_bound
-  for _iter = 0; _iter < 100; _iter = _iter + 1 {
-    let mid = 0.5 * (lo + hi)
-    if hi - lo <= 1.0e-14 * (1.0 + mid) {
-      return mid
-    }
-    let g1 = dg_dx_j_mol(model, mid, temp_k)
-    if g1 < slope {
-      lo = mid
-    } else {
-      hi = mid
-    }
+  let f = fn(x : Double) -> Double { dg_dx_j_mol(model, x, temp_k) - slope }
+  if f(lo_bound) >= 0.0 {
+    return lo_bound
   }
-  0.5 * (lo + hi)
+  if f(hi_bound) <= 0.0 {
+    return hi_bound
+  }
+  let res = @roots.brentq(f, lo_bound, hi_bound, tol=1.0e-14, max_iter=100) catch {
+    _ => return 0.5 * (lo_bound + hi_bound)
+  }
+  @numeric.clamp(res.root, lo_bound, hi_bound)
 }
 
 ///|
-/// Finds common-tangent binodal roots via 1D strictly monotonic slope bisection
-/// across the left `(left_bound, spin_x1)` and right `(spin_x2, right_bound)` convex branches.
+/// Finds common-tangent binodal roots via 1D strictly monotonic slope root-finding
+/// (`@roots.brentq`) across the left `(left_bound, spin_x1)` and right
+/// `(spin_x2, right_bound)` convex branches.
 fn solve_binodal_via_slope_bisection(
   model : RedlichKisterModel,
   temp_k : Double,
@@ -339,7 +354,7 @@ fn solve_binodal_via_slope_bisection(
   spin_x2 : Double,
   left_bound~ : Double = 1.0e-15,
   right_bound~ : Double = 1.0 - 1.0e-15,
-) -> (Double, Double) raise ThermoError {
+) -> (Double, Double) {
   let mut m_lo = dg_dx_j_mol(model, spin_x2, temp_k)
   let mut m_hi = dg_dx_j_mol(model, spin_x1, temp_k)
   if m_lo > m_hi {
@@ -347,36 +362,51 @@ fn solve_binodal_via_slope_bisection(
     m_lo = m_hi
     m_hi = tmp
   }
-  let mut x1 = 0.5 * (left_bound + spin_x1)
-  let mut x2 = 0.5 * (spin_x2 + right_bound)
-  for _iter = 0; _iter < 100; _iter = _iter + 1 {
-    let m_mid = 0.5 * (m_lo + m_hi)
-    x1 = solve_slope_on_convex_branch(model, temp_k, m_mid, left_bound, spin_x1)
-    x2 = solve_slope_on_convex_branch(
-      model, temp_k, m_mid, spin_x2, right_bound,
+  let phi = fn(m : Double) -> Double {
+    let x1 = solve_slope_on_convex_branch(model, temp_k, m, left_bound, spin_x1)
+    let x2 = solve_slope_on_convex_branch(
+      model, temp_k, m, spin_x2, right_bound,
     )
-    let g1 = model.mixing_gibbs_j_mol(x1, temp_k)
-    let g2 = model.mixing_gibbs_j_mol(x2, temp_k)
-    let mu_a1 = g1 - x1 * m_mid
-    let mu_a2 = g2 - x2 * m_mid
-    let phi = mu_a1 - mu_a2
-    if phi.abs() <= 1.0e-11 * (1.0 + g1.abs() + g2.abs()) ||
-      m_hi - m_lo <= 1.0e-13 * (1.0 + m_mid.abs()) {
-      break
-    }
+    let g1 = mixing_gibbs_internal(model, x1, temp_k)
+    let g2 = mixing_gibbs_internal(model, x2, temp_k)
     // dPhi/dm = x2 - x1 > 0 => Phi is strictly increasing in m.
-    if phi < 0.0 {
-      m_lo = m_mid
-    } else {
-      m_hi = m_mid
-    }
+    g1 - x1 * m - (g2 - x2 * m)
   }
+  let phi_lo = phi(m_lo)
+  let phi_hi = phi(m_hi)
+  let m_star = if phi_lo >= 0.0 {
+    m_lo
+  } else if phi_hi <= 0.0 {
+    m_hi
+  } else {
+    let tol = 1.0e-13 * (1.0 + m_lo.abs() + m_hi.abs())
+    let res = @roots.brentq(phi, m_lo, m_hi, tol~, max_iter=100) catch {
+      _ => {
+        let m_mid = 0.5 * (m_lo + m_hi)
+        let x1 = solve_slope_on_convex_branch(
+          model, temp_k, m_mid, left_bound, spin_x1,
+        )
+        let x2 = solve_slope_on_convex_branch(
+          model, temp_k, m_mid, spin_x2, right_bound,
+        )
+        return (x1, x2)
+      }
+    }
+    res.root
+  }
+  let x1 = solve_slope_on_convex_branch(
+    model, temp_k, m_star, left_bound, spin_x1,
+  )
+  let x2 = solve_slope_on_convex_branch(
+    model, temp_k, m_star, spin_x2, right_bound,
+  )
   (x1, x2)
 }
 
 ///|
-/// Refines binodal pair `(x1, x2)` using exact analytical 2D damped Newton on the
-/// common-tangent equations `G'(x1) = G'(x2)` and `mu_A(x1) = mu_A(x2)`.
+/// Refines binodal pair `(x1, x2)` using `@roots.newton_system` with the exact
+/// analytical 2x2 Jacobian on the common-tangent equations
+/// `G'(x1) = G'(x2)` and `mu_A(x1) = mu_A(x2)`.
 fn refine_binodal_newton(
   model : RedlichKisterModel,
   temp_k : Double,
@@ -387,63 +417,79 @@ fn refine_binodal_newton(
   left_bound~ : Double = 1.0e-15,
   right_bound~ : Double = 1.0 - 1.0e-15,
 ) -> (Double, Double, Bool) raise ThermoError {
-  let mut x1 = x1_init
-  let mut x2 = x2_init
+  let lo1 = if left_bound > 1.0e-15 { left_bound } else { 1.0e-15 }
+  let hi2 = if right_bound < 1.0 - 1.0e-15 {
+    right_bound
+  } else {
+    1.0 - 1.0e-15
+  }
+  if !(lo1 < spin_x1 && spin_x1 < spin_x2 && spin_x2 < hi2) {
+    return (x1_init, x2_init, false)
+  }
+  let x1_0 = if x1_init > lo1 && x1_init < spin_x1 {
+    x1_init
+  } else {
+    0.5 * (lo1 + spin_x1)
+  }
+  let x2_0 = if x2_init > spin_x2 && x2_init < hi2 {
+    x2_init
+  } else {
+    0.5 * (spin_x2 + hi2)
+  }
   let scale = 1.0 + GAS_CONST_J_MOL_K * temp_k
-  for _iter = 0; _iter < 60; _iter = _iter + 1 {
-    let g1 = model.mixing_gibbs_j_mol(x1, temp_k)
-    let g2 = model.mixing_gibbs_j_mol(x2, temp_k)
+  let inv_scale = 1.0 / scale
+  let f = fn(v : Array[Double]) -> Array[Double] {
+    let x1 = v[0]
+    let x2 = v[1]
+    if !(x1 > lo1 && x1 < spin_x1 && x2 > spin_x2 && x2 < hi2) {
+      return [1.0e100, 1.0e100]
+    }
+    let g1 = mixing_gibbs_internal(model, x1, temp_k)
+    let g2 = mixing_gibbs_internal(model, x2, temp_k)
     let gp1 = dg_dx_j_mol(model, x1, temp_k)
     let gp2 = dg_dx_j_mol(model, x2, temp_k)
-    let gpp1 = d2g_dx2_internal(model, x1, temp_k)
-    let gpp2 = d2g_dx2_internal(model, x2, temp_k)
-    let f1 = gp1 - gp2
-    let f2 = g1 - x1 * gp1 - (g2 - x2 * gp2)
-    if f1.abs() <= 1.0e-11 * scale && f2.abs() <= 1.0e-11 * scale {
-      return (x1, x2, true)
-    }
-    if gpp1 <= 1.0e-14 || gpp2 <= 1.0e-14 || x2 - x1 <= 1.0e-14 {
-      return (x1, x2, false)
-    }
-    let dx1 = -(g1 - g2 + (x2 - x1) * gp1) / ((x2 - x1) * gpp1)
-    let dx2 = -(g1 - g2 + (x2 - x1) * gp2) / ((x2 - x1) * gpp2)
-    let merit0 = f1 * f1 + f2 * f2
-    let mut alpha = 1.0
-    let mut accepted = false
-    for _bt = 0; _bt < 30; _bt = _bt + 1 {
-      let nx1 = x1 + alpha * dx1
-      let nx2 = x2 + alpha * dx2
-      if nx1 > left_bound && nx1 < spin_x1 && nx2 > spin_x2 && nx2 < right_bound {
-        let ng1 = model.mixing_gibbs_j_mol(nx1, temp_k)
-        let ng2 = model.mixing_gibbs_j_mol(nx2, temp_k)
-        let ngp1 = dg_dx_j_mol(model, nx1, temp_k)
-        let ngp2 = dg_dx_j_mol(model, nx2, temp_k)
-        let nf1 = ngp1 - ngp2
-        let nf2 = ng1 - nx1 * ngp1 - (ng2 - nx2 * ngp2)
-        if nf1 * nf1 + nf2 * nf2 < merit0 ||
-          (nf1.abs() <= 1.0e-11 * scale && nf2.abs() <= 1.0e-11 * scale) {
-          x1 = nx1
-          x2 = nx2
-          accepted = true
-          break
-        }
-      }
-      alpha = alpha * 0.5
-    }
-    if !accepted {
-      return (x1, x2, false)
-    }
-    if dx1.abs() * alpha <= 1.0e-14 && dx2.abs() * alpha <= 1.0e-14 {
-      let fg1 = model.mixing_gibbs_j_mol(x1, temp_k)
-      let fg2 = model.mixing_gibbs_j_mol(x2, temp_k)
-      let fgp1 = dg_dx_j_mol(model, x1, temp_k)
-      let fgp2 = dg_dx_j_mol(model, x2, temp_k)
-      let ok = (fgp1 - fgp2).abs() <= 1.0e-9 * scale &&
-        (fg1 - x1 * fgp1 - (fg2 - x2 * fgp2)).abs() <= 1.0e-9 * scale
-      return (x1, x2, ok)
+    let f1 = (gp1 - gp2) * inv_scale
+    let f2 = (g1 - x1 * gp1 - (g2 - x2 * gp2)) * inv_scale
+    [f1, f2]
+  }
+  let jac = fn(v : Array[Double]) -> @matrix.Matrix {
+    let x1 = @numeric.clamp(v[0], lo1, spin_x1)
+    let x2 = @numeric.clamp(v[1], spin_x2, hi2)
+    let gpp1 = d2g_dx2_internal(model, x1, temp_k) * inv_scale
+    let gpp2 = d2g_dx2_internal(model, x2, temp_k) * inv_scale
+    @matrix.Matrix::from_rows([[gpp1, -gpp2], [-x1 * gpp1, x2 * gpp2]]) catch {
+      _ => @matrix.Matrix::diag([1.0, 1.0])
     }
   }
-  (x1, x2, false)
+  let res = @roots.newton_system(
+    f,
+    [x1_0, x2_0],
+    jac~,
+    tol=1.0e-11,
+    max_iter=60,
+  ) catch {
+    _ => return (x1_0, x2_0, false)
+  }
+  if res.x.length() != 2 {
+    return (x1_0, x2_0, false)
+  }
+  let rx1 = res.x[0]
+  let rx2 = res.x[1]
+  if !(rx1 > lo1 && rx1 < spin_x1 && rx2 > spin_x2 && rx2 < hi2) {
+    return (x1_0, x2_0, false)
+  }
+  let gpp1 = d2g_dx2_internal(model, rx1, temp_k)
+  let gpp2 = d2g_dx2_internal(model, rx2, temp_k)
+  if gpp1 <= 1.0e-14 || gpp2 <= 1.0e-14 || rx2 - rx1 <= 1.0e-14 {
+    return (rx1, rx2, false)
+  }
+  let fg1 = model.mixing_gibbs_j_mol(rx1, temp_k)
+  let fg2 = model.mixing_gibbs_j_mol(rx2, temp_k)
+  let fgp1 = dg_dx_j_mol(model, rx1, temp_k)
+  let fgp2 = dg_dx_j_mol(model, rx2, temp_k)
+  let ok = (fgp1 - fgp2).abs() <= 1.0e-11 * scale &&
+    (fg1 - rx1 * fgp1 - (fg2 - rx2 * fgp2)).abs() <= 1.0e-11 * scale
+  (rx1, rx2, ok)
 }
 
 ///|

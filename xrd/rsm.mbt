@@ -7,9 +7,6 @@
 /// - Epitaxial strain (`eps_xx`, `eps_zz`), relaxation percentage, and pseudomorphic / relaxed reference lines.
 
 ///|
-const RSM_PI : Double = 3.14159265358979323846
-
-///|
 /// 2D Reciprocal Space Map stored on a regular `(qx, qz)` grid (in A^-1).
 /// `intensity` is row-major with length `qz.length() * qx.length()`, indexed as `iz * nx + ix`.
 #derive(Debug)
@@ -78,9 +75,9 @@ pub fn omega_2theta_to_q(
     two_theta_deg.is_inf() {
     raise InvalidRange("angles must be finite")
   }
-  let w = omega_deg * DEG_TO_RAD
-  let exit_angle = (two_theta_deg - omega_deg) * DEG_TO_RAD
-  let k = 2.0 * RSM_PI / wavelength
+  let w = @units.deg_to_rad(omega_deg)
+  let exit_angle = @units.deg_to_rad(two_theta_deg - omega_deg)
+  let k = 2.0 * @numeric.PI / wavelength
   let qx = k * (@math.cos(w) - @math.cos(exit_angle))
   let qz = k * (@math.sin(w) + @math.sin(exit_angle))
   (qx, qz)
@@ -104,7 +101,7 @@ pub fn q_to_omega_2theta(
   if q == 0.0 {
     return (0.0, 0.0)
   }
-  let sin_theta = q * wavelength / (4.0 * RSM_PI)
+  let sin_theta = q * wavelength / (4.0 * @numeric.PI)
   if sin_theta > 1.0 + 1.0e-12 {
     raise InvalidRange(
       "Q = \{q} A^-1 exceeds Ewald sphere limit 4*pi/lambda for wavelength \{wavelength} A",
@@ -115,7 +112,7 @@ pub fn q_to_omega_2theta(
   // From sum-to-product: qx = Q * sin(theta - omega), qz = Q * cos(theta - omega)
   let delta_rad = @math.atan2(qx, qz)
   let omega_rad = theta_rad - delta_rad
-  (omega_rad * RAD_TO_DEG, 2.0 * theta_rad * RAD_TO_DEG)
+  (@units.rad_to_deg(omega_rad), @units.rad_to_deg(2.0 * theta_rad))
 }
 
 ///|
@@ -291,7 +288,7 @@ pub fn rsm_q_from_lattice(
     ld * (gs[6] * nhd + gs[7] * nkd + gs[8] * nld)
   let g_z = dot_hn / n_sq.sqrt()
   let g_x_sq = (g_sq - g_z * g_z).max(0.0)
-  (2.0 * RSM_PI * g_x_sq.sqrt(), 2.0 * RSM_PI * g_z)
+  (2.0 * @numeric.PI * g_x_sq.sqrt(), 2.0 * @numeric.PI * g_z)
 }
 
 ///|
@@ -422,7 +419,7 @@ pub fn simulate_epitaxial_rsm(
       if q0 > 1.0e-12 {
         let tx = -pk.qz_center / q0
         let tz = pk.qx_center / q0
-        let h_mos = 0.5 * q0 * pk.mosaic_tilt_deg * DEG_TO_RAD
+        let h_mos = 0.5 * q0 * @units.deg_to_rad(pk.mosaic_tilt_deg)
         let h_mos_sq = h_mos * h_mos
         c_xx += h_mos_sq * tx * tx
         c_xz += h_mos_sq * tx * tz
@@ -458,7 +455,7 @@ pub fn simulate_epitaxial_rsm(
         let r2 = inv_xx[p] * dx * dx +
           2.0 * inv_xz[p] * dx * dz +
           inv_zz[p] * dz * dz
-        let g = @math.exp(-LN2 * r2)
+        let g = @math.exp(-@numeric.LN_2 * r2)
         let l = 1.0 / (1.0 + r2)
         val += pk.intensity * ((1.0 - pk.eta) * g + pk.eta * l)
       }
@@ -466,7 +463,7 @@ pub fn simulate_epitaxial_rsm(
         let dx_c = (qx - ctr_qx) / ctr_hx
         let dz_c = (qz - ctr_qz) / ctr_hz
         val += ctr_intensity *
-          @math.exp(-LN2 * dx_c * dx_c) /
+          @math.exp(-@numeric.LN_2 * dx_c * dx_c) /
           (1.0 + dz_c * dz_c)
       }
       intensity[row_off + ix] = val
@@ -573,7 +570,7 @@ fn compute_1d_fwhm(
 /// relating `|qx| = 2*pi * factor / a_inplane` for `a = b, alpha = beta = 90 deg`
 /// (reduces to `sqrt(h^2 + k^2)` at `gamma = 90 deg` and `2/sqrt(3) * sqrt(h^2 + h*k + k^2)` at `120 deg`).
 fn inplane_hk_factor(h : Int32, k : Int32, gamma_deg : Double) -> Double {
-  let g_rad = gamma_deg * DEG_TO_RAD
+  let g_rad = @units.deg_to_rad(gamma_deg)
   let sin_g = @math.sin(g_rad)
   if sin_g.abs() <= 1.0e-12 {
     return 0.0
@@ -758,12 +755,12 @@ pub fn analyze_rsm_peak(
 
   let hk_norm = inplane_hk_factor(h, k, gamma_deg)
   let a_inplane = if hk_norm > 0.0 && qx_c.abs() > 1.0e-12 {
-    2.0 * RSM_PI * hk_norm / qx_c.abs()
+    2.0 * @numeric.PI * hk_norm / qx_c.abs()
   } else {
     0.0
   }
   let c_outplane = if l != 0 && qz_c.abs() > 1.0e-12 {
-    2.0 * RSM_PI * l.abs().to_double() / qz_c.abs()
+    2.0 * @numeric.PI * l.abs().to_double() / qz_c.abs()
   } else {
     0.0
   }
@@ -851,8 +848,12 @@ pub fn epitaxial_relaxation(
   let sign_qx = if sub_peak.qx_centroid < 0.0 { -1.0 } else { 1.0 }
   let sign_qz = if sub_peak.qz_centroid < 0.0 { -1.0 } else { 1.0 }
   let hk_norm = inplane_hk_factor(sub_peak.h, sub_peak.k, gamma_deg)
-  let qx_bulk = sign_qx * 2.0 * RSM_PI * hk_norm / bulk_a
-  let qz_bulk = sign_qz * 2.0 * RSM_PI * sub_peak.l.abs().to_double() / bulk_c
+  let qx_bulk = sign_qx * 2.0 * @numeric.PI * hk_norm / bulk_a
+  let qz_bulk = sign_qz *
+    2.0 *
+    @numeric.PI *
+    sub_peak.l.abs().to_double() /
+    bulk_c
 
   // Pseudomorphic line: constant qx = qx_sub extending from substrate peak to the furthest of qz_film / qz_bulk
   let qz_pseudo_end = if (film_peak.qz_centroid - sub_peak.qz_centroid).abs() >=

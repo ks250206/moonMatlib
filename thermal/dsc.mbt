@@ -71,14 +71,11 @@ fn find_temp_window(
 }
 
 ///|
-/// Cumulative trapezoidal integral on `(xs, ys)` starting at `0.0`.
+/// Cumulative trapezoidal integral on `(xs, ys)` starting at `0.0` via `@numeric.cumtrapz`.
 fn cumulative_trapz(xs : Array[Double], ys : Array[Double]) -> Array[Double] {
-  let n = xs.length()
-  let cum = Array::make(n, 0.0)
-  for i = 1; i < n; i = i + 1 {
-    cum[i] = cum[i - 1] + 0.5 * (ys[i] + ys[i - 1]) * (xs[i] - xs[i - 1])
+  @numeric.cumtrapz(ys, xs) catch {
+    _ => Array::make(xs.length(), 0.0)
   }
-  cum
 }
 
 ///|

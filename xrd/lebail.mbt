@@ -175,7 +175,7 @@ fn build_lebail_basis(
     if sin_t0 >= 1.0 || sin_t0 <= 0.0 {
       continue
     }
-    let tt0 = 2.0 * @math.asin(sin_t0) * RAD_TO_DEG
+    let tt0 = @units.rad_to_deg(2.0 * @math.asin(sin_t0))
     if tt0 < config.two_theta_min - 1.0 || tt0 > config.two_theta_max + 1.0 {
       continue
     }
@@ -187,7 +187,7 @@ fn build_lebail_basis(
       if st >= 1.0 || st <= 0.0 {
         continue
       }
-      let tt_peak = 2.0 * @math.asin(st) * RAD_TO_DEG + zero_shift
+      let tt_peak = @units.rad_to_deg(2.0 * @math.asin(st)) + zero_shift
       let (fwhm, _) = profile.fwhm_and_eta(tt_peak)
       let cutoff = profile.cutoff_fwhm * fwhm
       for i = 0; i < n_pts; i = i + 1 {
@@ -309,7 +309,7 @@ pub fn refine_lebail(
       min_wl = c.0
     }
   }
-  let sin_max = @math.sin(0.5 * (config.two_theta_max + 2.0) * DEG_TO_RAD)
+  let sin_max = @math.sin(@units.deg_to_rad(0.5 * (config.two_theta_max + 2.0)))
   let d_min = if sin_max > 0.0 && sin_max < 1.0 {
     min_wl / (2.0 * sin_max) * 0.94
   } else {
@@ -385,12 +385,7 @@ pub fn refine_lebail(
     let n_bg = bg_init.length()
     for k = 0; k < n_bg; k = k + 1 {
       params.push(
-        xrd_param(
-          "bg_\{k}",
-          bg_init[k],
-          fixed=!refine_background,
-          scale=10.0,
-        ),
+        xrd_param("bg_\{k}", bg_init[k], fixed=!refine_background, scale=10.0),
       )
     }
     let idx_lat = params.length()
@@ -506,7 +501,7 @@ pub fn refine_lebail(
             if st >= 1.0 || st <= 0.0 {
               continue
             }
-            let tt_pk = 2.0 * @math.asin(st) * RAD_TO_DEG + zs
+            let tt_pk = @units.rad_to_deg(2.0 * @math.asin(st)) + zs
             let (fwhm, _) = prof.fwhm_and_eta(tt_pk)
             let cutoff = prof.cutoff_fwhm * fwhm
             for i = 0; i < n; i = i + 1 {

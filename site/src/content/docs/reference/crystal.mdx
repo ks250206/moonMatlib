@@ -1,6 +1,6 @@
 ---
 title: crystal — Space Groups, Wyckoff, ADP & DFT I/O
-description: Exhaustive language-reference API documentation for ks250206/moonMatlib/crystal covering all 23 structs/enums, CrystalError, 132 functions and methods, 230 space groups (530 ITC settings), 3,467 Wyckoff positions, anisotropic ADPs, Niggli reduction, P1 symmetry detection, crystal chemistry, Composition interop, and CIF/POSCAR/QE/EXTXYZ I/O.
+description: Exhaustive language-reference API documentation for ks250206/moonMatlib/crystal covering all structs/enums (including re-exported @vector.Vec3), CrystalError, wrap_unit, 230 space groups (530 ITC settings), 3,467 Wyckoff positions, anisotropic ADPs, Niggli reduction, P1 symmetry detection, crystal chemistry, Composition interop, and CIF/POSCAR/QE/EXTXYZ I/O.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -9,8 +9,8 @@ import { Aside } from '@astrojs/starlight/components';
 
 - **Package:** `ks250206/moonMatlib/crystal`
 - **Conventional alias:** `@crystal`
-- **Core dependencies:** `ks250206/moonMatlib/composition`, `ks250206/moonScienceCore` (`matrix`, `linalg`, `spatial`), `moonbitlang/x/rational`
-- **Public surface:** 23 structs/enums, 1 error type (`CrystalError`), 1 package constant (`spacegroup_table`), 132 functions and methods (plus `Add`, `Sub`, `Neg` trait implementations on `Vec3`)
+- **Core dependencies:** `ks250206/moonMatlib/composition`, `ks250206/moonScienceCore` (`vector`, `matrix`, `linalg`, `spatial`, `numeric`, `units`), `moonbitlang/x/rational`
+- **Public surface:** 22 local structs/enums + re-exported `Vec3` (`pub using @vector {type Vec3}`), 1 error type (`CrystalError`), 1 package constant (`spacegroup_table`), 125 functions and methods (including `wrap_unit`), plus full `@vector.Vec3` methods and `Add`/`Sub`/`Neg` traits
 
 ### Target & OS Support
 
@@ -131,15 +131,13 @@ All fallible crystallographic, symmetry, structure, chemistry, and file-I/O func
 #### `Vec3`
 
 ```moonbit
-#derive(Eq, @debug.Debug)
-pub(all) struct Vec3 {
-  x : Double
-  y : Double
-  z : Double
-}
+pub using @vector {type Vec3}
+// From ks250206/moonScienceCore/vector:
+// #derive(Eq, @debug.Debug)
+// pub(all) struct Vec3 { x : Double; y : Double; z : Double }
 ```
 
-3D vector used for fractional coordinates, Cartesian coordinates ($\text{\AA}$), and displacement vectors. Implements `Add`, `Sub`, and `Neg`.
+3D vector used for fractional coordinates, Cartesian coordinates ($\text{\AA}$), and displacement vectors. Re-exported directly from `ks250206/moonScienceCore/vector` (`@crystal.Vec3` and `@vector.Vec3` are the exact same type), providing `Add`, `Sub`, `Neg`, and the full `@vector.Vec3` method suite.
 
 | Field | Type | Unit / Meaning |
 | :--- | :--- | :--- |
@@ -688,28 +686,24 @@ Parsed CIF 1.1 `data_<name>` block containing scalar key–value tags and `loop_
 
 ## Complete Functions & Methods Reference
 
-### 1. 3D Vectors (`Vec3`)
+### 1. 3D Vectors (`Vec3`) & `wrap_unit`
+
+`Vec3` is re-exported from `ks250206/moonScienceCore/vector` (`pub using @vector {type Vec3}`), while crystallographic unit-cell wrapping is provided as the free function `wrap_unit`:
 
 ```moonbit
-pub fn Vec3::new(x : Double, y : Double, z : Double) -> Vec3
-pub fn Vec3::zero() -> Vec3
-pub fn Vec3::scale(self : Vec3, s : Double) -> Vec3
-pub fn Vec3::dot(self : Vec3, other : Vec3) -> Double
-pub fn Vec3::cross(self : Vec3, other : Vec3) -> Vec3
-pub fn Vec3::norm_sq(self : Vec3) -> Double
-pub fn Vec3::norm(self : Vec3) -> Double
-pub fn Vec3::wrap_unit(self : Vec3) -> Vec3
-// Trait implementations:
-pub impl Add for Vec3 // u + v
-pub impl Sub for Vec3 // u - v
-pub impl Neg for Vec3 // -u
+// Crystallographic unit-cell wrapping in ks250206/moonMatlib/crystal:
+pub fn wrap_unit(v : @vector.Vec3) -> @vector.Vec3
+
+// Re-exported from ks250206/moonScienceCore/vector (@crystal.Vec3 == @vector.Vec3):
+// Vec3::new(x, y, z), Vec3::zero(), Vec3::unit_x/y/z()
+// scale(s), dot(other), cross(other), norm_sq(), norm(), normalize(),
+// distance(other), angle(other), lerp(other, t), project(other), triple_product(b, c)
+// Trait implementations: Add (u + v), Sub (u - v), Neg (-u)
 ```
 
-- `Vec3::new(x, y, z)` / `Vec3::zero()` — Constructs a vector or `(0.0, 0.0, 0.0)`.
-- `scale(s)` — Scalar multiplication $(s x, s y, s z)$.
-- `dot(other)` / `cross(other)` — Euclidean inner product and right-handed 3D cross product.
-- `norm_sq()` / `norm()` — Squared Euclidean norm $x^2+y^2+z^2$ and length $\sqrt{x^2+y^2+z^2}$.
-- `wrap_unit()` — Wraps each coordinate modulo 1 into the canonical unit interval $[0, 1)$, clamping tiny negative wrap-around residuals to `0.0`.
+- `wrap_unit(v)` — Wraps each coordinate modulo 1 into the canonical unit interval $[0, 1)$, clamping tiny negative wrap-around residuals to `0.0`.
+- `Vec3::new(x, y, z)` / `Vec3::zero()` — Constructs a vector or `(0.0, 0.0, 0.0)` (from `@vector.Vec3`).
+- `scale(s)`, `dot(other)`, `cross(other)`, `norm_sq()`, `norm()` — Standard 3D Euclidean vector operations provided directly by `@vector.Vec3`.
 - `Add`, `Sub`, `Neg` — Component-wise vector addition (`+`), subtraction (`-`), and negation (`-v`).
 
 ```moonbit
@@ -724,7 +718,7 @@ let d = u.dot(v)
 let c = u.cross(v)
 let len_sq = c.norm_sq()
 let len = c.norm()
-let wrapped = u.wrap_unit() // Vec3(0.0, 0.0, 0.75)
+let wrapped = @crystal.wrap_unit(u) // Vec3(0.0, 0.0, 0.75)
 ```
 
 ---

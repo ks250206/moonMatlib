@@ -1933,29 +1933,48 @@ pub fn render_tauc_svg(
 }
 
 ///|
-/// Linear interpolation helper for marking peak/midpoint positions along thermal curves.
+/// Linear interpolation helper for marking peak/midpoint positions along thermal curves
+/// via `@interpolate.interp1d_linear` with endpoint clamping.
 fn v02_interp_xy(xs : Array[Double], ys : Array[Double], x : Double) -> Double {
   let n = if xs.length() < ys.length() { xs.length() } else { ys.length() }
   if n == 0 {
     return 0.0
   }
-  if x <= xs[0] {
+  if n == 1 || x <= xs[0] {
     return ys[0]
   }
   if x >= xs[n - 1] {
     return ys[n - 1]
   }
-  for i = 0; i + 1 < n; i = i + 1 {
-    if (xs[i] <= x && x <= xs[i + 1]) || (xs[i + 1] <= x && x <= xs[i]) {
-      let dx = xs[i + 1] - xs[i]
-      if dx.abs() < 1.0e-12 {
-        return ys[i]
+  let (x_arr, y_arr) = if xs.length() == n && ys.length() == n {
+    (xs, ys)
+  } else {
+    (Array::makei(n, fn(i) { xs[i] }), Array::makei(n, fn(i) { ys[i] }))
+  }
+  @interpolate.interp1d_linear(x_arr, y_arr, x) catch {
+    _ => {
+      for i = 0; i + 1 < n; i = i + 1 {
+        let x0 = xs[i]
+        let x1 = xs[i + 1]
+        if (x0 <= x && x <= x1) || (x1 <= x && x <= x0) {
+          let dx = x1 - x0
+          if dx.abs() < 1.0e-12 {
+            return ys[i]
+          }
+          return if x0 < x1 {
+            @interpolate.interp1d_linear([x0, x1], [ys[i], ys[i + 1]], x) catch {
+              _ => ys[i]
+            }
+          } else {
+            @interpolate.interp1d_linear([x1, x0], [ys[i + 1], ys[i]], x) catch {
+              _ => ys[i]
+            }
+          }
+        }
       }
-      let t = (x - xs[i]) / dx
-      return ys[i] + t * (ys[i + 1] - ys[i])
+      ys[n - 1]
     }
   }
-  ys[n - 1]
 }
 
 ///|

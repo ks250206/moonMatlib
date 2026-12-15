@@ -559,7 +559,7 @@ pub fn kramers_kronig_eps2_to_eps1(
 ) -> Array[Double] raise OpticsError
 ```
 
-特異点減算台形則による Cauchy 主値 **Kramers–Kronig 変換**で $\varepsilon_2(E)$ から $\varepsilon_1(E)$ を算出します。
+`ks250206/moonScienceCore/fft` の `@fft.kramers_kronig` へ委譲し、特異点減算台形則による Cauchy 主値 **Kramers–Kronig 変換**で $\varepsilon_2(E)$ から $\varepsilon_1(E)$ を算出します。
 
 $$
 \varepsilon_1(E) = \varepsilon_\infty + \frac{2}{\pi}\int_a^b \frac{E'\,\left[\varepsilon_2(E') - \varepsilon_2(E)\right]}{E'^2 - E^2}\,dE' + \frac{\varepsilon_2(E)}{\pi}\ln\left\lvert\frac{b^2 - E^2}{E^2 - a^2}\right\rvert
@@ -740,7 +740,7 @@ pub fn parse_uvvis_xy(
 ) -> (Array[Double], Array[Double]) raise OpticsError
 ```
 
-2 列区切り（`wavelength_nm_or_eV`, `value`）の CSV / TSV / セミコロン / 空白区切り光学スペクトルテキストから、空行・コメント行（`#`, `!`, `;`, `//`）・テキストヘッダ行をスキップして読み込み、第 1 列昇順に整列した `(x, y)` 配列を返します。有効数値行が 2 行未満の場合 `InvalidSpectrum` を送出します。
+`ks250206/moonScienceCore/io` の `@io.parse_xy_columns` を用い、2 列区切り（`wavelength_nm_or_eV`, `value`）の CSV / TSV / セミコロン / 空白区切り光学スペクトルテキストから、空行・コメント行（`#`, `!`, `;`, `//`）・テキストヘッダ行をスキップして読み込み、第 1 列昇順に整列した `(x, y)` 配列を返します。有効数値行が 2 行未満の場合 `InvalidSpectrum` を送出します。
 
 ```moonbit
 let raw =

@@ -563,11 +563,13 @@ fn make_shifted_p1(
     let nx = noise * @math.sin(phase * 1.7)
     let ny = noise * @math.cos(phase * 2.3)
     let nz = noise * @math.sin(phase * 3.1)
-    let shifted = @crystal.Vec3::new(
-      s.frac.x + shift.x + nx,
-      s.frac.y + shift.y + ny,
-      s.frac.z + shift.z + nz,
-    ).wrap_unit()
+    let shifted = @crystal.wrap_unit(
+      @crystal.Vec3::new(
+        s.frac.x + shift.x + nx,
+        s.frac.y + shift.y + ny,
+        s.frac.z + shift.z + nz,
+      ),
+    )
     p1_sites.push(
       @crystal.Site::mixed(
         "\{s.label}_\{i}",

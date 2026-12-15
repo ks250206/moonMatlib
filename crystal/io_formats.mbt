@@ -5,9 +5,6 @@
 /// - Extended XYZ (`EXTXYZ`) with `Lattice="..."` metadata (ASE / OVITO compatible)
 
 ///|
-const BOHR_TO_ANGSTROM : Double = 0.529177210903
-
-///|
 fn io_split_lines(s : String) -> Array[String] {
   let out : Array[String] = []
   let buf = StringBuilder()
@@ -720,7 +717,8 @@ pub fn CrystalStructure::from_qe_input(
     Some(v) => io_parse_double(v)
     None =>
       match kv.get("celldm(1)") {
-        Some(v) => io_parse_double(v) * BOHR_TO_ANGSTROM
+        Some(v) =>
+          io_parse_double(v) * (@units.BOHR_RADIUS / @units.ANGSTROM_TO_M)
         None => 0.0
       }
   }
@@ -813,7 +811,7 @@ pub fn CrystalStructure::from_qe_input(
     Some((va, vb, vc)) => {
       let factor = match cell_unit {
         "angstrom" => 1.0
-        "bohr" => BOHR_TO_ANGSTROM
+        "bohr" => @units.BOHR_RADIUS / @units.ANGSTROM_TO_M
         _ =>
           if alat_ang > 0.0 {
             alat_ang
@@ -852,7 +850,10 @@ pub fn CrystalStructure::from_qe_input(
     let frac = match pos_unit {
       "crystal" => pos
       "angstrom" => lattice.cart_to_frac(pos)
-      "bohr" => lattice.cart_to_frac(pos.scale(BOHR_TO_ANGSTROM))
+      "bohr" =>
+        lattice.cart_to_frac(
+          pos.scale(@units.BOHR_RADIUS / @units.ANGSTROM_TO_M),
+        )
       _ => {
         let sc = if alat_ang > 0.0 { alat_ang } else { lattice.a }
         lattice.cart_to_frac(pos.scale(sc))
@@ -995,9 +996,9 @@ pub fn CrystalStructure::from_qe_output(
     i += 1
   }
   let eff_alat_ang = if last_cell_alat_bohr > 0.0 {
-    last_cell_alat_bohr * BOHR_TO_ANGSTROM
+    last_cell_alat_bohr * (@units.BOHR_RADIUS / @units.ANGSTROM_TO_M)
   } else if alat_bohr > 0.0 {
-    alat_bohr * BOHR_TO_ANGSTROM
+    alat_bohr * (@units.BOHR_RADIUS / @units.ANGSTROM_TO_M)
   } else {
     0.0
   }
@@ -1005,7 +1006,7 @@ pub fn CrystalStructure::from_qe_output(
     Some((va, vb, vc)) => {
       let sc = match last_cell_unit {
         "angstrom" => 1.0
-        "bohr" => BOHR_TO_ANGSTROM
+        "bohr" => @units.BOHR_RADIUS / @units.ANGSTROM_TO_M
         _ =>
           if eff_alat_ang > 0.0 {
             eff_alat_ang
@@ -1029,7 +1030,10 @@ pub fn CrystalStructure::from_qe_output(
     let frac = match last_pos_unit {
       "crystal" => pos
       "angstrom" => lattice.cart_to_frac(pos)
-      "bohr" => lattice.cart_to_frac(pos.scale(BOHR_TO_ANGSTROM))
+      "bohr" =>
+        lattice.cart_to_frac(
+          pos.scale(@units.BOHR_RADIUS / @units.ANGSTROM_TO_M),
+        )
       _ => {
         let sc = if eff_alat_ang > 0.0 { eff_alat_ang } else { lattice.a }
         lattice.cart_to_frac(pos.scale(sc))

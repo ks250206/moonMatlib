@@ -4,6 +4,7 @@ package "ks250206/moonMatlib/crystal"
 import {
   "ks250206/moonMatlib/composition",
   "ks250206/moonScienceCore/matrix",
+  "ks250206/moonScienceCore/vector",
   "moonbitlang/core/debug",
   "moonbitlang/x/rational",
 }
@@ -39,6 +40,8 @@ pub let spacegroup_table : FixedArray[SpaceGroupEntry]
 
 pub fn u_iso_to_b_iso(Double) -> Double
 
+pub fn wrap_unit(@vector.Vec3) -> @vector.Vec3
+
 // Errors
 #derive(Eq, @debug.Debug)
 pub(all) suberror CrystalError {
@@ -68,7 +71,7 @@ pub fn AnisoU::from_beta(FixedArray[Double], Lattice) -> Self
 pub fn AnisoU::from_iso(Double, Lattice) -> Self
 pub fn AnisoU::is_positive_definite(Self, Lattice) -> Bool raise CrystalError
 pub fn AnisoU::new(Double, Double, Double, Double, Double, Double) -> Self
-pub fn AnisoU::principal_axes(Self, Lattice) -> Array[(Double, Vec3)] raise CrystalError
+pub fn AnisoU::principal_axes(Self, Lattice) -> Array[(Double, @vector.Vec3)] raise CrystalError
 pub fn AnisoU::principal_u(Self, Lattice) -> (Double, Double, Double) raise CrystalError
 pub fn AnisoU::to_beta(Self, Lattice) -> FixedArray[Double]
 pub fn AnisoU::transform(Self, SymOp, Lattice) -> Self
@@ -190,22 +193,22 @@ pub struct Lattice {
   metric : FixedArray[Double]
   reciprocal_metric : FixedArray[Double]
 }
-pub fn Lattice::a_vec(Self) -> Vec3
-pub fn Lattice::b_vec(Self) -> Vec3
-pub fn Lattice::c_vec(Self) -> Vec3
-pub fn Lattice::cart_to_frac(Self, Vec3) -> Vec3
+pub fn Lattice::a_vec(Self) -> @vector.Vec3
+pub fn Lattice::b_vec(Self) -> @vector.Vec3
+pub fn Lattice::c_vec(Self) -> @vector.Vec3
+pub fn Lattice::cart_to_frac(Self, @vector.Vec3) -> @vector.Vec3
 pub fn Lattice::cubic(Double) -> Self raise CrystalError
 pub fn Lattice::d_spacing(Self, Int32, Int32, Int32) -> Double raise CrystalError
-pub fn Lattice::frac_norm_sq(Self, Vec3) -> Double
-pub fn Lattice::frac_to_cart(Self, Vec3) -> Vec3
+pub fn Lattice::frac_norm_sq(Self, @vector.Vec3) -> Double
+pub fn Lattice::frac_to_cart(Self, @vector.Vec3) -> @vector.Vec3
 pub fn Lattice::from_parameters(Double, Double, Double, Double, Double, Double) -> Self raise CrystalError
-pub fn Lattice::from_vectors(Vec3, Vec3, Vec3) -> Self raise CrystalError
+pub fn Lattice::from_vectors(@vector.Vec3, @vector.Vec3, @vector.Vec3) -> Self raise CrystalError
 pub fn Lattice::hexagonal(Double, Double) -> Self raise CrystalError
 pub fn Lattice::matches_crystal_system(Self, CrystalSystem, length_tol? : Double, angle_tol? : Double) -> Bool
-pub fn Lattice::minimum_image(Self, Vec3, Vec3) -> (Vec3, Double)
+pub fn Lattice::minimum_image(Self, @vector.Vec3, @vector.Vec3) -> (@vector.Vec3, Double)
 pub fn Lattice::monoclinic(Double, Double, Double, Double) -> Self raise CrystalError
 pub fn Lattice::orthorhombic(Double, Double, Double) -> Self raise CrystalError
-pub fn Lattice::periodic_distance(Self, Vec3, Vec3) -> Double
+pub fn Lattice::periodic_distance(Self, @vector.Vec3, @vector.Vec3) -> Double
 pub fn Lattice::reciprocal(Self) -> Self raise CrystalError
 pub fn Lattice::reciprocal_length_sq(Self, Int32, Int32, Int32) -> Double
 pub fn Lattice::rhombohedral(Double, Double) -> Self raise CrystalError
@@ -218,7 +221,7 @@ pub struct NeighborSite {
   site_index : Int32
   label : String
   image_shift : (Int32, Int32, Int32)
-  displacement_cart : Vec3
+  displacement_cart : @vector.Vec3
   distance : Double
 }
 
@@ -242,12 +245,12 @@ pub struct PolyhedronMetrics {
 pub struct Site {
   label : String
   occupancies : Array[SiteOccupancy]
-  frac : Vec3
+  frac : @vector.Vec3
   b_iso : Double
   aniso_u : AnisoU?
 }
-pub fn Site::mixed(String, Array[SiteOccupancy], Vec3, b_iso? : Double, aniso_u? : AnisoU?) -> Self raise CrystalError
-pub fn Site::single(String, String, Vec3, occupancy? : Double, b_iso? : Double, aniso_u? : AnisoU?) -> Self raise CrystalError
+pub fn Site::mixed(String, Array[SiteOccupancy], @vector.Vec3, b_iso? : Double, aniso_u? : AnisoU?) -> Self raise CrystalError
+pub fn Site::single(String, String, @vector.Vec3, occupancy? : Double, b_iso? : Double, aniso_u? : AnisoU?) -> Self raise CrystalError
 pub fn Site::total_occupancy(Self) -> Double
 pub fn Site::with_aniso_u(Self, AnisoU, Lattice) -> Self
 
@@ -270,7 +273,7 @@ pub fn SiteOccupancy::new(Species, occupancy? : Double) -> Self raise CrystalErr
 pub struct SitePositionConstraint {
   multiplicity : Int32
   site_symmetry_order : Int32
-  free_directions : Array[Vec3]
+  free_directions : Array[@vector.Vec3]
 }
 
 #derive(@debug.Debug)
@@ -287,23 +290,23 @@ pub struct SpaceGroup {
   centering_translations : Array[SymOp]
 }
 pub fn SpaceGroup::equivalent_hkls(Self, Int32, Int32, Int32) -> Array[(Int32, Int32, Int32)]
-pub fn SpaceGroup::expand_position(Self, Vec3, tol? : Double) -> Array[Vec3]
+pub fn SpaceGroup::expand_position(Self, @vector.Vec3, tol? : Double) -> Array[@vector.Vec3]
 pub fn SpaceGroup::from_hall(String) -> Self raise CrystalError
 pub fn SpaceGroup::from_hall_number(Int32) -> Self raise CrystalError
 pub fn SpaceGroup::from_hm(String, choice? : String) -> Self raise CrystalError
 pub fn SpaceGroup::from_number(Int32, choice? : String) -> Self raise CrystalError
 pub fn SpaceGroup::from_xyz_ops(Array[String], number? : Int32, hm_symbol? : String) -> Self raise CrystalError
-pub fn SpaceGroup::identify_wyckoff(Self, Vec3, tol? : Double) -> WyckoffInfo?
+pub fn SpaceGroup::identify_wyckoff(Self, @vector.Vec3, tol? : Double) -> WyckoffInfo?
 pub fn SpaceGroup::is_systematically_absent(Self, Int32, Int32, Int32) -> Bool
 pub fn SpaceGroup::laue_rotations(Self) -> Array[FixedArray[Int32]]
 pub fn SpaceGroup::multiplicity_hkl(Self, Int32, Int32, Int32) -> Int32
 pub fn SpaceGroup::order(Self) -> Int32
 pub fn SpaceGroup::point_group_rotations(Self) -> Array[FixedArray[Int32]]
-pub fn SpaceGroup::site_adp_constraint(Self, Vec3, tol? : Double) -> SiteAdpConstraint raise CrystalError
-pub fn SpaceGroup::site_multiplicity(Self, Vec3, tol? : Double) -> Int32
-pub fn SpaceGroup::site_position_constraint(Self, Vec3, tol? : Double) -> SitePositionConstraint raise CrystalError
-pub fn SpaceGroup::site_symmetry(Self, Vec3, tol? : Double) -> Array[SymOp]
-pub fn SpaceGroup::symmetrize_adp(Self, Vec3, AnisoU, Lattice, tol? : Double) -> AnisoU
+pub fn SpaceGroup::site_adp_constraint(Self, @vector.Vec3, tol? : Double) -> SiteAdpConstraint raise CrystalError
+pub fn SpaceGroup::site_multiplicity(Self, @vector.Vec3, tol? : Double) -> Int32
+pub fn SpaceGroup::site_position_constraint(Self, @vector.Vec3, tol? : Double) -> SitePositionConstraint raise CrystalError
+pub fn SpaceGroup::site_symmetry(Self, @vector.Vec3, tol? : Double) -> Array[SymOp]
+pub fn SpaceGroup::symmetrize_adp(Self, @vector.Vec3, AnisoU, Lattice, tol? : Double) -> AnisoU
 pub fn SpaceGroup::wyckoff_positions(Self) -> Array[WyckoffInfo]
 
 #derive(Eq, @debug.Debug)
@@ -333,8 +336,8 @@ pub struct SymOp {
   rot : FixedArray[Int32]
   trans : FixedArray[@rational.Rational[Int64]]
 }
-pub fn SymOp::apply_frac(Self, Vec3) -> Vec3
-pub fn SymOp::apply_frac_wrapped(Self, Vec3) -> Vec3
+pub fn SymOp::apply_frac(Self, @vector.Vec3) -> @vector.Vec3
+pub fn SymOp::apply_frac_wrapped(Self, @vector.Vec3) -> @vector.Vec3
 pub fn SymOp::apply_hkl(Self, Int32, Int32, Int32) -> (Int32, Int32, Int32)
 pub fn SymOp::canonical_key(Self) -> String
 pub fn SymOp::compose(Self, Self) -> Self
@@ -364,30 +367,12 @@ pub struct SymmetryDataset {
   point_group : String
   operations : Array[SymOp]
   basis_transform : FixedArray[Double]
-  origin_shift : Vec3
+  origin_shift : @vector.Vec3
   standard_lattice : Lattice
   equivalent_atoms : Array[Int32]
   asymmetric_sites : Array[Site]
   wyckoff_labels : Array[String]
 }
-
-#derive(Eq, @debug.Debug)
-pub(all) struct Vec3 {
-  x : Double
-  y : Double
-  z : Double
-}
-pub fn Vec3::cross(Self, Self) -> Self
-pub fn Vec3::dot(Self, Self) -> Double
-pub fn Vec3::new(Double, Double, Double) -> Self
-pub fn Vec3::norm(Self) -> Double
-pub fn Vec3::norm_sq(Self) -> Double
-pub fn Vec3::scale(Self, Double) -> Self
-pub fn Vec3::wrap_unit(Self) -> Self
-pub fn Vec3::zero() -> Self
-pub impl Add for Vec3
-pub impl Neg for Vec3
-pub impl Sub for Vec3
 
 #derive(Eq, @debug.Debug)
 pub struct WyckoffInfo {
@@ -399,5 +384,6 @@ pub struct WyckoffInfo {
 }
 
 // Type aliases
+pub using @vector {type Vec3}
 
 // Traits

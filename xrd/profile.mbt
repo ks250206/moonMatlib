@@ -4,31 +4,22 @@
 /// and continuous powder pattern synthesis.
 
 ///|
-const LN2 : Double = 0.6931471805599453
-
-///|
-const FOUR_LN2 : Double = 2.772588722239781
-
-///|
 /// Area-normalized Gaussian profile with full width at half maximum `fwhm`.
 pub fn gaussian_profile(dx : Double, fwhm : Double) -> Double {
-  let c0 = 2.0 * (LN2 / @math.PI).sqrt() / fwhm
-  let u = dx / fwhm
-  c0 * @math.exp(-FOUR_LN2 * u * u)
+  let sigma = 0.5 * fwhm / (2.0 * @numeric.LN_2).sqrt()
+  @signal.gaussian(dx, 1.0, 0.0, sigma)
 }
 
 ///|
 /// Area-normalized Lorentzian profile with full width at half maximum `fwhm`.
 pub fn lorentzian_profile(dx : Double, fwhm : Double) -> Double {
-  let u = 2.0 * dx / fwhm
-  2.0 / (@math.PI * fwhm * (1.0 + u * u))
+  @signal.lorentzian(dx, 1.0, 0.0, 0.5 * fwhm)
 }
 
 ///|
 /// Area-normalized pseudo-Voigt profile: `eta * L(dx, fwhm) + (1 - eta) * G(dx, fwhm)`.
 pub fn pseudo_voigt_profile(dx : Double, fwhm : Double, eta : Double) -> Double {
-  let e = if eta < 0.0 { 0.0 } else if eta > 1.0 { 1.0 } else { eta }
-  e * lorentzian_profile(dx, fwhm) + (1.0 - e) * gaussian_profile(dx, fwhm)
+  @signal.pseudo_voigt(dx, 1.0, 0.0, 0.5 * fwhm, @numeric.clamp(eta, 0.0, 1.0))
 }
 
 ///|
@@ -136,7 +127,7 @@ pub fn ProfileParams::fwhm_and_eta(
   self : ProfileParams,
   two_theta_deg : Double,
 ) -> (Double, Double) {
-  let theta = 0.5 * two_theta_deg * DEG_TO_RAD
+  let theta = @units.deg_to_rad(0.5 * two_theta_deg)
   let t = @math.tan(theta)
   let h2 = self.u * t * t + self.v * t + self.w
   let h_base = if h2 > 1.0e-8 { h2.sqrt() } else { 1.0e-4 }
@@ -189,7 +180,7 @@ pub fn ProfileParams::eval_at(
   if self.asymmetry.abs() < 1.0e-12 {
     base
   } else {
-    let theta_rad = 0.5 * peak_2theta * DEG_TO_RAD
+    let theta_rad = @units.deg_to_rad(0.5 * peak_2theta)
     if theta_rad <= 0.0 || theta_rad >= 0.5 * @math.PI - 1.0e-6 {
       base
     } else {
@@ -234,20 +225,9 @@ pub fn BackgroundParams::eval(
   } else {
     0.0
   }
-  let mut sum = self.coeffs[0]
-  if self.coeffs.length() == 1 {
-    return sum
+  @roots.chebyshev_eval(self.coeffs, u) catch {
+    _ => 0.0
   }
-  let mut t_prev = 1.0
-  let mut t_curr = u
-  sum += self.coeffs[1] * t_curr
-  for k = 2; k < self.coeffs.length(); k = k + 1 {
-    let t_next = 2.0 * u * t_curr - t_prev
-    sum += self.coeffs[k] * t_next
-    t_prev = t_curr
-    t_curr = t_next
-  }
-  sum
 }
 
 ///|
@@ -269,7 +249,9 @@ pub fn estimate_background_snip(
   if count_transform {
     for v in intensity {
       if v < 0.0 {
-        raise InvalidProfile("SNIP count_transform requires nonnegative intensities")
+        raise InvalidProfile(
+          "SNIP count_transform requires nonnegative intensities",
+        )
       }
     }
   }
@@ -346,7 +328,7 @@ pub fn simulate_pattern(
       min_lambda = comp.0
     }
   }
-  let sin_max = @math.sin(0.5 * gen_max * DEG_TO_RAD)
+  let sin_max = @math.sin(@units.deg_to_rad(0.5 * gen_max))
   let d_min = min_lambda / (2.0 * sin_max)
   let indices = generate_reflection_indices(
     structure.lattice,

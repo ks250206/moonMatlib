@@ -6,7 +6,7 @@ import {
 }
 
 // Values
-pub const GAS_CONST_J_MOL_K : Double = 8.314462618
+pub const GAS_CONST_J_MOL_K : Double = 8.31446261815324
 
 pub fn analyze_dsc_peak(DscCurve, Double, Double, sigmoidal_baseline? : Bool) -> DscPeakResult raise ThermalError
 

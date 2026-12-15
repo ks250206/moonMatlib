@@ -4,15 +4,6 @@
 /// crystal-structure SLD calculation, and Levenberg-Marquardt multilayer fitting.
 
 ///|
-const PI : Double = 3.14159265358979323846
-
-///|
-const DEG_TO_RAD : Double = 0.017453292519943295
-
-///|
-const RAD_TO_DEG : Double = 57.29577951308232
-
-///|
 /// Classical electron radius r_e in Angstrom (2.8179403262e-5 A).
 const CLASSICAL_ELECTRON_RADIUS_A : Double = 2.8179403262e-5
 
@@ -150,7 +141,10 @@ pub fn Layer::from_optical_constants(
   if beta < 0.0 {
     raise InvalidLayer("optical absorption constant beta must be non-negative")
   }
-  let factor = 2.0 * PI / (wavelength_angstrom * wavelength_angstrom) * 1.0e6
+  let factor = 2.0 *
+    @numeric.PI /
+    (wavelength_angstrom * wavelength_angstrom) *
+    1.0e6
   Layer::new(
     name,
     thickness_angstrom,
@@ -564,8 +558,8 @@ pub fn two_theta_to_qz(
   if two_theta_deg.is_nan() || two_theta_deg.is_inf() {
     raise InvalidRange("two_theta_deg must be finite")
   }
-  let theta_rad = 0.5 * two_theta_deg * DEG_TO_RAD
-  4.0 * PI * @math.sin(theta_rad) / wavelength_angstrom
+  let theta_rad = @units.deg_to_rad(0.5 * two_theta_deg)
+  4.0 * @numeric.PI * @math.sin(theta_rad) / wavelength_angstrom
 }
 
 ///|
@@ -582,13 +576,13 @@ pub fn qz_to_two_theta(
   if qz.is_nan() || qz.is_inf() {
     raise InvalidRange("qz must be finite")
   }
-  let sin_theta = qz * wavelength_angstrom / (4.0 * PI)
+  let sin_theta = qz * wavelength_angstrom / (4.0 * @numeric.PI)
   if sin_theta < -1.0 || sin_theta > 1.0 {
     raise InvalidRange(
       "qz = \{qz} exceeds maximum accessible 4*pi/lambda for wavelength \{wavelength_angstrom}",
     )
   }
-  2.0 * @math.asin(sin_theta) * RAD_TO_DEG
+  @units.rad_to_deg(2.0 * @math.asin(sin_theta))
 }
 
 ///|
@@ -601,7 +595,7 @@ pub fn critical_qz(
   if delta_sld <= 0.0 {
     0.0
   } else {
-    (16.0 * PI * delta_sld * 1.0e-6).sqrt()
+    (16.0 * @numeric.PI * delta_sld * 1.0e-6).sqrt()
   }
 }
 
@@ -642,73 +636,14 @@ pub fn qz_grid(
 // ---------------------------------------------------------------------------
 
 ///|
-priv struct Complex {
-  re : Double
-  im : Double
-}
-
-///|
-fn c_add(a : Complex, b : Complex) -> Complex {
-  { re: a.re + b.re, im: a.im + b.im, }
-}
-
-///|
-fn c_sub(a : Complex, b : Complex) -> Complex {
-  { re: a.re - b.re, im: a.im - b.im, }
-}
-
-///|
-fn c_mul(a : Complex, b : Complex) -> Complex {
-  { re: a.re * b.re - a.im * b.im, im: a.re * b.im + a.im * b.re, }
-}
-
-///|
-fn c_div(a : Complex, b : Complex) -> Complex {
-  let denom = b.re * b.re + b.im * b.im
-  if denom < 1.0e-300 {
-    { re: 0.0, im: 0.0, }
-  } else {
-    {
-      re: (a.re * b.re + a.im * b.im) / denom,
-      im: (a.im * b.re - a.re * b.im) / denom,
-    }
-  }
-}
-
-///|
-fn c_abs_sq(a : Complex) -> Double {
-  a.re * a.re + a.im * a.im
-}
-
-///|
-fn c_exp(z : Complex) -> Complex {
-  // Clamp extreme real part to avoid overflow
-  let clamped_re = if z.re > 700.0 {
-    700.0
-  } else if z.re < -700.0 {
-    -700.0
-  } else {
-    z.re
-  }
-  let e = @math.exp(clamped_re)
-  { re: e * @math.cos(z.im), im: e * @math.sin(z.im), }
-}
-
-///|
 /// Principal complex square root chosen with `Im(sqrt(z)) >= 0` (and `Re >= 0` when `Im == 0`).
 /// Guarantees physical evanescent/absorbing decay into the depth of the sample.
-fn c_sqrt_upper(z : Complex) -> Complex {
-  let r = (z.re * z.re + z.im * z.im).sqrt()
-  if r == 0.0 {
-    return { re: 0.0, im: 0.0, }
-  }
-  let u = (0.5 * (r + z.re).max(0.0)).sqrt()
-  let v = (0.5 * (r - z.re).max(0.0)).sqrt()
-  if z.im >= 0.0 {
-    { re: u, im: v, }
+fn c_sqrt_upper(z : @complex.Complex) -> @complex.Complex {
+  let w = z.sqrt()
+  if w.im < 0.0 {
+    -w
   } else {
-    // Flip sign so that Im(sqrt(z)) >= 0
-    { re: -u, im: v, }
+    w
   }
 }
 
@@ -723,58 +658,64 @@ fn parratt_single_qz(qz : Double, media : Array[Layer]) -> Double {
   let kz0 = 0.5 * qz.max(0.0)
   let kz0_sq = kz0 * kz0
   let rho0 = media[0].sld_real
-  let four_pi_1e6 = 4.0 * PI * 1.0e-6
+  let four_pi_1e6 = 4.0 * @numeric.PI * 1.0e-6
 
   // Compute complex wavevectors k_{z,j} with Im(k_{z,j}) >= 0
   let kz = Array::makei(m, fn(j) {
     if j == 0 {
-      { re: kz0, im: 0.0, }
+      @complex.Complex::from_real(kz0)
     } else {
       let re_sq = kz0_sq - four_pi_1e6 * (media[j].sld_real - rho0)
       // Absorption is not referenced to the ambient (kz0 is taken as real, as in refnx):
       // subtracting beta0 would make Im(kz^2) < 0 below a more absorbing ambient and
       // select the growing (Re kz < 0) branch, producing R >> 1.
       let im_sq = four_pi_1e6 * media[j].sld_imag
-      c_sqrt_upper({ re: re_sq, im: im_sq, })
+      c_sqrt_upper(@complex.Complex::new(re_sq, im_sq))
     }
   })
 
   // Parratt bottom-up recursion starting from substrate (X_{m-1} = 0)
-  let mut x_next : Complex = { re: 0.0, im: 0.0, }
+  let mut x_next = @complex.Complex::zero()
   for step = 0; step < m - 1; step = step + 1 {
     let j = m - 2 - step
     let kj = kz[j]
     let kj1 = kz[j + 1]
-    let denom = c_add(kj, kj1)
-    let r_fresnel = if c_abs_sq(denom) < 1.0e-30 {
-      { re: 0.0, im: 0.0, }
+    let denom = kj + kj1
+    let r_fresnel = if denom.norm_sq() < 1.0e-30 {
+      @complex.Complex::zero()
     } else {
-      c_div(c_sub(kj, kj1), denom)
+      (kj - kj1) / denom
     }
     // Standard Névot-Croce (1980) roughness factor at interface (j, j+1):
     // exp(-2 * k_{z,j} * k_{z,j+1} * sigma_{j+1}^2) with Im(k_{z}) >= 0 (consistent with refnx/GenX).
     let sigma = media[j + 1].roughness_angstrom
     let r_j = if sigma > 0.0 {
-      let prod = c_mul(kj, kj1)
+      let prod = kj * kj1
       let s2 = -2.0 * sigma * sigma
-      c_mul(r_fresnel, c_exp({ re: s2 * prod.re, im: s2 * prod.im, }))
+      let re_arg = @numeric.clamp(s2 * prod.re, -700.0, 700.0)
+      r_fresnel * @complex.Complex::new(re_arg, s2 * prod.im).exp()
     } else {
       r_fresnel
     }
-    let num = c_add(r_j, x_next)
-    let den = c_add({ re: 1.0, im: 0.0, }, c_mul(r_j, x_next))
-    let x_bot = c_div(num, den)
+    let num = r_j + x_next
+    let den = @complex.Complex::one() + r_j * x_next
+    let x_bot = if den.norm_sq() < 1.0e-300 {
+      @complex.Complex::zero()
+    } else {
+      num / den
+    }
     if j == 0 {
       x_next = x_bot
     } else {
       // Phase propagation across layer j thickness d_j:
       // exp(+2 * i * k_{z,j} * d_j) decays as exp(-2 * Im(k_{z,j}) * d_j) <= 1
       let d = media[j].thickness_angstrom
-      let phase = c_exp({ re: -2.0 * kj.im * d, im: 2.0 * kj.re * d, })
-      x_next = c_mul(phase, x_bot)
+      let re_arg = @numeric.clamp(-2.0 * kj.im * d, -700.0, 700.0)
+      let phase = @complex.Complex::new(re_arg, 2.0 * kj.re * d).exp()
+      x_next = phase * x_bot
     }
   }
-  c_abs_sq(x_next)
+  x_next.norm_sq()
 }
 
 ///|
@@ -1199,13 +1140,18 @@ pub fn fit_reflectivity(
     }
   }
 
-  let (final_vals, param_names, param_esds, iterations, converged) = if n_free == 0 {
+  let (final_vals, param_names, param_esds, iterations, converged) = if n_free ==
+    0 {
     (init_vals, init_names, None, 0, true)
   } else {
     let eval_per_iter = 2 * n_free + 1
     let budget_iters = if max_evaluations > 0 {
       let q = max_evaluations / eval_per_iter
-      if q < 1 { 1 } else { q }
+      if q < 1 {
+        1
+      } else {
+        q
+      }
     } else {
       0
     }

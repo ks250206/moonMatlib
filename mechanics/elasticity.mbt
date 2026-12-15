@@ -9,19 +9,6 @@ pub(all) suberror MechanicsError {
 }
 
 ///|
-/// Exact 2019 SI physical constants for Anderson (1963) Debye temperature calculation.
-const PLANCK_H_J_S : Double = 6.62607015e-34
-
-///|
-const BOLTZMANN_KB_J_K : Double = 1.380649e-23
-
-///|
-const AVOGADRO_NA : Double = 6.02214076e23
-
-///|
-const DEG_TO_RAD : Double = 0.017453292519943295
-
-///|
 fn is_finite(x : Double) -> Bool {
   !x.is_nan() && !x.is_inf()
 }
@@ -532,9 +519,9 @@ pub fn ElasticTensor::acoustic_debye(
   let v_mean_m_s = @math.pow(inv_vm3, -1.0 / 3.0)
 
   let m_atom_kg_mol = avg_atomic_mass_g_mol * 1.0e-3
-  let n_atom_per_m3 = AVOGADRO_NA * rho_si / m_atom_kg_mol
+  let n_atom_per_m3 = @units.AVOGADRO * rho_si / m_atom_kg_mol
   let k_debye = @math.pow(3.0 * n_atom_per_m3 / (4.0 * @math.PI), 1.0 / 3.0)
-  let debye_temp_k = PLANCK_H_J_S / BOLTZMANN_KB_J_K * k_debye * v_mean_m_s
+  let debye_temp_k = @units.PLANCK_H / @units.BOLTZMANN_K * k_debye * v_mean_m_s
   { v_longitudinal_m_s, v_transverse_m_s, v_mean_m_s, debye_temp_k, }
 }
 
@@ -846,107 +833,24 @@ fn refine_young_extremum_on_sphere(
     }
   }
 
-  let su = FixedArray::make(3, 0.0)
-  let sv = FixedArray::make(3, 0.0)
-  let sf = FixedArray::make(3, 0.0)
-  su[0] = 0.0
-  sv[0] = 0.0
-  su[1] = init_step
-  sv[1] = 0.0
-  su[2] = 0.5 * init_step
-  sv[2] = 0.8660254037844386 * init_step
-  for k = 0; k < 3; k = k + 1 {
-    sf[k] = eval_obj(su[k], sv[k])
-  }
-
-  let swap = fn(i : Int32, j : Int32) {
-    let tu = su[i]
-    su[i] = su[j]
-    su[j] = tu
-    let tv = sv[i]
-    sv[i] = sv[j]
-    sv[j] = tv
-    let tf = sf[i]
-    sf[i] = sf[j]
-    sf[j] = tf
-  }
-
-  for _iter = 0; _iter < 200; _iter = _iter + 1 {
-    if sf[1] < sf[0] {
-      swap(0, 1)
-    }
-    if sf[2] < sf[1] {
-      swap(1, 2)
-    }
-    if sf[1] < sf[0] {
-      swap(0, 1)
-    }
-    let d01 = (su[1] - su[0]) * (su[1] - su[0]) +
-      (sv[1] - sv[0]) * (sv[1] - sv[0])
-    let d02 = (su[2] - su[0]) * (su[2] - su[0]) +
-      (sv[2] - sv[0]) * (sv[2] - sv[0])
-    if d01 <= 1.0e-18 && d02 <= 1.0e-18 {
-      break
-    }
-
-    let cu = 0.5 * (su[0] + su[1])
-    let cv = 0.5 * (sv[0] + sv[1])
-    let ru = cu + (cu - su[2])
-    let rv = cv + (cv - sv[2])
-    let fr = eval_obj(ru, rv)
-
-    if fr < sf[0] {
-      let eu = cu + 2.0 * (ru - cu)
-      let ev = cv + 2.0 * (rv - cv)
-      let fe = eval_obj(eu, ev)
-      if fe < fr {
-        su[2] = eu
-        sv[2] = ev
-        sf[2] = fe
-      } else {
-        su[2] = ru
-        sv[2] = rv
-        sf[2] = fr
-      }
-    } else if fr < sf[1] {
-      su[2] = ru
-      sv[2] = rv
-      sf[2] = fr
-    } else {
-      let (ku, kv) = if fr < sf[2] {
-        (cu + 0.5 * (ru - cu), cv + 0.5 * (rv - cv))
-      } else {
-        (cu + 0.5 * (su[2] - cu), cv + 0.5 * (sv[2] - cv))
-      }
-      let fk = eval_obj(ku, kv)
-      let cmp = if fr < sf[2] { fr } else { sf[2] }
-      if fk < cmp {
-        su[2] = ku
-        sv[2] = kv
-        sf[2] = fk
-      } else {
-        su[1] = su[0] + 0.5 * (su[1] - su[0])
-        sv[1] = sv[0] + 0.5 * (sv[1] - sv[0])
-        sf[1] = eval_obj(su[1], sv[1])
-        su[2] = su[0] + 0.5 * (su[2] - su[0])
-        sv[2] = sv[0] + 0.5 * (sv[2] - sv[0])
-        sf[2] = eval_obj(su[2], sv[2])
-      }
-    }
-  }
-
-  if sf[1] < sf[0] {
-    swap(0, 1)
-  }
-  if sf[2] < sf[1] {
-    swap(1, 2)
-  }
-  if sf[1] < sf[0] {
-    swap(0, 1)
+  // Delegate 2D tangent-plane Nelder-Mead stage to @optimize.nelder_mead.
+  // Scale coordinates so the default zero-origin simplex step (0.00025) equals `init_step`.
+  let scale = if init_step > 1.0e-12 { init_step / 0.00025 } else { 1.0 }
+  let nm_tol = if scale > 1.0 { 1.0e-9 / scale } else { 1.0e-9 }
+  let (best_u, best_v) = try {
+    let res = @optimize.nelder_mead(
+      fn(p : Array[Double]) -> Double { eval_obj(p[0] * scale, p[1] * scale) },
+      [0.0, 0.0],
+      tol=nm_tol,
+      max_iter=200,
+    )
+    (res.x[0] * scale, res.x[1] * scale)
+  } catch {
+    _ => (0.0, 0.0)
   }
 
   // Exact Riemannian Newton polishing on S^2 (gradient is O(Delta theta), achieving ~1e-14 rad)
-  let mut cur_dir = retract(su[0], sv[0])
+  let mut cur_dir = retract(best_u, best_v)
   let sign = if find_max_e { 1.0 } else { -1.0 }
   for _ni = 0; _ni < 15; _ni = _ni + 1 {
     let (f_val, grad_euc) = directional_inv_young_val_and_grad(s, cur_dir)
@@ -1193,7 +1097,7 @@ pub fn ElasticTensor::young_polar_slice(
   let step = 360.0 / n_angles.to_double()
   for idx = 0; idx < n_angles; idx = idx + 1 {
     let deg = step * idx.to_double()
-    let rad = deg * DEG_TO_RAD
+    let rad = @units.deg_to_rad(deg)
     let n = e1.scale(@math.cos(rad)) + e2.scale(@math.sin(rad))
     let inv_e = directional_inv_young_from_compliance(s, n)
     if !is_finite(inv_e) || inv_e <= 1.0e-18 {

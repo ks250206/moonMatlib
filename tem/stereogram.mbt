@@ -4,12 +4,6 @@
 /// and exact interplanar / inter-directional angles.
 
 ///|
-const TEM_RAD_TO_DEG : Double = 57.29577951308232
-
-///|
-const TEM_DEG_TO_RAD : Double = 0.017453292519943295
-
-///|
 /// Whether a stereographic pole represents a plane normal `(hkl)` or a direct direction `[uvw]`.
 #derive(Eq, Debug)
 pub(all) enum PoleKind {
@@ -68,7 +62,7 @@ pub fn interplanar_angle_deg(
   } else if c < -1.0 {
     c = -1.0
   }
-  @math.acos(c) * TEM_RAD_TO_DEG
+  @units.rad_to_deg(@math.acos(c))
 }
 
 ///|
@@ -99,7 +93,7 @@ pub fn interdirectional_angle_deg(
   } else if c < -1.0 {
     c = -1.0
   }
-  @math.acos(c) * TEM_RAD_TO_DEG
+  @units.rad_to_deg(@math.acos(c))
 }
 
 ///|
@@ -240,7 +234,7 @@ pub fn stereographic_projection(
         let denom = 1.0 + vz_clamped
         let px = v_hat.dot(ex) / denom
         let py = v_hat.dot(ey) / denom
-        let polar_deg = @math.acos(vz_clamped) * TEM_RAD_TO_DEG
+        let polar_deg = @units.rad_to_deg(@math.acos(vz_clamped))
         poles.push({
           h,
           k,
@@ -274,13 +268,14 @@ pub fn wulff_net_curves(
   // Meridians (great circles through North (0,1) and South (0,-1) poles)
   let mut lon = -90.0 + step
   while lon < 90.0 - 0.5 {
-    let lon_r = lon * TEM_DEG_TO_RAD
+    let lon_r = @units.deg_to_rad(lon)
     let sl = @math.sin(lon_r)
     let cl = @math.cos(lon_r)
     let pts : Array[(Double, Double)] = []
     for i = 0; i <= n_s; i = i + 1 {
-      let lat_r = (-90.0 + 180.0 * i.to_double() / n_s.to_double()) *
-        TEM_DEG_TO_RAD
+      let lat_r = @units.deg_to_rad(
+        -90.0 + 180.0 * i.to_double() / n_s.to_double(),
+      )
       let vx = @math.cos(lat_r) * sl
       let vy = @math.sin(lat_r)
       let vz = @math.cos(lat_r) * cl
@@ -295,13 +290,14 @@ pub fn wulff_net_curves(
   // Parallels (small circles of constant latitude)
   let mut lat = -90.0 + step
   while lat < 90.0 - 0.5 {
-    let lat_r = lat * TEM_DEG_TO_RAD
+    let lat_r = @units.deg_to_rad(lat)
     let sy = @math.sin(lat_r)
     let cy = @math.cos(lat_r)
     let pts : Array[(Double, Double)] = []
     for i = 0; i <= n_s; i = i + 1 {
-      let lon_r = (-90.0 + 180.0 * i.to_double() / n_s.to_double()) *
-        TEM_DEG_TO_RAD
+      let lon_r = @units.deg_to_rad(
+        -90.0 + 180.0 * i.to_double() / n_s.to_double(),
+      )
       let vx = cy * @math.sin(lon_r)
       let vy = sy
       let vz = cy * @math.cos(lon_r)

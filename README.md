@@ -1,7 +1,7 @@
 # moonMatlib
 
 <p align="center">
-  <strong>A pure MoonBit materials science &amp; characterization library (v0.2.0) — zero mandatory C FFI.</strong><br/>
+  <strong>A pure MoonBit materials science &amp; characterization library (v0.3.0) — zero mandatory C FFI.</strong><br/>
   Runs identically across <strong>Native (Linux / macOS / Windows)</strong>, <strong>Wasm-GC</strong>, <strong>Wasm (linear)</strong>, and <strong>JavaScript</strong>.
 </p>
 
@@ -27,9 +27,14 @@
 
 ## Overview
 
-**moonMatlib** v0.2.0 provides **19 composable Pure MoonBit packages** built on [`ks250206/moonScienceCore@0.3.1`](https://mooncakes.io/docs/ks250206/moonScienceCore) covering chemical composition & descriptors, N-D phase diagrams & Pourbaix/Ellingham thermodynamics, crystallography, diffraction & scattering, spectroscopy & optics, electrochemistry, thermal analysis, mechanics, gas sorption, microscopy, Bayesian materials discovery, and Nature/ACS publication-quality plotting.
+**moonMatlib** v0.3.0 provides **19 composable Pure MoonBit packages** built on [`ks250206/moonScienceCore@0.4.0`](https://mooncakes.io/docs/ks250206/moonScienceCore) covering chemical composition & descriptors, N-D phase diagrams & Pourbaix/Ellingham thermodynamics, crystallography, diffraction & scattering, spectroscopy & optics, electrochemistry, thermal analysis, mechanics, gas sorption, microscopy, Bayesian materials discovery, and Nature/ACS publication-quality plotting.
 
-> **What's New in v0.2.0:** 8 new packages (`composition`, `thermo`, `electrochem`, `optics`, `thermal`, `mechanics`, `sorption`, `discovery`), `CrystalStructure::composition` interop in `crystal`, and 14 new domain SVG plotters + 11 new `FigurePanel` variants (30 total) + `PlotError` in `plot`.
+> **What's New in v0.3.0:** Aligned with `ks250206/moonScienceCore@0.4.0`, delegating foundational numerical kernels (`LowerConvexHullND`, `kramers_kronig`, `OnlineLinRegress`, dual-Gram `pca`/`StandardScaler`, `parse_xy_columns`, `@complex.Complex`, `@vector.Vec3`, `@matrix.Mat3`, `@units`, `@numeric`, `@roots`, `@interpolate`, and `@fft.czt`) directly to `moonScienceCore` (**−2,500+ duplicate LOC eliminated**). `@crystal.Vec3` and `@eis.Complex` are now zero-overhead `pub using` re-exports of `@vector.Vec3` and `@complex.Complex` (paired with `@crystal.wrap_unit` and `@eis.complex_phase_deg`).
+>
+> **Breaking Changes (v0.2.0 → v0.3.0):**
+> - `@eis.Complex` is now `pub using @complex {type Complex}`: replace `z.abs()` with `z.norm()`, `z.add/sub/mul/div(w)` with `+`/`-`/`*`/`/`, and `z.phase_deg()` with `@eis.complex_phase_deg(z)`.
+> - `@crystal.Vec3` is now `pub using @vector {type Vec3}`: replace `v.wrap_unit()` with `@crystal.wrap_unit(v)`.
+> - Public physical constants (`FARADAY_C_MOL`, `GAS_CONST_J_MOL_K`, `EV_TO_KJ_MOL`) now use exact CODATA 2018/2022 full `Double` precision from `moonScienceCore/units`.
 
 <p align="center">
   <img src="site/public/figures/rietveld_xps.svg" alt="Nature Double Column 2-panel figure: multi-phase TiO2 Rietveld refinement and Ti 2p XPS doublet deconvolution" width="100%" />
@@ -116,7 +121,7 @@ All figures below were computed and rendered directly in pure MoonBit (zero Pyth
 
 ## Quick Start
 
-Add `ks250206/moonMatlib@0.2.0` to your `moon.mod` and import the packages you need:
+Add `ks250206/moonMatlib@0.3.0` to your `moon.mod` and import the packages you need:
 
 ```moonbit
 // 1. Build a space-group crystal structure, inspect its typed Composition, and export PDF & PNG
@@ -137,7 +142,7 @@ let svg = @plot.render_crystal_structure_svg(
 let pdf_bytes = @plot.export_pdf(svg)
 let png_bytes = @plot.export_png(svg, dpi=300)
 
-// 2. v0.2.0 workflow: evaluate binary convex-hull stability & render a publication hull SVG
+// 2. Phase-diagram workflow: evaluate binary convex-hull stability & render a publication hull SVG
 let pd = @thermo.PhaseDiagram::build([
   @thermo.PhaseEntry::new("Li", "Li", 0.0),
   @thermo.PhaseEntry::new("O2", "O", 0.0),
@@ -170,7 +175,7 @@ moon run examples/pub_figure --target native -- figure
 
 ## Development
 
-`moonMatlib` v0.2.0 depends on [`ks250206/moonScienceCore@0.3.1`](https://mooncakes.io/docs/ks250206/moonScienceCore) from mooncakes.io — no sibling checkout is required:
+`moonMatlib` v0.3.0 depends on [`ks250206/moonScienceCore@0.4.0`](https://mooncakes.io/docs/ks250206/moonScienceCore) from mooncakes.io — no sibling checkout is required:
 
 ```bash
 # Sync dependencies from mooncakes.io

@@ -3,6 +3,7 @@ package "ks250206/moonMatlib/tem"
 
 import {
   "ks250206/moonMatlib/crystal",
+  "ks250206/moonScienceCore/vector",
   "moonbitlang/core/debug",
 }
 
@@ -15,7 +16,7 @@ pub fn interdirectional_angle_deg(@crystal.Lattice, Int32, Int32, Int32, Int32, 
 
 pub fn interplanar_angle_deg(@crystal.Lattice, Int32, Int32, Int32, Int32, Int32, Int32) -> Double raise TemError
 
-pub fn reciprocal_vector_cart(@crystal.Lattice, Int32, Int32, Int32) -> @crystal.Vec3
+pub fn reciprocal_vector_cart(@crystal.Lattice, Int32, Int32, Int32) -> @vector.Vec3
 
 pub fn simulate_saed(@crystal.CrystalStructure, (Int32, Int32, Int32), config? : SaedConfig) -> SaedPattern raise TemError
 
@@ -57,9 +58,9 @@ pub struct SaedPattern {
   voltage_kv : Double
   wavelength_angstrom : Double
   g_max : Double
-  detector_x : @crystal.Vec3
-  detector_y : @crystal.Vec3
-  beam_dir : @crystal.Vec3
+  detector_x : @vector.Vec3
+  detector_y : @vector.Vec3
+  beam_dir : @vector.Vec3
   spots : Array[SaedSpot]
 }
 

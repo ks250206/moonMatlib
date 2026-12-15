@@ -9,7 +9,7 @@
 
 ///|
 /// Avogadro constant [mol^-1] (CODATA 2018 exact).
-pub const AVOGADRO : Double = 6.02214076e23
+pub const AVOGADRO : Double = @units.AVOGADRO
 
 ///|
 /// Ideal gas molar volume at STP (273.15 K, 1 atm) [cm^3 (STP) / mol].
@@ -17,10 +17,10 @@ pub const STP_MOLAR_VOL_CM3 : Double = 22414.0
 
 ///|
 /// Universal molar gas constant R [J / (mol * K)] (CODATA 2018 exact).
-pub const GAS_CONSTANT : Double = 8.31446261815324
+pub const GAS_CONSTANT : Double = @units.GAS_CONSTANT_R
 
 ///|
-const LN_10 : Double = 2.302585092994046
+const LN_10 : Double = @numeric.LN_10
 
 ///|
 /// Errors raised by isotherm construction, thickness/Kelvin calculations, and sorption models.
@@ -394,7 +394,7 @@ pub fn Isotherm::liquid_volume_cm3_g(self : Isotherm) -> Array[Double] {
 }
 
 ///|
-/// Centered ordinary least squares linear fit `y = intercept + slope * x`.
+/// Centered ordinary least squares linear fit `y = intercept + slope * x` via `@stats.linregress`.
 /// Returns `(intercept, slope, r_squared)` or `None` if degenerate.
 fn linear_regression(
   xs : Array[Double],
@@ -404,50 +404,43 @@ fn linear_regression(
   if n < 2 || n != ys.length() {
     return None
   }
-  let nf = n.to_double()
-  let mut sum_x = 0.0
-  let mut sum_y = 0.0
-  for i = 0; i < n; i = i + 1 {
-    sum_x = sum_x + xs[i]
-    sum_y = sum_y + ys[i]
+  if n == 2 {
+    let dx = xs[1] - xs[0]
+    if 0.5 * dx * dx <= 1.0e-30 || dx.is_nan() || dx.is_inf() {
+      return None
+    }
+    let slope = (ys[1] - ys[0]) / dx
+    let intercept = ys[0] - slope * xs[0]
+    if slope.is_nan() ||
+      slope.is_inf() ||
+      intercept.is_nan() ||
+      intercept.is_inf() {
+      return None
+    }
+    return Some((intercept, slope, 1.0))
   }
-  let mean_x = sum_x / nf
-  let mean_y = sum_y / nf
-  let mut sxx = 0.0
-  let mut sxy = 0.0
-  let mut syy = 0.0
-  for i = 0; i < n; i = i + 1 {
-    let dx = xs[i] - mean_x
-    let dy = ys[i] - mean_y
-    sxx = sxx + dx * dx
-    sxy = sxy + dx * dy
-    syy = syy + dy * dy
-  }
-  if sxx <= 1.0e-30 || sxx.is_nan() || sxx.is_inf() {
-    return None
-  }
-  let slope = sxy / sxx
-  let intercept = mean_y - slope * mean_x
+  let reg = @stats.linregress(xs, ys) catch { _ => return None }
+  let slope = reg.slope
+  let intercept = reg.intercept
   if slope.is_nan() ||
     slope.is_inf() ||
     intercept.is_nan() ||
     intercept.is_inf() {
     return None
   }
-  let r_squared = if syy <= 1.0e-30 {
-    1.0
-  } else {
+  let r_squared = if reg.r_value == 0.0 && slope.abs() <= 1.0e-15 {
     let mut ss_res = 0.0
     for i = 0; i < n; i = i + 1 {
       let resid = ys[i] - (intercept + slope * xs[i])
       ss_res = ss_res + resid * resid
     }
-    let raw_r2 = 1.0 - ss_res / syy
-    if raw_r2 > 1.0 {
+    if ss_res <= 1.0e-30 {
       1.0
     } else {
-      raw_r2
+      0.0
     }
+  } else {
+    @numeric.clamp(reg.r_value * reg.r_value, 0.0, 1.0)
   }
   Some((intercept, slope, r_squared))
 }
@@ -517,7 +510,8 @@ pub(all) struct BetResult {
 }
 
 ///|
-/// Linearly interpolates `p/p0` corresponding to `target_n` on `(xs[lo..=hi], ns[lo..=hi])`.
+/// Linearly interpolates `p/p0` corresponding to `target_n` on `(xs[lo..=hi], ns[lo..=hi])`
+/// via `@interpolate.interp1d_linear`.
 fn interpolate_p_at_n(
   xs : Array[Double],
   ns : Array[Double],
@@ -525,6 +519,28 @@ fn interpolate_p_at_n(
   lo : Int32,
   hi : Int32,
 ) -> Double? {
+  if lo >= hi {
+    return None
+  }
+  let mut strictly_asc = true
+  for i = lo; i < hi; i = i + 1 {
+    if ns[i + 1] <= ns[i] {
+      strictly_asc = false
+      break
+    }
+  }
+  if strictly_asc {
+    if target_n < ns[lo] || target_n > ns[hi] {
+      return None
+    }
+    let m = hi - lo + 1
+    let sub_n = Array::makei(m, fn(k) { ns[lo + k] })
+    let sub_x = Array::makei(m, fn(k) { xs[lo + k] })
+    let val = @interpolate.interp1d_linear(sub_n, sub_x, target_n) catch {
+      _ => return None
+    }
+    return Some(val)
+  }
   for i = lo; i < hi; i = i + 1 {
     let n0 = ns[i]
     let n1 = ns[i + 1]
@@ -533,8 +549,16 @@ fn interpolate_p_at_n(
       if dn.abs() <= 1.0e-30 {
         return Some(0.5 * (xs[i] + xs[i + 1]))
       }
-      let frac = (target_n - n0) / dn
-      return Some(xs[i] + frac * (xs[i + 1] - xs[i]))
+      let val = if n0 < n1 {
+        @interpolate.interp1d_linear([n0, n1], [xs[i], xs[i + 1]], target_n) catch {
+          _ => return None
+        }
+      } else {
+        @interpolate.interp1d_linear([n1, n0], [xs[i + 1], xs[i]], target_n) catch {
+          _ => return None
+        }
+      }
+      return Some(val)
     }
   }
   None
@@ -636,7 +660,6 @@ priv struct BetPrefixData {
   ns : Array[Double]
   ys : Array[Double]
   pref_rouq_bad : Array[Int32]
-  inv_counts : Array[Double]
 }
 
 ///|
@@ -647,8 +670,6 @@ fn build_bet_prefix_data(
   let n = xs.length()
   let ys : Array[Double] = Array(capacity=n)
   let pref_rouq_bad : Array[Int32] = Array(capacity=n)
-  let inv_counts : Array[Double] = Array(capacity=n + 1)
-  inv_counts.push(0.0)
   let mut bad_count : Int32 = 0
   let mut prev_r = 0.0
   for i = 0; i < n; i = i + 1 {
@@ -659,17 +680,16 @@ fn build_bet_prefix_data(
       bad_count = bad_count + 1
     }
     pref_rouq_bad.push(bad_count)
-    inv_counts.push(1.0 / (i + 1).to_double())
     prev_r = r
   }
-  { xs, ns, ys, pref_rouq_bad, inv_counts, }
+  { xs, ns, ys, pref_rouq_bad, }
 }
 
 ///|
 /// Searches all contiguous windows with `xs[end] <= upper_p` and at least `min_pts` points
 /// that pass all 4 Rouquerol consistency criteria, returning the highest-scoring window.
-/// Runs in O(n^2) time with zero inner-loop heap allocations using online Welford/Chan OLS
-/// updates and O(1) prefix-count Criterion 2 checking.
+/// Runs in O(n^2) time with zero inner-loop heap allocations using `@stats.OnlineLinRegress`
+/// and O(1) prefix-count Criterion 2 checking.
 fn search_rouquerol_window(
   data : BetPrefixData,
   sigma_nm2 : Double,
@@ -680,53 +700,62 @@ fn search_rouquerol_window(
   let ns = data.ns
   let ys = data.ys
   let pref_rouq_bad = data.pref_rouq_bad
-  let inv_counts = data.inv_counts
   let n = xs.length()
+  let mut max_end : Int32 = -1
+  for i = 0; i < n; i = i + 1 {
+    if xs[i] <= upper_p + 1.0e-12 {
+      max_end = i
+    } else {
+      break
+    }
+  }
+  if max_end < min_pts - 1 {
+    return None
+  }
   let mut best_start : Int32 = -1
   let mut best_end : Int32 = -1
   let mut best_score = -1.0e300
-  for start = 0; start < n; start = start + 1 {
+  let ols = @stats.OnlineLinRegress::new()
+  for start = 0; start <= max_end; start = start + 1 {
     let p_min_win = xs[start]
     if p_min_win > upper_p {
       break
     }
+    let max_count = max_end - start + 1
+    if max_count < min_pts {
+      break
+    }
+    // Exact upper bound: score = r_squared - 0.02 * eps4 + 1e-5 * count <= 1.0 + 1e-5 * max_count
+    if 1.0 + 1.0e-5 * max_count.to_double() <= best_score {
+      break
+    }
     let bad_start = pref_rouq_bad[start]
     let n_start = ns[start]
-    let mut mean_x = p_min_win
-    let mut mean_y = ys[start]
-    let mut m2_x = 0.0
-    let mut m2_y = 0.0
-    let mut c_xy = 0.0
+    ols.reset()
+    ols.update(p_min_win, ys[start])
     let mut interp_hint = start
-    for end = start + 1; end < n; end = end + 1 {
+    for end = start + 1; end <= max_end; end = end + 1 {
       let p_max_win = xs[end]
-      if p_max_win > upper_p + 1.0e-12 {
-        break
-      }
       if pref_rouq_bad[end] != bad_start {
         // Criterion 2 fails for this end and all larger ends starting at `start`
         break
       }
-      let y_end = ys[end]
+      ols.update(p_max_win, ys[end])
       let count = end - start + 1
-      let dx = p_max_win - mean_x
-      let dy = y_end - mean_y
-      let inv_k = inv_counts[count]
-      mean_x = mean_x + dx * inv_k
-      mean_y = mean_y + dy * inv_k
-      let dx2 = p_max_win - mean_x
-      let dy2 = y_end - mean_y
-      m2_x = m2_x + dx * dx2
-      m2_y = m2_y + dy * dy2
-      c_xy = c_xy + dx * dy2
       if count < min_pts {
         continue
       }
-      if m2_x <= 1.0e-30 || m2_x.is_nan() || m2_x.is_inf() {
+      let count_bonus = 1.0e-5 * count.to_double()
+      if 1.0 + count_bonus <= best_score {
         continue
       }
-      let slope = c_xy / m2_x
-      let intercept = mean_y - slope * mean_x
+      let (slope, intercept, r_squared) = match ols.try_fit() {
+        Some(fit) => fit
+        None => continue
+      }
+      if r_squared + count_bonus <= best_score {
+        continue
+      }
       if slope.is_nan() ||
         slope.is_inf() ||
         intercept.is_nan() ||
@@ -749,20 +778,6 @@ fn search_rouquerol_window(
       }
       // Criterion 3 O(1) range check: Criterion 2 guarantees ns[start..=end] is strictly increasing
       if n_m < n_start || n_m > ns[end] {
-        continue
-      }
-      let r_squared = if m2_y <= 1.0e-30 {
-        1.0
-      } else {
-        let raw_r2 = slope * c_xy / m2_y
-        if raw_r2 > 1.0 {
-          1.0
-        } else {
-          raw_r2
-        }
-      }
-      let count_bonus = 1.0e-5 * count.to_double()
-      if r_squared + count_bonus <= best_score {
         continue
       }
       // Locate bracketing interval [idx, idx + 1] in strictly increasing ns[start..=end]
@@ -1346,54 +1361,6 @@ pub fn total_pore_volume_gurvich(
 }
 
 ///|
-fn split_isotherm_lines(text : String) -> Array[String] {
-  let out : Array[String] = []
-  let cur = StringBuilder()
-  for ch in text {
-    if ch == '\n' {
-      out.push(cur.to_string())
-      cur.reset()
-    } else if ch != '\r' {
-      cur.write_char(ch)
-    }
-  }
-  if !cur.is_empty() {
-    out.push(cur.to_string())
-  }
-  out
-}
-
-///|
-fn split_isotherm_fields(line : String) -> Array[String] {
-  let out : Array[String] = []
-  let cur = StringBuilder()
-  for ch in line {
-    if ch == ' ' || ch == '\t' || ch == ',' || ch == ';' {
-      if !cur.is_empty() {
-        out.push(cur.to_string())
-        cur.reset()
-      }
-    } else {
-      cur.write_char(ch)
-    }
-  }
-  if !cur.is_empty() {
-    out.push(cur.to_string())
-  }
-  out
-}
-
-///|
-fn try_parse_finite_double(s : String) -> Double? {
-  let v = @string.parse_double(s) catch { _ => return None }
-  if v.is_nan() || v.is_inf() {
-    None
-  } else {
-    Some(v)
-  }
-}
-
-///|
 /// Parses a 2-column `(p/p0, quantity)` CSV, TSV, semicolon-delimited, or whitespace-delimited
 /// single-branch physisorption isotherm table, skipping blank lines, comment lines
 /// (`#`, `!`, `;`, `//`), and non-numeric header rows.
@@ -1408,29 +1375,8 @@ pub fn parse_isotherm_xy(
   branch? : IsothermBranch,
   monotonic_tol~ : Double = 1.0e-4,
 ) -> Isotherm raise SorptionError {
-  let lines = split_isotherm_lines(text)
-  let ps : Array[Double] = []
-  let qs : Array[Double] = []
-  for line in lines {
-    let fields = split_isotherm_fields(line)
-    if fields.length() < 2 {
-      continue
-    }
-    let f0 = fields[0]
-    if f0.has_prefix("#") ||
-      f0.has_prefix("!") ||
-      f0.has_prefix(";") ||
-      f0.has_prefix("//") {
-      continue
-    }
-    match
-      (try_parse_finite_double(fields[0]), try_parse_finite_double(fields[1])) {
-      (Some(p), Some(q)) => {
-        ps.push(p)
-        qs.push(q)
-      }
-      _ => continue
-    }
+  let (ps, qs) = @io.parse_xy_columns(text) catch {
+    err => raise InvalidIsotherm("failed to parse isotherm XY data: \{err}")
   }
   if is_cm3_stp_g {
     Isotherm::from_cm3_stp_g(ps, qs, adsorbate~, branch?, monotonic_tol~)

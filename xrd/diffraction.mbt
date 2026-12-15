@@ -177,14 +177,14 @@ pub fn lorentz_polarization(
   two_theta_deg : Double,
   monochromator_2theta~ : Double? = None,
 ) -> Double {
-  let tt_rad = two_theta_deg * DEG_TO_RAD
+  let tt_rad = @units.deg_to_rad(two_theta_deg)
   let t_rad = 0.5 * tt_rad
   let s = @math.sin(t_rad)
   let c = @math.cos(t_rad)
   let c2 = @math.cos(tt_rad)
   let k_pol = match monochromator_2theta {
     Some(tm) => {
-      let cm = @math.cos(tm * DEG_TO_RAD)
+      let cm = @math.cos(@units.deg_to_rad(tm))
       cm * cm
     }
     None => 1.0
@@ -403,7 +403,7 @@ pub fn evaluate_reflections(
     if sin_theta >= 1.0 || sin_theta <= 0.0 {
       continue
     }
-    let two_theta = 2.0 * @math.asin(sin_theta) * RAD_TO_DEG
+    let two_theta = @units.rad_to_deg(2.0 * @math.asin(sin_theta))
     if two_theta < two_theta_min || two_theta > two_theta_max {
       continue
     }
@@ -484,7 +484,7 @@ pub fn generate_reflections(
     )
   }
   let lambda = config.radiation.wavelength_angstrom()
-  let sin_max = @math.sin(0.5 * config.two_theta_max * DEG_TO_RAD)
+  let sin_max = @math.sin(@units.deg_to_rad(0.5 * config.two_theta_max))
   let d_min = lambda / (2.0 * sin_max)
   let indices = generate_reflection_indices(
     structure.lattice,

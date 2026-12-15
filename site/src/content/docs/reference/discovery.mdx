@@ -122,12 +122,13 @@ pub struct FeatureVector {
 
 ### `StandardScaler`
 
-Zero-mean, unit-variance feature standardizer ($z_j = (x_j - \mu_j) / \sigma_j$). Constant / zero-variance columns ($\sigma_j \le 10^{-12}$) are safely assigned `stds[j] = 1.0`.
+Zero-mean, unit-variance feature standardizer ($z_j = (x_j - \mu_j) / \sigma_j$) backed by `@stats.StandardScaler` (`ks250206/moonScienceCore/stats`). Constant / zero-variance columns ($\sigma_j \le 10^{-12}$) are safely assigned `stds[j] = 1.0`.
 
 ```moonbit
 pub struct StandardScaler {
   means : Array[Double]
   stds : Array[Double]
+  // private fields
 }
 ```
 
@@ -138,7 +139,7 @@ pub struct StandardScaler {
 
 ### `PcaResult`
 
-Result of Principal Component Analysis on standardized feature matrices.
+Result of Principal Component Analysis on standardized feature matrices, backed by `@stats.pca` (`ks250206/moonScienceCore/stats`).
 
 ```moonbit
 pub struct PcaResult {
@@ -147,6 +148,7 @@ pub struct PcaResult {
   explained_variance : Array[Double]
   explained_variance_ratio : Array[Double]
   transformed : Array[Array[Double]]
+  // private fields
 }
 ```
 
@@ -429,9 +431,9 @@ pub fn fit_pca(
 ) -> PcaResult raise DiscoveryError
 ```
 
-Fits exact Principal Component Analysis on `x` ($n \times d$, requires $n \ge 2$ and $1 \le \texttt{n\_components} \le d$):
-1. Standardizes `x` into $Z$ with `StandardScaler`.
-2. Selects the optimal eigendecomposition path via `@linalg.eigh`:
+Fits exact Principal Component Analysis on `x` ($n \times d$, requires $n \ge 2$ and $1 \le \texttt{n\_components} \le d$) by delegating to `@stats.pca` (`ks250206/moonScienceCore/stats`):
+1. Standardizes `x` into $Z$ with `StandardScaler` (`@stats.StandardScaler`).
+2. Selects the optimal eigendecomposition path inside `@stats.pca`:
    - **Dual Gram matrix path ($n < d$, common for small materials datasets with 63–82 descriptors):** forms the $n \times n$ Gram matrix $G = \dfrac{1}{n-1} Z Z^T$, recovers exact principal axes $v_k = Z^T u_k / \lVert Z^T u_k \rVert_2$ with re-orthogonalization against prior axes, and completes any requested zero-eigenvalue axes beyond $\operatorname{rank}(Z)$ via Modified Gram–Schmidt orthonormal **nullspace completion**.
    - **Primal covariance path ($n \ge d$):** forms the $d \times d$ covariance matrix $C = \dfrac{1}{n-1} Z^T Z$ via upper-triangle accumulation and takes the top `n_components` eigenvectors.
 3. Canonicalizes every principal axis sign by its largest-magnitude coordinate for deterministic cross-platform projections.

@@ -64,9 +64,9 @@ fn main {
 
 | Constant | Type | Value | Unit | Description |
 | --- | --- | --- | --- | --- |
-| `GAS_CONST_J_MOL_K` | `Double` | `8.314462618` | $\text{J/(mol}\cdot\text{K)}$ | SI (2019) molar gas constant $R$. |
-| `FARADAY_C_MOL` | `Double` | `96485.33212` | $\text{C/mol}$ | Faraday constant $F$. |
-| `EV_TO_KJ_MOL` | `Double` | `96.48533212` | $\text{kJ/(mol}\cdot\text{eV)}$ | Conversion factor from $\text{eV/atom}$ (or $\text{eV/f.u.}$) to $\text{kJ/mol}$. |
+| `GAS_CONST_J_MOL_K` | `Double` | `8.31446261815324` | $\text{J/(mol}\cdot\text{K)}$ | Exact SI (2019) CODATA molar gas constant $R$ (from `@units`). |
+| `FARADAY_C_MOL` | `Double` | `96485.33212331001` | $\text{C/mol}$ | Exact SI (2019) CODATA Faraday constant $F$ (from `@units`). |
+| `EV_TO_KJ_MOL` | `Double` | `96.4853321233` | $\text{kJ/(mol}\cdot\text{eV)}$ | Exact CODATA conversion factor from $\text{eV/atom}$ (or $\text{eV/f.u.}$) to $\text{kJ/mol}$ (from `@units`). |
 
 ---
 
@@ -478,11 +478,11 @@ Builds the lower compositional convex hull for an arbitrary $N$-component chemic
 
 - Sorts unique elements canonically by atomic number $Z$ and locates the lowest-energy pure reference entry for each element (raising `IncompleteSystem` if any pure element is missing).
 - Performs $O(M)$ quantized hash-bucket deduplication across identical compositions (retaining the lowest-energy polymorph at each composition).
-- Computes the exact lower convex hull:
+- Computes the exact lower convex hull via `@spatial.LowerConvexHullND` (`ks250206/moonScienceCore/spatial`):
   - **$N = 1$**: Lowest-energy unary reference.
   - **$N = 2$**: Andrew's monotone chain in $O(M \log M)$.
-  - **$N \ge 3$**: Quickhull-style Beneath-Beyond triangulation with per-facet conflict lists, zero-`String` integer-packed `UInt64` ridge keys (16-bit packing for $N \le 5$, 8-bit packing for $N \le 9$ with $< 256$ entries, and zero-`String` `RidgeKey` fallback for higher dimensions), single-pass horizon extraction, and a 2-pass near-coplanar verification sweep.
-- Precomputes and caches per-facet axis-aligned composition bounding boxes (AABBs) and $N \times N$ simplex matrix inverses so subsequent `evaluate` and `all_stabilities` calls perform $O(1)$ AABB early rejection and $O(N^2)$ barycentric matrix-vector products.
+  - **$N \ge 3$**: Quickhull-style Beneath-Beyond triangulation with per-facet conflict lists, integer-packed `UInt64` ridge keys, single-pass horizon extraction, and near-coplanar verification.
+- Precomputes and caches per-facet axis-aligned composition bounding boxes (AABBs) and $N \times N$ simplex matrix inverses inside `LowerConvexHullND` so subsequent `evaluate` and `all_stabilities` calls perform $O(1)$ AABB early rejection and $O(N^2)$ barycentric matrix-vector products.
 
 ```moonbit
 let pd = @thermo.PhaseDiagram::build(entries)

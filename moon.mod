@@ -1,6 +1,6 @@
 name = "ks250206/moonMatlib"
 
-version = "0.2.0"
+version = "0.3.0"
 
 readme = "README.md"
 
@@ -37,7 +37,7 @@ description = "Pure MoonBit materials science library: composition & descriptors
 preferred_target = "wasm-gc"
 
 import {
-  "ks250206/moonScienceCore@0.3.1",
+  "ks250206/moonScienceCore@0.4.0",
   "moonbitlang/x@0.5.10",
   "riantr/moonbit_image@0.3.15",
 }

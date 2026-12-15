@@ -1,5 +1,6 @@
 import {
   "ks250206/moonMatlib/crystal",
   "ks250206/moonMatlib/xrd",
+  "ks250206/moonScienceCore/units",
   "moonbitlang/core/math",
 }

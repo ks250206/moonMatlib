@@ -1,5 +1,6 @@
 import {
   "ks250206/moonScienceCore/matrix",
+  "ks250206/moonScienceCore/numeric",
   "ks250206/moonScienceCore/signal",
   "riantr/moonbit_image" @img,
   "moonbitlang/core/math",

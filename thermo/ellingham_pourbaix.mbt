@@ -1,8 +1,4 @@
 ///|
-/// Natural logarithm of 10 (`ln(10)`).
-const LN10 : Double = 2.302585092994046
-
-///|
 /// Standard Gibbs free energy of formation of liquid H2O at 298.15 K in eV.
 const G0_H2O_EV : Double = -2.4583
 
@@ -67,7 +63,7 @@ pub fn EllinghamLine::eq_log10_po2(
 ) -> Double raise ThermoError {
   validate_temp_k(temp_k)
   let dg_kj = self.delta_g_kj(temp_k)
-  1000.0 * dg_kj / (GAS_CONST_J_MOL_K * temp_k * LN10)
+  1000.0 * dg_kj / (GAS_CONST_J_MOL_K * temp_k * @numeric.LN_10)
 }
 
 ///|
@@ -98,7 +94,7 @@ pub fn ellingham_crossover_temp_k(
 ///|
 /// Nernst slope `R * T * ln(10) / F` in V (approximately `0.05916 V` at 298.15 K).
 fn nernst_slope_v(temp_k : Double) -> Double {
-  GAS_CONST_J_MOL_K * temp_k * LN10 / FARADAY_C_MOL
+  GAS_CONST_J_MOL_K * temp_k * @numeric.LN_10 / FARADAY_C_MOL
 }
 
 ///|

@@ -93,6 +93,7 @@ pub struct PcaResult {
   explained_variance : Array[Double]
   explained_variance_ratio : Array[Double]
   transformed : Array[Array[Double]]
+  // private fields
 }
 pub fn PcaResult::project(Self, Array[Array[Double]]) -> Array[Array[Double]] raise DiscoveryError
 
@@ -108,6 +109,7 @@ pub fn PoolSuggestion::ranked_indices(Self) -> Array[Int32]
 pub struct StandardScaler {
   means : Array[Double]
   stds : Array[Double]
+  // private fields
 }
 pub fn StandardScaler::fit(Array[Array[Double]]) -> Self raise DiscoveryError
 pub fn StandardScaler::transform(Self, Array[Array[Double]]) -> Array[Array[Double]] raise DiscoveryError
