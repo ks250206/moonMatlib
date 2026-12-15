@@ -143,31 +143,40 @@ pub fn isoconversional_analysis(
     }
   }
 
-  // Precompute normalized conversion alpha(T) for each heating-rate curve
+  // Validate and precompute normalized conversion alpha(T) for each heating-rate curve
+  let clean_temps : Array[Array[Double]] = Array::make(m, [])
   let conv_curves : Array[Array[Double]] = Array::make(m, [])
   let ln_betas = Array::make(m, 0.0)
-  let mut min_beta = curves[0].heating_rate_k_min
-  let mut max_beta = curves[0].heating_rate_k_min
+  let mut min_beta = 0.0
+  let mut max_beta = 0.0
   for k = 0; k < m; k = k + 1 {
     let curve = curves[k]
+    let (ts, ms) = normalize_heating_curve(
+      curve.temp_c,
+      curve.mass_pct,
+      curve.heating_rate_k_min,
+      "isoconversional_analysis curve[\{k}]",
+      "mass_pct",
+    )
     let beta = curve.heating_rate_k_min
-    if beta < min_beta {
+    if k == 0 || beta < min_beta {
       min_beta = beta
     }
-    if beta > max_beta {
+    if k == 0 || beta > max_beta {
       max_beta = beta
     }
     ln_betas[k] = @math.ln(beta)
-    let n = curve.temp_c.length()
-    let m0 = curve.mass_pct[0]
-    let mf = curve.mass_pct[n - 1]
+    let n = ts.length()
+    let m0 = ms[0]
+    let mf = ms[n - 1]
     let dm = m0 - mf
     if dm <= 1.0e-9 {
       raise InvalidCurve(
         "TGA curve at index \{k} has no net mass loss for conversion calculation",
       )
     }
-    conv_curves[k] = Array::makei(n, fn(i) { (m0 - curve.mass_pct[i]) / dm })
+    clean_temps[k] = ts
+    conv_curves[k] = Array::makei(n, fn(i) { (m0 - ms[i]) / dm })
   }
   if max_beta - min_beta <= 1.0e-12 {
     raise InvalidParameter(
@@ -187,7 +196,7 @@ pub fn isoconversional_analysis(
   for j = 0; j < n_alpha; j = j + 1 {
     let target = alpha_out[j]
     for k = 0; k < m; k = k + 1 {
-      let tk = interpolate_iso_temp_k(curves[k].temp_c, conv_curves[k], target)
+      let tk = interpolate_iso_temp_k(clean_temps[k], conv_curves[k], target)
       inv_t[k] = 1.0 / tk
       y_kas[k] = @math.ln(curves[k].heating_rate_k_min / (tk * tk))
     }

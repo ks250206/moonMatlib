@@ -698,3 +698,86 @@ test "P1-A & P2-4: parse_dsc_xy/parse_tga_xy reject cooling & heat-cool-heat; du
   assert_true((dup_dsc.heat_flow_mw_mg[0] - 0.3).abs() < 1.0e-12)
   assert_true((dup_dsc.heat_flow_mw_mg[2] - 0.9).abs() < 1.0e-12)
 }
+
+///|
+test "isoconversional_analysis validates raw TgaCurve struct literals (empty, mismatched, cooling, non-positive beta)" {
+  let valid1 = @thermal.TgaCurve::new(
+    [100.0, 200.0, 300.0, 400.0],
+    [100.0, 80.0, 40.0, 10.0],
+    heating_rate_k_min=5.0,
+  )
+  let valid2 = @thermal.TgaCurve::new(
+    [100.0, 210.0, 315.0, 420.0],
+    [100.0, 80.0, 40.0, 10.0],
+    heating_rate_k_min=10.0,
+  )
+
+  // Empty TgaCurve struct literal -> InvalidCurve (must not panic)
+  let empty_curve : @thermal.TgaCurve = {
+    temp_c: [],
+    mass_pct: [],
+    heating_rate_k_min: 20.0,
+  }
+  let mut caught_empty = false
+  try {
+    let _ = @thermal.isoconversional_analysis([valid1, valid2, empty_curve], alphas=[
+      0.5,
+    ])
+  } catch {
+    @thermal.InvalidCurve(_) => caught_empty = true
+    _ => ()
+  }
+  assert_true(caught_empty)
+
+  // Mismatched lengths -> InvalidCurve
+  let mismatch_curve : @thermal.TgaCurve = {
+    temp_c: [100.0, 200.0, 300.0],
+    mass_pct: [100.0, 50.0],
+    heating_rate_k_min: 20.0,
+  }
+  let mut caught_mismatch = false
+  try {
+    let _ = @thermal.isoconversional_analysis(
+      [valid1, valid2, mismatch_curve],
+      alphas=[0.5],
+    )
+  } catch {
+    @thermal.InvalidCurve(_) => caught_mismatch = true
+    _ => ()
+  }
+  assert_true(caught_mismatch)
+
+  // Cooling curve -> InvalidCurve
+  let cooling_curve : @thermal.TgaCurve = {
+    temp_c: [400.0, 300.0, 200.0, 100.0],
+    mass_pct: [100.0, 80.0, 40.0, 10.0],
+    heating_rate_k_min: 20.0,
+  }
+  let mut caught_cooling = false
+  try {
+    let _ = @thermal.isoconversional_analysis([valid1, valid2, cooling_curve], alphas=[
+      0.5,
+    ])
+  } catch {
+    @thermal.InvalidCurve(_) => caught_cooling = true
+    _ => ()
+  }
+  assert_true(caught_cooling)
+
+  // Non-positive heating rate -> InvalidParameter
+  let bad_beta : @thermal.TgaCurve = {
+    temp_c: [100.0, 200.0, 300.0, 400.0],
+    mass_pct: [100.0, 80.0, 40.0, 10.0],
+    heating_rate_k_min: -5.0,
+  }
+  let mut caught_beta = false
+  try {
+    let _ = @thermal.isoconversional_analysis([valid1, valid2, bad_beta], alphas=[
+      0.5,
+    ])
+  } catch {
+    @thermal.InvalidParameter(_) => caught_beta = true
+    _ => ()
+  }
+  assert_true(caught_beta)
+}
